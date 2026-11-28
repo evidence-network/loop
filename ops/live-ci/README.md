@@ -23,7 +23,7 @@ not part of the loop.
   provider's `looplab`, restricted to the lab's four forwarded ports and one forced command (`lab/remote/loop-lab-remote`, no
   shell). **The service account reaches the payer's `looplab`, so through that key it also reaches the provider's** (it starts
   and stops the two lab nodes there, reads their ledgers, and can use their consoles and wallet APIs through the forwarded
-  ports, up to those wallets' balance). Reinstall `entry.sh` from this commit; its conf (with `DEMO_HOME`) and sudoers name `looplab`.
+  ports, up to those wallets' balance). Reinstall `entry.sh` from this commit; its conf (with `DEMO_HOME`) and sudoers name `looplab`. `live_daily.sh` also sends the driver's `lab/`, `scripts/` and `versions.lock` to the provider (`lab.sh put-src`, the `put-src` verb of its forced command) before every run, so the provider's `looplab` runs what the payer's clone at `origin/main` holds: the same reviewed code, as the same lab user, that already runs on the payer and already holds the key; the verb checks the tar and replaces nothing outside the checkout `LOOP_LAB_SH` lives in.
 - A change merged to `main` runs as the lab user at the next start, as it did when a person started the run: review of
   `scripts/`, `lab/`, `steps/` and `.github/` is the control, and the repository ruleset should require it. On the host,
   `entry.sh` allows one start per UTC day (a marker the lab user could delete; it guards against accidents and loops in

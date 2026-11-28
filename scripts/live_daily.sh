@@ -9,8 +9,8 @@
 #
 #   1. take $LAB_DIR/run/LIVE_RUN (asg-lab-rebuild skips a host that has one); refuse when it exists, or when a
 #      lab.sh or loop.sh process runs; the lock is removed on every exit, a kill included (not SIGKILL)
-#   2. lab/lab.sh tools installs every step's pinned tools for this head into LIVE_TOOLS, then lab/lab.sh check and
-#      lab/lab.sh running: a setup that fails, pin drift, a node down or on another build, or the lab's test witness down stops the run. tools comes
+#   2. lab/lab.sh tools installs every step's pinned tools for this head into LIVE_TOOLS, then lab/lab.sh check,
+#      lab/lab.sh put-src (the second host gets this commit's lab/ and scripts/) and lab/lab.sh running: a setup that fails, pin drift, a node down or on another build, or the lab's test witness down stops the run. tools comes
 #      first because check fails on the last tools record: a day whose tools failed is retried the next day
 #   3. the window: this run's start, at its whole minute (the plugin stamps records to the minute), goes into
 #      population/live/population.json as window.from for steps 06-08 and into LOOP_SEALED_SINCE for 05; the file
@@ -170,7 +170,7 @@ if [ "$DRY" = 1 ]; then
   other_run > /dev/null && echo "  NOTE: a lab.sh or loop.sh process runs: a real run would refuse (exit 3)"
   cat << EOF
   1. take $LOCK; git fetch origin main; HEAD must be origin/main with no tracked change
-  2. $LAB_SH tools into LOOP_TOOLS=$LOOP_TOOLS; $LAB_SH check; $LAB_SH running
+  2. $LAB_SH tools into LOOP_TOOLS=$LOOP_TOOLS; $LAB_SH check; $LAB_SH put-src; $LAB_SH running
   3. window.from = $SINCE in $POP (restored on exit); LOOP_SEALED_SINCE=$SINCE
   4. $LAB_SH exchange, once: lab-2 pays lab-1 1,000 msat (lab-3 asks too); a refusal leaves 06 NOT_CHECKED, no retry
   5. wait ${WAIT}s for the checkpoints
@@ -250,6 +250,11 @@ bounded "$LAB_SH" check > /dev/null
 rc=$?
 [ "$rc" = 0 ] || [ "$rc" = 1 ] || refuse 5 "lab.sh check exited $rc"
 [ "$rc" = 0 ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json)"
+# The second host's copy of lab/ and scripts/ is made from this commit first: `running` compares its lab/lab.sh with ours, and a
+# merge that changed it left the next run dead with exit 5 (loop#473, loop#513). Nothing when the lab has no second host.
+bounded "$LAB_SH" put-src
+rc=$?
+[ "$rc" = 0 ] || refuse 5 "lab.sh put-src exited $rc: this commit's lab/ and scripts/ did not reach the second host"
 bounded "$LAB_SH" running
 rc=$?
 [ "$rc" = 0 ] || [ "$rc" = 1 ] || refuse 5 "lab.sh running exited $rc"

@@ -956,8 +956,15 @@ run; the wallet itself checks only its `daily_budget_msat`, which `wallet policy
 what another local account could spend is the wallet's balance: keep it small, and keep other accounts off that host's lab
 user's consoles (today the other account there is the operator's own).
 
-**Keeping the second host current.** `running` on the second host compares its `lab/lab.sh` with the driver's, so after any
-merge that changes `lab/lab.sh` copy the driver's `lab/` tree there before the next daily run, or that run stops with exit 5.
+**Keeping the second host current.** `running` on the second host compares its `lab/lab.sh` with the driver's. `lab/lab.sh put-src`
+sends the driver's `lab/`, `scripts/` and `versions.lock` there (a tar over the same ssh session, to the `put-src` verb of
+`loop-lab-remote`): it checks the tar (only those three names, plain files and directories, `lab/lab.sh` present and executable),
+unpacks it beside the tree, swaps it in and keeps the tree it replaced as `<root>.prev` (one generation, `<root>` being the checkout
+`LOOP_LAB_SH` lives in). `scripts/live_daily.sh` runs it before `running`, so a merge that changes `lab/lab.sh` no longer stops the
+next daily run with exit 5 (loop#473, loop#513). Run it by hand after any change to `lab/` before a run that is not `live_daily.sh`.
+The `loop-lab-remote` installed on the second host must be one that has the verb: copy `lab/remote/loop-lab-remote` there once
+(a `put-src` against an older one fails, `lab.sh` says so, and `live_daily.sh` stops at exit 5); later changes to the wrapper itself
+still need that copy by hand, as `put-src` does not replace the file that answers it.
 
 **One user on both hosts.** The lab runs as the unix user `looplab` on both VMs (no sudo; `LAB_DIR=/home/looplab/loop-lab`,
 the lab binaries under `/home/looplab/lab-bin` (`mesh-llm`, `runtime/`, `capsules-<commit>/capsules`, `lexe-wallet`: the build `lab.sh check` accepts, and the files the wallet scripts default to), the env file `/home/looplab/labenv.sh`). The demo nodes stay under `intangible`.
