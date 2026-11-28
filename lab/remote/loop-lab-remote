@@ -48,6 +48,9 @@ except FileExistsError:
     try:
         pid = int(open(lock + "/pid").read())
         os.kill(pid, 0)
+        # A put-src takes seconds: an older lock is a dead one whose pid was reused, not a running upload.
+        if time.time() - os.stat(lock).st_mtime > 600:
+            raise OSError("stale")
         fail("another put-src is running")
     except (OSError, ValueError):
         shutil.rmtree(lock, ignore_errors=True)

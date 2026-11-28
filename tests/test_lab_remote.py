@@ -265,6 +265,13 @@ class PutSrcTest(RemoteBase):
         self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "old\n")
         (lock / "pid").write_text("999999999")
         self.assertEqual(self.put(self.tar(self.good())).returncode, 0)
+        # A leftover lock whose pid was reused by a live process: reclaimed once it is older than any upload.
+        lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))
+        old = os.stat(lock).st_mtime - 3600
+        os.utime(lock, (old, old))
+        self.assertEqual(self.put(self.tar(self.good("again"))).returncode, 0)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "again\n")
 
     def test_the_verb_takes_no_argument_and_needs_a_lab_sh_path(self):
         self.assertEqual(self.wrapper("put-src x").returncode, 2)
