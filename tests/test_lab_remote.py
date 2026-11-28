@@ -4,6 +4,7 @@ Run: python3 -B -m unittest tests.test_lab_remote -v
 Nothing here touches a network: ssh is a stand-in script that runs the verb on this machine, as the forced command would.
 """
 import atexit
+import io
 import os
 import shutil
 import sqlite3
@@ -164,6 +165,147 @@ class WrapperTest(RemoteBase):
         base = self.lab_sh("config-digest", LAB_PAY_PLUGIN="pay-lightning").stdout.strip()
         self.assertEqual(len(base), 64)
         self.assertNotEqual(base, self.lab_sh("config-digest").stdout.strip())  # a host whose env lacks the mode disagrees
+
+
+class PutSrcTest(RemoteBase):
+    """loop#513: the driver sends its lab/, scripts/ and versions.lock; the second host's tree becomes that, or stays as it was."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.tmp / "loop-src"          # the second host's checkout root, never the real tree
+        for rel, body, mode in (("lab/lab.sh", "old\n", 0o755), ("lab/remote/loop-lab-remote", "old\n", 0o755),
+                                ("scripts/live_daily.sh", "old\n", 0o755), ("versions.lock", "old\n", 0o644)):
+            f = self.root / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(body)
+            f.chmod(mode)
+        self.env_file.write_text(f"LOOP_LAB_SH={self.root}/lab/lab.sh\nLAB_DIR={self.rlab}\nLAB_ONLY='lab-2 lab-4'\n")
+
+    def tar(self, members):
+        """members: (name, body-or-None for a directory, mode) or a TarInfo with its own type."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            for m in members:
+                if isinstance(m, tarfile.TarInfo):
+                    tf.addfile(m)
+                    continue
+                name, body, mode = m
+                ti = tarfile.TarInfo(name)
+                ti.mode = mode
+                if body is None:
+                    ti.type = tarfile.DIRTYPE
+                    tf.addfile(ti)
+                else:
+                    ti.size = len(body)
+                    tf.addfile(ti, io.BytesIO(body.encode()))
+        return buf.getvalue()
+
+    def good(self, tag="new"):
+        return [("lab", None, 0o755), ("lab/lab.sh", tag + "\n", 0o755), ("lab/remote", None, 0o755),
+                ("lab/remote/loop-lab-remote", tag + "\n", 0o755), ("scripts", None, 0o755),
+                ("scripts/live_daily.sh", tag + "\n", 0o755), ("versions.lock", tag + "\n", 0o644)]
+
+    def put(self, data):
+        e = clean_env({"SSH_ORIGINAL_COMMAND": "put-src", "LOOP_LAB_REMOTE_ENV": str(self.env_file)})
+        return subprocess.run([str(WRAPPER)], input=data, capture_output=True, env=e)
+
+    def assert_old(self):
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "old\n")
+        self.assertFalse((self.tmp / "loop-src.new").exists())
+        self.assertFalse((self.tmp / "loop-src.put.lock").exists())
+
+    def test_a_good_tar_replaces_the_tree_keeps_the_old_one_and_the_modes(self):
+        r = self.put(self.tar(self.good()))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "new\n")
+        self.assertTrue(os.access(self.root / "lab" / "lab.sh", os.X_OK))
+        self.assertFalse(os.access(self.root / "versions.lock", os.X_OK))
+        self.assertEqual((self.tmp / "loop-src.prev" / "lab" / "lab.sh").read_text(), "old\n")
+        # A second one replaces .prev with the tree it replaced, not a growing pile.
+        self.assertEqual(self.put(self.tar(self.good("newer"))).returncode, 0)
+        self.assertEqual((self.tmp / "loop-src.prev" / "lab" / "lab.sh").read_text(), "new\n")
+        self.assertEqual(sorted(p.name for p in self.tmp.glob("loop-src*")), ["loop-src", "loop-src.prev"])
+
+    def test_a_bad_tar_leaves_the_tree_as_it_was(self):
+        link = tarfile.TarInfo("lab/evil")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/passwd"
+        bad = {
+            "outside the three names": self.good() + [("other/x", "x\n", 0o644)],
+            "dot-dot": self.good() + [("lab/../../x", "x\n", 0o644)],
+            "absolute": self.good() + [("/tmp/x", "x\n", 0o644)],
+            "a symlink": self.good() + [link],
+            "a duplicate": self.good() + [("lab/lab.sh", "again\n", 0o755)],
+            "no lab.sh": [m for m in self.good() if m[0] != "lab/lab.sh"],
+            "lab.sh not executable": [("lab", None, 0o755), ("lab/lab.sh", "x\n", 0o644)] + self.good()[2:],
+            "empty": [],
+        }
+        for why, members in bad.items():
+            r = self.put(self.tar(members))
+            self.assertEqual(r.returncode, 1, (why, r.stderr))
+            self.assert_old()
+        r = self.put(self.tar(self.good())[:700])  # cut off in the middle
+        self.assertNotEqual(r.returncode, 0)
+        self.assert_old()
+        self.assertNotEqual(self.put(b"not a tar").returncode, 0)
+        self.assert_old()
+
+    def test_a_swap_cut_off_between_its_renames_is_repaired_by_the_next_put(self):
+        os.rename(self.root, self.tmp / "loop-src.prev")  # the state after the first rename
+        self.assertEqual(self.put(self.tar(self.good())).returncode, 0)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "new\n")
+
+    def test_a_live_lock_refuses_and_a_dead_ones_is_reclaimed(self):
+        lock = self.tmp / "loop-src.put.lock"
+        lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))  # this test process: alive
+        r = self.put(self.tar(self.good()))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(b"another put-src", r.stderr)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "old\n")
+        (lock / "pid").write_text("999999999")
+        self.assertEqual(self.put(self.tar(self.good())).returncode, 0)
+        # A leftover lock whose pid was reused by a live process: reclaimed once it is older than any upload.
+        lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))
+        old = os.stat(lock).st_mtime - 3600
+        os.utime(lock, (old, old))
+        self.assertEqual(self.put(self.tar(self.good("again"))).returncode, 0)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "again\n")
+
+    def test_the_verb_takes_no_argument_and_needs_a_lab_sh_path(self):
+        self.assertEqual(self.wrapper("put-src x").returncode, 2)
+        self.env_file.write_text(f"LOOP_LAB_SH={self.root}/elsewhere.sh\nLAB_DIR={self.rlab}\nLAB_ONLY='lab-2 lab-4'\n")
+        self.assertEqual(self.wrapper("put-src").returncode, 2)
+
+    def test_the_drivers_put_src_sends_its_own_tree_and_the_second_host_then_matches_it(self):
+        # lab.sh put-src through the stand-in ssh: the tree that arrives has the driver's lab.sh, byte for byte.
+        r = self.lab_sh("put-src")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_bytes(), LAB.read_bytes())
+        self.assertEqual((self.root / "versions.lock").read_bytes(), (ROOT / "versions.lock").read_bytes())
+        self.assertFalse(list((self.root).rglob("__pycache__")))
+
+    def test_put_src_has_a_dry_run_and_does_nothing_without_a_second_host(self):
+        r = self.lab_sh("--dry-run", "put-src")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("put-src", r.stdout)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "old\n")
+        r = self.lab_sh("put-src", LAB_REMOTE_NODES="", LAB_REMOTE_SSH="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("nothing to send", r.stdout)
+        self.assertEqual((self.root / "lab" / "lab.sh").read_text(), "old\n")
+
+    def test_a_second_host_without_the_verb_fails_the_command(self):
+        # An old loop-lab-remote answers an unknown verb with exit 2: put-src must fail, so live_daily.sh stops at exit 5.
+        e = self.env_file.read_text()
+        old = self.bin / "ssh"
+        old.write_text("#!/bin/bash\ncase \"$*\" in *\"-O check\"*) exit 255;; *\" -fN \"*) exit 0;; esac\ncat > /dev/null; echo 'loop-lab-remote: unknown verb' >&2; exit 2\n")
+        old.chmod(0o755)
+        r = self.lab_sh("put-src")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("put-src verb", r.stderr)
+        self.env_file.write_text(e)
 
 
 class MirrorTest(RemoteBase):

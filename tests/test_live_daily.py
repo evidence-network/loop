@@ -47,6 +47,7 @@ w() { python3 -B "$STUB_ROOT/write_finding.py" "$LAB_OUT/$1" "$2"; }
 case "$cmd" in
   check) exit "${STUB_CHECK_RC:-0}" ;;
   running) exit "${STUB_RUNNING_RC:-0}" ;;
+  put-src) exit "${STUB_PUTSRC_RC:-0}" ;;
   tools) exit "${STUB_TOOLS_RC:-0}" ;;
   exchange)
     mkdir -p "$LAB_DIR/exchange"
@@ -272,10 +273,10 @@ class LiveDailyTest(unittest.TestCase):
         # The window and the cutoff are the run's start for every step after the exchange; the exchange runs once.
         calls = self.calls()
         self.assertEqual([c.split()[0] for c in calls],
-                         ["tools", "check", "running", "exchange", "admit", "deal", "bundles", "settle", "dispute",
+                         ["tools", "check", "put-src", "running", "exchange", "admit", "deal", "bundles", "settle", "dispute",
                           "loop", "10-judge", "11-report", "circulate", "goose-pay"])
         self.assertIn(f"tools={self.lab / 'tools'}", calls[0])  # the run's own tools, first: check reads their record
-        for c in calls[3:10]:
+        for c in calls[4:11]:
             self.assertIn(f"since={since} window={since} out={out} tools=", c)
         # The Goose pass is last and sees neither the Mesh window nor the Mesh cutoff; it runs under this run's lock.
         gname = f"{self.day()}-live"
@@ -391,7 +392,7 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_refuses_on_lab_check_or_a_node_down(self):
-        for env in ({"STUB_CHECK_RC": "1"}, {"STUB_RUNNING_RC": "1"}, {"STUB_TOOLS_RC": "1"}):
+        for env in ({"STUB_CHECK_RC": "1"}, {"STUB_RUNNING_RC": "1"}, {"STUB_TOOLS_RC": "1"}, {"STUB_PUTSRC_RC": "1"}):
             self.log.unlink(missing_ok=True)
             r = self.run_daily(**env)
             self.assertEqual(r.returncode, 5, r.stderr)

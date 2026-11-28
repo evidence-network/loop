@@ -4,6 +4,8 @@
 # forwards authorized_keys.example lists. The verb comes from SSH_ORIGINAL_COMMAND, never from the key holder's shell.
 #
 #   put-token            read the mesh invite token on stdin into $LAB_DIR/run/invite.token (0600)
+#   put-src              read a tar of the driver's lab/, scripts/ and versions.lock on stdin and make it this host's copy of the tree
+#                        ($LOOP_LAB_SH's checkout root): the old tree is kept as <root>.prev (loop#513). See put_src_py below.
 #   node-start NODE      lab.sh node-start NODE
 #   node-id NODE         print NODE's node id
 #   mirror NODE          a tar of NODE's ledger, self-peer-id, binding, sharing report and build mark on stdout (no key, no payments)
@@ -25,6 +27,78 @@ set +a
 : "${LOOP_LAB_SH:?}" "${LAB_DIR:?}" "${LAB_ONLY:?}"
 read -r -a argv <<< "${SSH_ORIGINAL_COMMAND:-}"
 verb=${argv[0]:-}
+# put-src (loop#513): the driver sends its own lab/, scripts/ and versions.lock so `lab.sh running` finds the same lab.sh here.
+# The tar is checked before anything is replaced: only those three top-level names, only plain files and directories, no
+# absolute or .. names, a size cap, and the files the lab needs must be in it. It is unpacked to <root>.new and swapped in
+# with two renames under a lock; <root>.prev holds the tree it replaced (one generation), and a swap cut off between the
+# renames is repaired by the next put-src. This verb lets the driver's key put code here that the other verbs then run:
+# the trust it needs is the one the driver already carries (it runs main's reviewed code as the same lab user), see ops/live-ci/README.md.
+put_src_py='
+import os, sys, tarfile, shutil, time
+root = sys.argv[1]
+new, prev, lock = root + ".new", root + ".prev", root + ".put.lock"
+TOP = {"lab", "scripts", "versions.lock"}
+NEED = ["lab/lab.sh", "lab/remote/loop-lab-remote", "scripts/live_daily.sh", "versions.lock"]
+CAP = 256 * 1024 * 1024
+def fail(msg):
+    sys.stderr.write("loop-lab-remote: put-src: " + msg + "\n"); sys.exit(1)
+try:
+    os.mkdir(lock)
+except FileExistsError:
+    try:
+        pid = int(open(lock + "/pid").read())
+        os.kill(pid, 0)
+        # A put-src takes seconds: an older lock is a dead one whose pid was reused, not a running upload.
+        if time.time() - os.stat(lock).st_mtime > 600:
+            raise OSError("stale")
+        fail("another put-src is running")
+    except (OSError, ValueError):
+        shutil.rmtree(lock, ignore_errors=True)
+        try: os.mkdir(lock)
+        except OSError: fail("cannot take the lock")
+open(lock + "/pid", "w").write(str(os.getpid()))
+try:
+    if not os.path.exists(root) and os.path.exists(prev):
+        os.rename(prev, root)  # a swap that was cut off between its two renames
+    shutil.rmtree(new, ignore_errors=True)
+    os.mkdir(new)
+    total = 0
+    seen = set()
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tf:
+        for m in tf:
+            name = os.path.normpath(m.name)
+            parts = name.split("/")
+            if name.startswith("/") or ".." in parts or parts[0] not in TOP:
+                fail("refused member " + repr(m.name))
+            if not (m.isreg() or m.isdir()):
+                fail("refused member " + repr(m.name) + " (not a plain file or directory)")
+            if name in seen:
+                fail("duplicate member " + repr(m.name))
+            seen.add(name)
+            dest = os.path.join(new, name)
+            if m.isdir():
+                os.makedirs(dest, exist_ok=True); continue
+            total += m.size
+            if total > CAP:
+                fail("tar too large")
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            src = tf.extractfile(m)
+            with open(dest, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(dest, 0o755 if m.mode & 0o100 else 0o644)
+    for n in NEED:
+        p = os.path.join(new, n)
+        if not os.path.isfile(p): fail("the tar lacks " + n)
+    for n in ("lab/lab.sh", "lab/remote/loop-lab-remote"):
+        if not os.access(os.path.join(new, n), os.X_OK): fail(n + " is not executable")
+    shutil.rmtree(prev, ignore_errors=True)
+    if os.path.exists(root): os.rename(root, prev)
+    os.rename(new, root)
+    print("put-src: " + root + " replaced (previous kept as " + prev + ")")
+finally:
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(lock, ignore_errors=True)
+'
 node_ok() { [[ ${1:-} =~ ^lab-[1-4]$ ]] && [[ " $LAB_ONLY " == *" $1 "* ]]; }
 sha_ok() { [[ ${1:-} =~ ^[0-9a-f]{64}$ ]]; }
 case "$verb" in
@@ -35,6 +109,12 @@ case "$verb" in
     cat > "$LAB_DIR/run/invite.token.tmp"
     [ -s "$LAB_DIR/run/invite.token.tmp" ] || { rm -f "$LAB_DIR/run/invite.token.tmp"; echo "loop-lab-remote: empty token" >&2; exit 1; }
     mv "$LAB_DIR/run/invite.token.tmp" "$LAB_DIR/run/invite.token"
+    ;;
+  put-src)
+    [ "${#argv[@]}" = 1 ] || exit 2
+    case "$LOOP_LAB_SH" in */lab/lab.sh) ;; *) echo "loop-lab-remote: put-src needs LOOP_LAB_SH to end in /lab/lab.sh" >&2; exit 2 ;; esac
+    lab_dir=${LOOP_LAB_SH%/lab/lab.sh}
+    exec python3 -I -c "$put_src_py" "$lab_dir"
     ;;
   node-start | node-id | mirror)
     [ "${#argv[@]}" = 2 ] || { echo "loop-lab-remote: $verb takes one node" >&2; exit 2; }

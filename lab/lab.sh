@@ -3,10 +3,12 @@
 # what goes back into this repository. LAB-BRINGUP.md is the runbook: run the commands in its
 # order, from a clone of this repository on the lab host.
 #
-#   lab/lab.sh [--dry-run] check|running|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
+#   lab/lab.sh [--dry-run] check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
 #
 #   check     confirm the host build and the plugin against versions.lock; writes $LAB_DIR/build.json
 #             on every outcome, and exits 1 naming each failure
+#   put-src   with a second host (LAB_REMOTE_NODES): send this tree's lab/, scripts/ and versions.lock to it, so its copy of
+#             lab/lab.sh is the one `running` compares (loop#513); nothing without LAB_REMOTE_NODES. live_daily.sh runs it before `running`
 #   running   confirm every lab node is up and runs the checked build: its process is MESH_LLM_BIN and one of its
 #             plugin processes is CAPSULES_BIN (by sha256 of /proc/<pid>/exe, so Linux only); exits 1 naming each
 #             failure. When the lab has a test witness (run/witness.sh exists), it must be alive and serving its
@@ -998,6 +1000,16 @@ apply_pay_policy() {
   done
 }
 
+# The second host's copy of this tree, replaced by the driver's own (what `running` compares). The tar is of the working tree
+# the driver runs from, so the sha256 `running` compares is of the very bytes sent; the second host checks and swaps it in.
+cmd_put_src() {
+  [ "${#REMOTE[@]}" -gt 0 ] || { echo "put-src: no second host (LAB_REMOTE_NODES is empty), nothing to send"; return 0; }
+  if [ "$DRY" = 1 ]; then say tar -C "$ROOT" -cf - lab scripts versions.lock '|' ssh -S "$(remote_sock)" "$REMOTE_SSH" put-src; return 0; fi
+  # COPYFILE_DISABLE: no AppleDouble members from macOS tar; the second host refuses anything but plain files and directories.
+  COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude __pycache__ --exclude '*.pyc' -cf - lab scripts versions.lock \
+    | RCMD_STDIN=1 rcmd put-src || die "cannot put this tree on $REMOTE_SSH (is its loop-lab-remote current? it needs the put-src verb)"
+}
+
 cmd_stop() {
   local n p
   # Always lab-1..4: a lab started with LAB_TWINS=1 is stopped by a plain `stop` too. This host's own only.
@@ -1591,7 +1603,7 @@ cmd_all() {
 
 # The second host's nodes are reached through the ssh session, and the steps read their ledgers from a fresh mirror.
 case "$cmd" in
-  start | exchange | bind | commitments | bundles | twins | loop | ask | admit | deal | settle | dispute | refresh-mirror)
+  put-src | start | exchange | bind | commitments | bundles | twins | loop | ask | admit | deal | settle | dispute | refresh-mirror)
     ensure_tunnel || die "the remote nodes are not reachable" ;;
   status | join | witness) ensure_tunnel || true ;;  # driver-side files only; status says what it cannot reach
 esac
@@ -1604,5 +1616,6 @@ case "$cmd" in
   guard-moved) is_remote "${2:-}" || die "guard-moved: ${2:-} is not in LAB_REMOTE_NODES"; guard_moved "$2"; echo "guard-moved: $2 may start on $REMOTE_SSH" ;;
   check | running | tools | start | status | exchange | join | witness | relay | bind | entries | commitments | loop | admit | deal | bundles | settle | twins | dispute | ask | pack | stop | all) "cmd_$cmd" ;;
   judge-key) cmd_judge_key ;;
+  put-src) cmd_put_src ;;
   *) sed -n '6p' "$0" | sed 's/^#   //' >&2; exit 2 ;;
 esac
