@@ -305,7 +305,10 @@ class Step01LiveTest(LiveCase):
 
 
 class JoinedLab(LiveCase):
-    """Each node's book is made here by join.sh with its TEST key, as lab/lab.sh join makes it."""
+    """Each node's book is made here by join.sh with its TEST key, as lab/lab.sh join makes it. A new book is a
+    month-windowed shelf (book/book/shelf.db); join_env can make it the JSONL store the first lab nodes have."""
+    join_env = {}
+    store = "shelf.db"
 
     def setUp(self):
         super().setUp()
@@ -321,15 +324,23 @@ class JoinedLab(LiveCase):
             r = subprocess.run([str(ROOT / "join.sh"), "--name", name, "--node-key",
                                 str(home / ".local/share/capsules/keys/node-key.pem"), "--controller-key", str(ctl),
                                 "--out", str(self.tmp / "join" / name), "--home", str(home / "join-book")],
-                               capture_output=True, text=True, env=self.env)
+                               capture_output=True, text=True, env=dict(self.env, **self.join_env))
             self.assertEqual(r.returncode, 0, r.stderr)
             (home / "join-book" / "node.seed").unlink()  # as lab/lab.sh join does
 
 
 class Step02LiveTest(JoinedLab):
     def records(self, name):
-        path = self.lab_dir / "nodes" / name / "join-book" / "book" / "book" / "records" / "records.jsonl"
-        return [json.loads(ln) for ln in path.read_text().splitlines()]
+        """The headers of the node's book records, through capsulectl (`cll list --all` for the entries and the
+        book's own store for what they carry), so the same read serves a windowed shelf and a JSONL store."""
+        home = self.lab_dir / "nodes" / name / "join-book"
+        env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"),
+                   CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(CAPSULECTL.parent)))
+        r = subprocess.run([str(CAPSULECTL), "cll", "list", "--profile", name, "--all", "--limit", "1000"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [{"header": {"subject_ref": e.get("capsule_id")}, "record_id": e["record_id"]}
+                for e in json.loads(r.stdout)["entries"]]
 
     def test_each_node_appends_to_its_own_book_and_only_the_witness_is_not_checked(self):
         before = {name: len(self.records(name)) for name in NODE_KEYS}
@@ -379,6 +390,68 @@ class Step02LiveTest(JoinedLab):
                          ["a witness receipt on the book's checkpoint, and its verification"])
         self.assertIn("node operator-1: book lab-1-book", r["detail"])
         self.assertIn("node operator-2: book lab-2-book", r["detail"])
+
+
+class Step02LiveJsonlBookTest(Step02LiveTest):
+    """The same assertions on a JSONL book, the store lab-1..4 were created with: a reproduced scratch book
+    (SOURCE_DATE_EPOCH) is not windowed."""
+    join_env = {"SOURCE_DATE_EPOCH": "1700000000"}
+    store = "records"
+
+    def test_the_book_is_a_jsonl_store(self):
+        book = self.lab_dir / "nodes" / "lab-1" / "join-book" / "book" / "book"
+        self.assertTrue((book / "records" / "records.jsonl").is_file())
+        self.assertFalse((book / "shelf.db").exists())
+
+
+class Step02LiveWindowedBookTest(JoinedLab):
+    def test_a_fresh_join_is_a_windowed_shelf_and_step_02_records_its_window(self):
+        book = self.lab_dir / "nodes" / "lab-1" / "join-book" / "book" / "book"
+        self.assertTrue((book / "shelf.db").is_file())
+        self.assertFalse((book / "records").exists())
+        r = self.step("02-book", self.pop, self.env)
+        self.assertEqual([n["what"] for n in r["not_checked"]],
+                         ["a witness receipt on the book's checkpoint, and its verification"], r["detail"])
+        inputs = json.loads((self.findings / "02-book" / "lab-1" / "inputs.json").read_text())
+        self.assertEqual(inputs["book_id"], "lab-1-book")
+        self.assertRegex(inputs["window"], r"^lab-1-book/\d{4}-\d{2}$")
+        self.assertIn(inputs["window"], inputs["windows"])
+
+
+class Step02LiveChecksWindowTest(unittest.TestCase):
+    """live_checks holds a windowed book's header, coordinates and checkpoint to the window of that book."""
+
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader("step02_for_window", str(ROOT / "steps" / "02-book"))
+        self.m = importlib.util.module_from_spec(importlib.util.spec_from_loader("step02_for_window", loader))
+        loader.exec_module(self.m)
+
+    def checks(self, window, windows):
+        import hashlib
+        header = {"book_id": "lab-1-book/2026-11", "seq": 5, "subject_ref": "cap"}
+        digest = hashlib.sha256(self.m.jcs(header)).hexdigest()
+        bundle = {"root": "rec", "records": [{"capsule_id": "rec", "key_id": "n", "model_attestation": {
+                      "compute_attestation": {"agent_input_digest": digest}}}],
+                  "completeness_certificate": {"memberships": {"rec": {"log_coordinates": {
+                      "log_id": "lab-1-book/2026-11", "seq": 5}}}},
+                  "extensions": {"producer-key/v1": {"public_key": "n"}},
+                  "checkpoint": {"key_id": "k", "log_id": "lab-1-book/2026-11", "mmr_size": 9}}
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "verify.json").write_text(json.dumps({"verdict": "VALID"}))
+            (Path(d) / "bundle.json").write_text(json.dumps(bundle))
+            (Path(d) / "book-record.json").write_text(json.dumps({"record_id": "rec", "header": header}))
+            return self.m.live_checks(0, Path(d), "cap", {"sequence": 5}, "n", "lab-1-book", "k", window, windows)
+
+    def test_the_book_s_own_listed_window_holds(self):
+        c = self.checks("lab-1-book/2026-11", ["lab-1-book/2026-10", "lab-1-book/2026-11"])
+        self.assertTrue(all(c[k]["ok"] for k in ("record", "position", "signer", "checkpoint")), c)
+
+    def test_another_books_window_a_bad_month_or_an_unlisted_one_holds_nothing(self):
+        for window, windows in (("lab-2-book/2026-11", ["lab-2-book/2026-11"]),
+                                ("lab-1-book/2026-13", ["lab-1-book/2026-13"]),
+                                ("lab-1-book/2026-11", ["lab-1-book/2026-10"])):
+            c = self.checks(window, windows)
+            self.assertFalse(any(c[k]["ok"] for k in ("record", "position", "checkpoint")), window)
 
 
 class Step02LiveVerifyTest(JoinedLab):
