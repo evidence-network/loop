@@ -1,0 +1,39 @@
+{
+  "asserts": "the report page renders only from step 08's manifest, step 10's Results and the deal and settlement records they cite, every number on it has a denominator, none of its data is a score, and its byte digest is sealed in the reporting node's book",
+  "detail": "run 2026-11-29-live-1: Deals judged: 337 of 337 deal records step 08 lists, from 1 of 1 deal steps; 326 of 337 live halves pair into deals, one per exchange held on both nodes, each citing both halves (11 of 337 halves have no pair on another node). Settlements judged: 3 of 3 settlement records step 08 lists, from 1 of 1 settlement steps. Asks judged: 9 of 9 ask records step 08 lists, from 1 of 1 ask steps. Disputes counted as found: 1 of 1 dispute records step 08 lists, from 1 of 1 dispute steps. come_through.served_as_agreed (Served as agreed): met in 0 of 1, not met in 0 of 1, not evaluable in 1 of 1 deal Results. the pinned pack's own evaluator, over the nodes' own chains, answers this term for 114 of 229 deal sides: met 101 of 114, not_evaluable 13 of 114. come_through.served_named_model (Served the model it named): met in 0 of 1, not met in 0 of 1, not evaluable in 1 of 1 deal Results. the pinned pack's own evaluator, over the nodes' own chains, answers this term for 114 of 229 deal sides: met 100 of 114, not_evaluable 14 of 114 (adjudicated, provider_states). come_through.paid_as_agreed (Paid as agreed): met in 1 of 1, not met in 0 of 1, not evaluable in 0 of 1 settlement Results. ask-answered (an ask is answered or its absence recorded): met in 1 of 1, not met in 0 of 1, not evaluable in 0 of 1 ask Results. referee-result (the referee's sealed Result, cited and counted as found, never judged again): met in 1 of 1, not met in 0 of 1, not evaluable in 0 of 1 dispute Results. The roll-up cites 4 of 4 finer Results: met in 3 of 4, not met in 0 of 4, not evaluable in 1 of 4. The page is the pinned builder's, its digest sealed in the reporting book by book report build --seal and matched by book report check; the builder's viewer script is pinned code and was not scanned for score-like words. The records are operator-collected from the lab's own nodes; this proves the report, not how an operator gets bundles from peers. Outside this step's assertion: the pinned pack's own evaluator does not run for 06-settle, whose kind binding.json gives no evaluator inputs: step 10 applies the pack's terms there to the results 08 re-derived: evidence-network/loop#157. Outside this step's assertion: the page's text naming its two questions (did the evidence verify, is this the page the publisher issued): action-state-group/capsule-viewer#158. Outside this step's assertion: a check that both sides' deals agree: only the payer seals a deal for now: Mesh-LLM/capsules-plugin#134. On live, step 10's Results are under the live judge key: the judge key is held on the lab host by the lab operator account that also runs the nodes: same operator, not an independent judge.",
+  "finished": "2026-11-29T07:07:35Z",
+  "name": "report",
+  "not_checked": [],
+  "pinned": {
+    "capsulectl": {
+      "ref": "capsulectl/v0.1.3",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsulectl-book": {
+      "ref": "capsulectl/v0.1.3",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "report.json",
+      "sha256": "3a7dcc7ddd85de6a25c7521e8de1d241215021f2795420de185ae48033f104b8"
+    },
+    {
+      "path": "result.bundle.json",
+      "sha256": "fcfaa9cb09507f4e42270f9afeee4a638269d613d404b028b2b4785cbb50a9c5"
+    },
+    {
+      "path": "seal.bundle.json",
+      "sha256": "a30b138ada53e822656ee852d0cf3b70d25ed63c7c76717ab4ed72e9362d6dc2"
+    },
+    {
+      "path": "check.json",
+      "sha256": "16c168fbcf6b88fc400e5d5aa85239e1cb0819ab33211bd667b7f9926e01d27d"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-11-29T06:53:08Z",
+  "step": "11"
+}
