@@ -332,11 +332,12 @@ node from `~/loop` (on `main`), with `~/loop-data` beside it, in this order.
 1. The confidence check, while the rehearsal still runs. `lab/lab.sh check`
    (on the lab host, with its settings as in `LAB-BRINGUP.md`) records the
    build the nodes run in `$LAB_DIR/build.json`; the reports themselves do not
-   record it. The check reads loop-data's slots as the reporter pushed them:
+   record it. The check reads loop-data's slots as the reporter pushed them, and the dependency snapshot `lab.sh check` resolved
+   (`$LAB_DIR/deps.json`: the capsules row floats on main, so the build is compared with the commit that snapshot names):
 
    ```sh
    lab/lab.sh check
-   python3 scripts/rehearsal_confidence.py ~/loop-data/reports/rehearsal --build-json "$LAB_DIR/build.json"
+   LOOP_DEPS="$LAB_DIR/deps.json" python3 scripts/rehearsal_confidence.py ~/loop-data/reports/rehearsal --build-json "$LAB_DIR/build.json"
    ```
 
    It prints `CONFIDENT` (exit 0) when the newest 12 slots or more (two hours)
