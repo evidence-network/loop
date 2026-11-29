@@ -1,6 +1,8 @@
 # toolchain.lock: the Go and Rust that scripts/goose_toolchain.sh installs under $LOOP_TOOLS/toolchain when the host has none
 # that is new enough. One row per line: <key> <value...>. Exact versions, and the sha256 of the Go tarball and of rustup-init: a file
 # whose digest differs is never unpacked or run. rustup-init then fetches the pinned Rust, which it checks against its release manifest. Not a dependency row (versions.lock is repositories and refs).
+# A pull request moves these pins (the versions and their digests together) when a dependency needs a newer Go or Rust than min-go
+# or min-rust, or a pinned release should move; tests/test_goose_toolchain.py checks the pins are at least the minimums and the README states them.
 #
 # The oldest Go and Rust the Goose tools build with: every dependency's go.mod says `go 1.27.0`, the crates say
 # `rust-version = "1.88"`. A host Go or Rust at least this new is used as it is.

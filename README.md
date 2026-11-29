@@ -42,9 +42,11 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 
 What it needs, before you run it:
 
-- **On the machine** (git and python3 to start the command; the rest it checks first and, if one is missing, answers with the one install line for your system): git, curl, openssl 3 (as `openssl`), flock, a C compiler, python3 3.10 or later with its venv module, and network. On Debian or Ubuntu, as root:
-  `apt-get install -y ca-certificates git curl openssl util-linux build-essential python3 python3-venv` (with `sudo` in front when you are not root). On a Mac: `xcode-select --install`, then `brew install git openssl@3 python3 flock bash coreutils` (bash 4 or later and GNU timeout are also needed).
-- **Go 1.27 or later and Rust 1.88 or later (cargo and rustc):** the command installs them itself when your machine has none that new (Debian and Ubuntu packages are older). It downloads the pinned Go release and the pinned rustup installer (`steps/toolchain.lock`: exact versions, each file's sha256 checked before it is unpacked or run), then rustup downloads the pinned Rust release, checked against its release manifest, from go.dev and static.rust-lang.org; it says so before it does, and puts them only under `~/.cache/evidence-network-loop/toolchain` (`$LOOP_TOOLS/toolchain`): no system path, no shell profile, and a Go or Rust you already have that is new enough is used as it is. If a download is blocked, install Go and Rust by hand from https://go.dev/dl/ and https://rustup.rs and run the command again.
+- **git and python3** to start the command.
+- **System packages**, which the command checks first and, if one is missing, answers with the one install line for your system: curl, openssl 3 (as `openssl`), flock, a C compiler, python3 3.10 or later with its venv module, and network. On Debian or Ubuntu, as root (with `sudo` in front when you are not root):
+  `apt-get install -y ca-certificates git curl openssl util-linux build-essential python3 python3-venv`. On a Mac: `xcode-select --install`, then `brew install git openssl@3 python3 flock`.
+- **On a Mac also** bash 4 or later and GNU timeout: `brew install bash coreutils`. The command says so when they are missing.
+- **Go 1.27.0 or later and Rust 1.88.0 or later (cargo and rustc):** the command installs them itself when your machine has none that new (on current Debian and Ubuntu releases the packaged Go and Rust are older than this). It downloads the pinned Go release from go.dev and the pinned rustup installer from static.rust-lang.org (`steps/toolchain.lock`: exact versions, each file's sha256 checked before it is unpacked or run), then rustup downloads the pinned Rust release from static.rust-lang.org, checked against its release manifest. It says so before it does, and puts them only under `~/.cache/evidence-network-loop/toolchain` (`$LOOP_TOOLS/toolchain`): no system path, no shell profile, and a Go or Rust you already have that is new enough is used as it is. If a download is blocked, install Go and Rust by hand from https://go.dev/dl/ and https://rustup.rs and run the command again.
 
 Then:
 
@@ -52,7 +54,7 @@ Then:
 ./loop.sh --ecosystem goose
 ```
 
-One command, no other step. The first time, and whenever a dependency's `main` has moved since, it installs the Goose tools (a few minutes, longer when it has to download Go and Rust; `scripts/goose_tools.sh` does the same on its own, and `--check` says whether anything is missing). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
+One command, once the machine list above is installed. The first time, and whenever a dependency's `main` has moved since, it installs the Goose tools (a few minutes, longer when it has to download Go and Rust; `scripts/goose_tools.sh` does the same on its own, and `scripts/goose_tools.sh --check` installs nothing and prints nothing: it exits 0 when the Goose tools are installed, 1 when they are not). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
 simulated payment, no money moves), checks each step, and ends with whether a purchase happened, what was bought and for
 how much, which keys paid and were paid, what the seller's history card says (the seller's own statement, not recounted by
 the run), the page to open (`status.html` in the run's findings folder), and one closing line:
@@ -60,7 +62,7 @@ the run), the page to open (`status.html` in the run's findings folder), and one
 - `DONE` (exit 0): the purchase happened and every step that runs on Goose passed; the other steps are not wired for Goose yet.
 - `FAILED` (exit 3): what failed and what to do next. The purchase may still have happened; the line says so.
 - `NOTHING RAN` (exit 4): only after `--no-install` when the tools are missing, or when an install finished but left a tool
-  missing. Run `scripts/goose_tools.sh` (`--check` says whether anything is missing), then the command again. Exit 2 is a
+  missing. Run `scripts/goose_tools.sh`, then the command again. Exit 2 is a
   missing bash 4 or GNU timeout, before anything ran, with the same word and the fix.
 
 The twelve steps, in the order `loop.sh` names them. Each asserts one fact and writes one finding. The Mesh and Goose columns say what the step checks in each ecosystem; whether a step passes today is on the status page ([status/README.md](status/README.md)), not here.
