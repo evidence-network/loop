@@ -156,6 +156,16 @@ class PlainDetailTest(unittest.TestCase):
         self.assertIn("2 strangers asked for its history card", two)
 
 
+class PrintedLineTest(unittest.TestCase):
+    def test_a_one_line_detail_follows_the_result_and_a_multi_line_one_starts_on_its_own_line(self):
+        self.assertEqual(finding.line("07-ask", {"result": "PASS", "detail": "all good"}), "07-ask: PASS: all good")
+        out = finding.line("12-join", {"result": "PASS", "detail": "probe backend: goose. a: joined as x (loop_join's commitment and its "
+                                       "join record verify), the commitment it is asked through names no controller binding "
+                                       "(optional, u137), history_card/2 probed by 1 stranger(s)"})
+        self.assertTrue(out.startswith("12-join: PASS:\n  a: joined as x."), out)
+        self.assertEqual(out, "\n".join(x.rstrip() for x in out.split("\n")))
+
+
 class CheckoutRefTest(unittest.TestCase):
     """finding.checkout_ref: the revision a Goose run records, compared with the goose-g1 pin (loop#501)."""
 

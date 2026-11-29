@@ -1659,13 +1659,13 @@ def main(argv=None):
         run_reporter(pop, a.out, a.console, self_node=a.self_node, second_console=a.second_console,
                      node_consoles=node_consoles)
         r = judge_live(pop, a.out, started)
-        print(f"12-join: {r['result']}: {finding.plain(r['detail'])}", file=sys.stderr)
+        print(finding.line("12-join", r), file=sys.stderr)
         return 0
     else:
         print(f"12-join: unknown probe backend {which!r}", file=sys.stderr)
         return 2
     r = conclude(a.out, pop["population"], failures, not_checked, proof, lines, started, which)
-    print(f"12-join: {r['result']}: {finding.plain(r['detail'])}", file=sys.stderr)
+    print(finding.line("12-join", r), file=sys.stderr)
     return 0
 
 

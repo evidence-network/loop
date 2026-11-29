@@ -220,7 +220,14 @@ def plain(detail):
     for pattern, new in PLAIN:
         detail = pattern.sub(new, detail)
     detail = re.sub(r";\s*\n", "\n", re.sub(r"\.;", ".", detail)).replace("optional..", "optional.")
+    detail = re.sub(r"[ \t]+(?=\n|$)", "", detail)
     return re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28,}\b", r"\1", detail)
+
+
+def line(step, r):
+    """The line a run prints for a step's finding: its result and the detail in plain words."""
+    d = plain(r["detail"])
+    return f"{step}: {r['result']}:" + ("" if d.startswith("\n") else " ") + d
 
 
 def sha256(path):
