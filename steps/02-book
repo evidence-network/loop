@@ -78,6 +78,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -290,7 +291,8 @@ def book_profile(book_dir):
         except OSError:
             continue
         if f.get("connection.database") and Path(f["connection.database"]).resolve() == want:
-            return {"trusted_keys": f.get("trusted_keys") or [],
+            return {"trusted_keys": f.get("trusted_keys") or [], "log_id": f.get("log_id", ""),
+                    "checkpoint_keys": f.get("checkpoint.trusted_keys") or [],
                     "endpoint": f.get("checkpoint.endpoint", ""), "public_key": f.get("checkpoint.public_key", "")}
     return None
 
@@ -424,9 +426,16 @@ def live_book(cap, name, data_dir, book_dir, profile, node_keys, out, work, time
             f.write(seed_of(data_dir / "keys" / "node-key.pem") + "\n")
         node_pub = json.loads(cap_run("key", "key", "show-public", seed).stdout)["public_key"]
         cp_pub = json.loads(cap_run("key", "key", "show-public", book_dir / "checkpoint.seed").stdout)["public_key"]
-        records = book_dir / "book" / "book" / "records"
-        first = json.loads((records / "checkpoints.jsonl").read_text().splitlines()[0])
-        book_id, book_key = first["log_id"], first["key_id"]
+        if (book_dir / "book" / "book" / SHELF).is_file():
+            # A windowed shelf: the book is named by its profile's log id and checkpoint key (what join.sh's
+            # commitment names; the key is the one the profile trusts and the book signs with), and the record and window are read through capsulectl below.
+            if not profile["log_id"] or cp_pub not in profile["checkpoint_keys"]:
+                raise ValueError("the book's profile names no log_id, or does not trust the checkpoint key it signs with")
+            book_id, book_key = profile["log_id"], cp_pub
+        else:
+            records = book_dir / "book" / "book" / "records"
+            first = json.loads((records / "checkpoints.jsonl").read_text().splitlines()[0])
+            book_id, book_key = first["log_id"], first["key_id"]
         bound = profile["trusted_keys"]
         inputs.update(node_pub=node_pub, checkpoint_pub=cp_pub, book_id=book_id, book_key=book_key, bound=bound,
                       witness={"endpoint": bool(profile["endpoint"]), "public_key": profile["public_key"]})
@@ -456,16 +465,24 @@ def live_book(cap, name, data_dir, book_dir, profile, node_keys, out, work, time
         done.append("checkpoint.json")
         cap_run("bundle", "book", "bundle", "--profile", name, "--root", capsule_id, "--out", out / "bundle.json")
         done.append("bundle.json")
+        # The book record that carries the appended capsule: its header is the root's disclosed agent_input, the same
+        # on a JSONL store and a windowed shelf; capsulectl verify --bundle and the digest check hold it to the
+        # signed record (live_checks).
+        cap_run("disclose", "book", "disclose", "--profile", name, "--root", capsule_id, "--out", work / "disclose.json")
+        disclosed = json.loads((work / "disclose.json").read_text())
+        root = disclosed["root"]
+        (out / "book-record.json").write_text(json.dumps(
+            {"record_id": root, "header": disclosed["disclosures"][root]["agent_input"]}, sort_keys=True) + "\n")
+        if (book_dir / "book" / "book" / SHELF).is_file():
+            listed = json.loads(cap_run("window", "book", "window", "list", "--profile", name).stdout)
+            inputs.update(window=json.loads((out / "book-record.json").read_text())["header"].get("book_id"),
+                          windows=[w["log_id"] for w in listed["windows"]])
     except RuntimeError as e:
         return keep(failed={"stage": str(e)})
     except (OSError, ValueError, KeyError, IndexError) as e:
         (out / "input.stderr.txt").write_text(f"{e}\n")
         return keep(failed={"stage": "input", "error": str(e)})
 
-    # The book record that carries the appended capsule.
-    line = next((ln for ln in (records / "records.jsonl").read_text().splitlines()
-                 if json.loads(ln)["header"].get("subject_ref") == capsule_id), None)
-    (out / "book-record.json").write_text((line or "null") + "\n")
     witnessed = {}
     if profile["endpoint"]:
         # Deliver this run's checkpoint to the book's witness; the book keeps the receipt it gets.
@@ -487,6 +504,7 @@ def live_book(cap, name, data_dir, book_dir, profile, node_keys, out, work, time
 
 # What the live judge reads beside the proof files, so step 08 runs it again on the proof alone (loop#188).
 INPUTS_FILE = "inputs.json"  # per node: the keys and book coordinates read, the witness exit codes, a failed stage
+SHELF = "shelf.db"  # a windowed book store (evidencebook#805): book/book/shelf.db
 NODES_FILE = "nodes.json"  # the pins found, and per node whether its data_dir and book_dir were read
 
 
@@ -518,7 +536,8 @@ def judge_book(cap, out):
     (out / "verify.stderr.txt").unlink(missing_ok=True)
     if r.returncode:
         (out / "verify.stderr.txt").write_text(r.stderr)
-    checks = live_checks(r.returncode, out, capsule_id, appended, node_pub, book_id, book_key)
+    checks = live_checks(r.returncode, out, capsule_id, appended, node_pub, book_id, book_key, inputs.get("window"),
+                         inputs.get("windows") or ())
     checks["node_key"] = {"ok": node_pub in bound, "detail": f"node key {node_pub}; the book was bound to {bound}"}
     proof = LIVE_PROOF + [INPUTS_FILE, "checks.json"] + (["verify.stderr.txt"] if r.returncode else [])
     gap = None
@@ -707,8 +726,15 @@ def openssl_ed25519():
         and int(r.stdout[8:].split(".")[0]) >= 3
 
 
-def live_checks(rc, out, capsule_id, appended, node_pub, book_id, book_key):
-    """The checks on one node's proof bytes: {name: {ok, detail}}."""
+def live_checks(rc, out, capsule_id, appended, node_pub, book_id, book_key, window=None, windows=()):
+    """The checks on one node's proof bytes: {name: {ok, detail}}. A windowed book (a month-windowed shelf, evidencebook
+    #805) is named by `book_id`, its profile's log id, and its records, membership coordinates and checkpoint carry
+    the window's log id, `<book_id>/<YYYY-MM>`: `window`, which must be exactly that and one of the store's `windows`.
+    A JSONL book has no window and carries `book_id` itself."""
+    chain = book_id
+    if window is not None:
+        ok = re.fullmatch(re.escape(book_id) + r"/\d{4}-(0[1-9]|1[0-2])", window) is not None and window in windows
+        chain = window if ok else None
     def bad(e):
         return {"ok": False, "detail": f"unreadable: {e}"}
     checks = {}
@@ -731,12 +757,12 @@ def live_checks(rc, out, capsule_id, appended, node_pub, book_id, book_key):
         digest = hashlib.sha256(jcs(header)).hexdigest()
         bound = rec.get("model_attestation", {}).get("compute_attestation", {}).get("agent_input_digest")
         ok = (book.get("record_id") == root and digest == bound and header.get("subject_ref") == capsule_id
-              and header.get("book_id") == book_id)
+              and header.get("book_id") == chain)
         checks["record"] = {"ok": ok, "detail": f"book record {book.get('record_id')} (bundle root {root}) "
                                                 f"carries capsule {header.get('subject_ref')} in book "
                                                 f"{header.get('book_id')}; header digest {digest}, signed {bound}"}
         coords = b["completeness_certificate"]["memberships"][root]["log_coordinates"]
-        ok = (coords.get("log_id") == book_id and coords.get("seq") == appended.get("sequence") == header.get("seq"))
+        ok = (coords.get("log_id") == chain and coords.get("seq") == appended.get("sequence") == header.get("seq"))
         checks["position"] = {"ok": ok, "detail": f"log {coords.get('log_id')} seq {coords.get('seq')}, "
                                                   f"appended at {appended.get('sequence')}"}
         producer = b.get("extensions", {}).get("producer-key/v1", {}).get("public_key")
@@ -744,7 +770,7 @@ def live_checks(rc, out, capsule_id, appended, node_pub, book_id, book_key):
         checks["signer"] = {"ok": ok, "detail": f"record key_id {rec.get('key_id')}, producer key {producer}, "
                                                 f"node key {node_pub}"}
         cp = b["checkpoint"]
-        ok = cp.get("key_id") == book_key and cp.get("log_id") == book_id
+        ok = cp.get("key_id") == book_key and cp.get("log_id") == chain
         checks["checkpoint"] = {"ok": ok, "detail": f"checkpoint over {cp.get('mmr_size')} nodes of "
                                                     f"{cp.get('log_id')}, signed by {cp.get('key_id')}, the book's "
                                                     f"checkpoint key {book_key}"}
@@ -775,8 +801,13 @@ def main_live(pop, out, started):
             need = {"data_dir": ("keys/node-key.pem",),
                     "book_dir": ("checkpoint.seed", "book/book/records/checkpoints.jsonl",
                                  "book/book/records/records.jsonl")}
+            # A book is a JSONL store or a month-windowed shelf (book/book/shelf.db): either is read.
+            shelf = ("checkpoint.seed", f"book/book/{SHELF}")
             dirs = {f: live.readable(entry, f, *files) for f, files in need.items()}
+            dirs["book_dir"] = dirs["book_dir"] or live.readable(entry, "book_dir", *shelf)
             why = {f: live.why_not(entry, f, *need[f]) for f, d in dirs.items() if d is None}
+            if "book_dir" in why and why["book_dir"] == f"book_dir has no readable {need['book_dir'][1]}":
+                why["book_dir"] = f"book_dir has no readable {need['book_dir'][1]} or book/book/{SHELF}"
             profile = book_profile(dirs["book_dir"]) if dirs["book_dir"] else None
             if dirs["book_dir"] and profile is None:
                 why["book_dir"] = "book_dir has no book profile whose store is its book/ (config/capsule/profiles)"

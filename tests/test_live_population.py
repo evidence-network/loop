@@ -36,6 +36,7 @@ TOOLS = Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache" / "evidence-
 SEAL_TOOLS = (TOOLS / "01-seal" / "venv" / "bin" / "python", TOOLS / "01-seal" / "bin" / "cross_language")
 CAPSULECTL = TOOLS / "bin" / "capsulectl"
 DRIVER = Path(os.environ.get("LOOP_STEP02_BOOK_BIN") or TOOLS / "02-book" / "bin" / "loop-step02-book")
+JSONL_PLUGIN_ROOTS = os.environ.get("LOOP_JSONL_PLUGIN_ROOTS", "")
 UNSET_LAB_DIR = ("book_dir names $LAB_DIR, which this step's environment does not set "
                  "(export it, or run the loop through lab/lab.sh loop)")
 
@@ -305,13 +306,20 @@ class Step01LiveTest(LiveCase):
 
 
 class JoinedLab(LiveCase):
-    """Each node's book is made here by join.sh with its TEST key, as lab/lab.sh join makes it."""
+    """Each node's book is made here by join.sh with its TEST key, as lab/lab.sh join makes it. A new book is a
+    month-windowed shelf (book/book/shelf.db); join_env can make it the JSONL store the first lab nodes have."""
+    join_env = {}
+    store = "shelf.db"
 
     def setUp(self):
         super().setUp()
         need(CAPSULECTL, "steps/12-join.setup.sh")
         if shutil.which("openssl") is None:
             self.skipTest("SKIPPED LOUDLY: openssl is not installed; join.sh needs it")
+        plugin = self.join_env.get("CAPSULECTL_PLUGIN_ROOTS")
+        if plugin is not None:
+            need(Path(plugin or "/nonexistent") / "capsulectl-book", "LOOP_JSONL_PLUGIN_ROOTS=<dir with a capsulectl-book built "
+                 "before evidencebook#805, e.g. evidencebook d4515d78~1: go build ./cmd/capsulectl-book in capsulectl/>")
         self.pop, self.lab_dir, self.env = self.lab()
         for name in NODE_KEYS:
             home = self.lab_dir / "nodes" / name
@@ -321,15 +329,23 @@ class JoinedLab(LiveCase):
             r = subprocess.run([str(ROOT / "join.sh"), "--name", name, "--node-key",
                                 str(home / ".local/share/capsules/keys/node-key.pem"), "--controller-key", str(ctl),
                                 "--out", str(self.tmp / "join" / name), "--home", str(home / "join-book")],
-                               capture_output=True, text=True, env=self.env)
+                               capture_output=True, text=True, env=dict(self.env, **self.join_env))
             self.assertEqual(r.returncode, 0, r.stderr)
             (home / "join-book" / "node.seed").unlink()  # as lab/lab.sh join does
 
 
 class Step02LiveTest(JoinedLab):
     def records(self, name):
-        path = self.lab_dir / "nodes" / name / "join-book" / "book" / "book" / "records" / "records.jsonl"
-        return [json.loads(ln) for ln in path.read_text().splitlines()]
+        """The headers of the node's book records, through capsulectl (`cll list --all` for the entries and the
+        book's own store for what they carry), so the same read serves a windowed shelf and a JSONL store."""
+        home = self.lab_dir / "nodes" / name / "join-book"
+        env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"),
+                   CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(CAPSULECTL.parent)))
+        r = subprocess.run([str(CAPSULECTL), "cll", "list", "--profile", name, "--all", "--limit", "1000"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [{"header": {"subject_ref": e.get("capsule_id")}, "record_id": e["record_id"]}
+                for e in json.loads(r.stdout)["entries"]]
 
     def test_each_node_appends_to_its_own_book_and_only_the_witness_is_not_checked(self):
         before = {name: len(self.records(name)) for name in NODE_KEYS}
@@ -379,6 +395,69 @@ class Step02LiveTest(JoinedLab):
                          ["a witness receipt on the book's checkpoint, and its verification"])
         self.assertIn("node operator-1: book lab-1-book", r["detail"])
         self.assertIn("node operator-2: book lab-2-book", r["detail"])
+
+
+class Step02LiveJsonlBookTest(Step02LiveTest):
+    """The same assertions on a JSONL book, the store lab-1..4 were created with. A current capsulectl-book writes a
+    live book only as a windowed shelf (a SOURCE_DATE_EPOCH book is JSONL but refuses live writes), so the join runs
+    with a capsulectl-book built before evidencebook#805, in LOOP_JSONL_PLUGIN_ROOTS; the test skips without it."""
+    join_env = {"CAPSULECTL_PLUGIN_ROOTS": JSONL_PLUGIN_ROOTS}
+    store = "records"
+
+    def test_the_book_is_a_jsonl_store(self):
+        book = self.lab_dir / "nodes" / "lab-1" / "join-book" / "book" / "book"
+        self.assertTrue((book / "records" / "records.jsonl").is_file())
+        self.assertFalse((book / "shelf.db").exists())
+
+
+class Step02LiveWindowedBookTest(JoinedLab):
+    def test_a_fresh_join_is_a_windowed_shelf_and_step_02_records_its_window(self):
+        book = self.lab_dir / "nodes" / "lab-1" / "join-book" / "book" / "book"
+        self.assertTrue((book / "shelf.db").is_file())
+        self.assertFalse((book / "records").exists())
+        r = self.step("02-book", self.pop, self.env)
+        self.assertEqual([n["what"] for n in r["not_checked"]],
+                         ["a witness receipt on the book's checkpoint, and its verification"], r["detail"])
+        inputs = json.loads((self.findings / "02-book" / "lab-1" / "inputs.json").read_text())
+        self.assertEqual(inputs["book_id"], "lab-1-book")
+        self.assertRegex(inputs["window"], r"^lab-1-book/\d{4}-\d{2}$")
+        self.assertIn(inputs["window"], inputs["windows"])
+
+
+class Step02LiveChecksWindowTest(unittest.TestCase):
+    """live_checks holds a windowed book's header, coordinates and checkpoint to the window of that book."""
+
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader("step02_for_window", str(ROOT / "steps" / "02-book"))
+        self.m = importlib.util.module_from_spec(importlib.util.spec_from_loader("step02_for_window", loader))
+        loader.exec_module(self.m)
+
+    def checks(self, window, windows):
+        import hashlib
+        header = {"book_id": "lab-1-book/2026-11", "seq": 5, "subject_ref": "cap"}
+        digest = hashlib.sha256(self.m.jcs(header)).hexdigest()
+        bundle = {"root": "rec", "records": [{"capsule_id": "rec", "key_id": "n", "model_attestation": {
+                      "compute_attestation": {"agent_input_digest": digest}}}],
+                  "completeness_certificate": {"memberships": {"rec": {"log_coordinates": {
+                      "log_id": "lab-1-book/2026-11", "seq": 5}}}},
+                  "extensions": {"producer-key/v1": {"public_key": "n"}},
+                  "checkpoint": {"key_id": "k", "log_id": "lab-1-book/2026-11", "mmr_size": 9}}
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "verify.json").write_text(json.dumps({"verdict": "VALID"}))
+            (Path(d) / "bundle.json").write_text(json.dumps(bundle))
+            (Path(d) / "book-record.json").write_text(json.dumps({"record_id": "rec", "header": header}))
+            return self.m.live_checks(0, Path(d), "cap", {"sequence": 5}, "n", "lab-1-book", "k", window, windows)
+
+    def test_the_book_s_own_listed_window_holds(self):
+        c = self.checks("lab-1-book/2026-11", ["lab-1-book/2026-10", "lab-1-book/2026-11"])
+        self.assertTrue(all(c[k]["ok"] for k in ("record", "position", "signer", "checkpoint")), c)
+
+    def test_another_books_window_a_bad_month_or_an_unlisted_one_holds_nothing(self):
+        for window, windows in (("lab-2-book/2026-11", ["lab-2-book/2026-11"]),
+                                ("lab-1-book/2026-13", ["lab-1-book/2026-13"]),
+                                ("lab-1-book/2026-11", ["lab-1-book/2026-10"])):
+            c = self.checks(window, windows)
+            self.assertFalse(any(c[k]["ok"] for k in ("record", "position", "checkpoint")), window)
 
 
 class Step02LiveVerifyTest(JoinedLab):
@@ -797,7 +876,9 @@ class Step02LiveWitnessTest(JoinedLab):
         entries = {e["dir"]: e for e in json.loads((self.findings / "08-verify" / "verified.json").read_text())["steps"]}
         self.assertEqual(entries["02-book"]["status"], "reproduced", entries["02-book"]["problems"])
         # The receipt is held offline from the proof (loop#219), so 08 no longer rests on capsulectl's state.
-        self.assertNotIn(v.WITNESS_ISSUE, {x["issue"] for x in f["not_checked"]})
+        # (WITNESS_ISSUE and TRUST_ISSUE name the same issue, which these scratch nodes' missing nodes/ listing cites
+        # for their keys, so the entry itself is what must be absent.)
+        self.assertNotIn("step 02: each witness receipt's verified state", {x["what"] for x in f["not_checked"]})
         for name in NODE_KEYS:
             checks = json.loads((self.findings / "02-book" / name / "checks.json").read_text())["checks"]
             self.assertTrue(checks["witness_signature"]["ok"], checks["witness_signature"])
@@ -963,6 +1044,20 @@ class WitnessChecksTest(unittest.TestCase):
         self.step.LISTING.write_text(json.dumps({"witnesses": [
             {"name": "lab-test-witness", "key_id": self.NODE, "not_before": "2026-01-01T00:00:00Z"}]}))
         self.assertEqual(self.failed(self.checks(kid=self.NODE, profile_key=self.NODE)), {"witness_not_node"})
+
+
+
+# The JSONL store the first lab nodes have, under the tests that PASS on a witness receipt and the ones that step 08
+# re-derives from the proof: the same assertions as on the default windowed shelf (loop#521).
+class Step02LiveVerifyJsonlBookTest(Step02LiveVerifyTest):
+    join_env = {"CAPSULECTL_PLUGIN_ROOTS": JSONL_PLUGIN_ROOTS}
+    store = "records"
+
+
+class Step02LiveWitnessJsonlBookTest(Step02LiveWitnessTest):
+    join_env = {"CAPSULECTL_PLUGIN_ROOTS": JSONL_PLUGIN_ROOTS}
+    store = "records"
+
 
 if __name__ == "__main__":
     unittest.main()
