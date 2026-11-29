@@ -64,7 +64,7 @@ def verdict(clone):
     ref = next(ln.split()[2] for ln in (ROOT / "versions.lock").read_text().splitlines()
                if ln.split()[:1] == ["capsules"])
     # The capsules row floats on main, which is no pin: read the commit the caller's clone has checked out.
-    if len(ref) != 40:
+    if ref == "main":
         ref = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], check=True, capture_output=True,
                              text=True).stdout.strip()
     raw = subprocess.run(["git", "-C", str(clone), "show",
