@@ -3,12 +3,21 @@
 # what goes back into this repository. LAB-BRINGUP.md is the runbook: run the commands in its
 # order, from a clone of this repository on the lab host.
 #
-#   lab/lab.sh [--dry-run] stage|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
+#   lab/lab.sh [--dry-run] stage|roll|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
 #
 #   stage     build the commits this run resolved for mesh-llm (the newest lab/asg-* branch) and the capsules plugin (main) from
 #             source and stage them, with their build stamps (BIN.commit) and source trees, under $LAB_STAGE_DIR; prints the
 #             MESH_LLM_BIN, MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC to export. Writes only there: it never stops, starts
 #             or installs into a node (rolling the nodes is the lab roll's job, LAB-BRINGUP.md section 1)
+#   roll STAGED_DIR LIVE_ENV_FILE   the lab roll (loop#535): move every node onto the staged build `stage` made, keeping each node's HOME, mesh
+#             key, plugin key and book and the mesh's invite token (no new mesh). Records the pre-roll state and a rollback kit under
+#             $LAB_DIR/roll/<UTC time>-<dir name>/, checks the staged build, stops the nodes (not the witness or the relay), points each
+#             node's saved launcher and config.toml at the staged dir's mesh-llm, native-runtimes and capsules (nothing else in them
+#             changes), starts lab-1 then the rest, restores each paying node's recorded pay-lightning policy and reads it back, runs
+#             check and running, then `asg-live-env repoint LIVE_ENV_FILE` (ASG_LIVE_ENV names another path; its done check is the last
+#             proof) and check and running again. On any failure after the first change every node goes back to the kit's files and
+#             policy. Exit 0 rolled; 2 refused before anything changed; 1 failed and rolled back; 3 the rollback failed or the live env
+#             file stays repointed: a person must look. With a second host the staged dir must exist there at the same path
 #   check     confirm the host build and the plugin against versions.lock; writes $LAB_DIR/build.json
 #             on every outcome, and exits 1 naming each failure
 #   put-src   with a second host (LAB_REMOTE_NODES): send this tree's lab/, scripts/ and versions.lock to it, so its copy of
@@ -158,7 +167,9 @@ DRY=0
 if [ "${1:-}" = --dry-run ]; then DRY=1; shift; fi
 cmd=${1:-}
 
-die() { echo "lab.sh: $*" >&2; exit 2; }
+LAST_ERR= ROLL_STATE=pre
+# A roll's rollback runs in the EXIT trap and must go on after a failed step: there die only reports (the caller marks the rollback incomplete).
+die() { LAST_ERR="$*"; echo "lab.sh: $*" >&2; [ "${ROLL_STATE:-}" = rolling-back ] && return 1; exit 2; }
 if [ "$TWINS" = 1 ]; then
   NODES+=(lab-4)
   # Four distinct roles; the referee pool drops the requester and both twins (capsules-plugin referee/live.rs, select.rs).
@@ -465,6 +476,7 @@ refresh_mirror() {
 # (.asg-lab-rebuild: sha256 of every file); one that exists is verified and reused, never written into. It holds mesh-llm and its
 # native-runtimes/, the capsules binary and the plugin archive, and a BIN.commit stamp next to each binary (what `check` reads). The
 # source trees stay beside it ($LAB_STAGE_DIR/src/<name>-<commit>) as MESH_LLM_SRC and CAPSULES_SRC. Nothing here touches a node.
+stage_marker() { (cd "$1" && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum); }
 cmd_stage() {
   ensure_deps
   : "${LAB_STAGE_DIR:?set LAB_STAGE_DIR: where the staged builds and their source trees go}"
@@ -473,7 +485,6 @@ cmd_stage() {
   cap_line=$(python3 -B "$ROOT/steps/finding.py" pin capsules) || die "stage: capsules does not resolve"
   mesh_repo=${mesh_line% *} mesh_sha=${mesh_line#* } cap_repo=${cap_line% *} cap_sha=${cap_line#* }
   d="$LAB_STAGE_DIR/ml-${mesh_sha:0:12}-cap${cap_sha:0:12}" src="$LAB_STAGE_DIR/src"
-  stage_marker() { (cd "$1" && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum); }
   if [ "$DRY" = 1 ]; then
     echo "  stage mesh-llm $mesh_repo $mesh_sha and capsules $cap_repo $cap_sha into $d"
     say git -C "$src/mesh-llm-$mesh_sha" fetch --depth 1 "https://github.com/$mesh_repo" "$mesh_sha"
@@ -873,6 +884,11 @@ start_node() { # NAME EXTRA_ARGS...
   write_launcher "$@"
   run rm -f "$(pidfile "$name")"
   mark_build "$name"  # before the launch: the mark's time is never later than the node's first decision
+  launch_window "$name"
+}
+# launch_window NAME: run the node's saved launcher in its own tmux window (start_node's tail; `roll` starts the saved launchers too).
+launch_window() { # NAME
+  local name=$1
   # tmux runs the launcher through bash, never by its bare path, with bash's own stderr in the
   # node's log: a bare path dies before its first line where the file cannot be executed (a
   # noexec mount, a lost mode bit), and the window closes with an empty log and nothing said.
@@ -1716,9 +1732,321 @@ cmd_all() {
   cmd_join; cmd_witness; cmd_bind; refresh_mirror; cmd_entries; cmd_commitments; cmd_loop; cmd_pack
 }
 
+# --- roll -------------------------------------------------------------------------------------
+# cmd_roll STAGED_DIR LIVE_ENV_FILE (loop#535; LAB-BRINGUP.md section 1): roll the lab nodes onto a staged build (`stage`'s output)
+# without a new mesh or invite token. Each node keeps its HOME, mesh key, plugin key and book: its saved launcher and config.toml
+# are kept and only their build paths are rewritten (roles, model, share, Nostr and twin settings cannot drift with the caller's
+# shell), and the nodes are started from those files again. Steps: gate (the staged dir verifies, `check` accepts it, every node
+# is up, each paying node's pay-lightning policy reads), kit ($LAB_DIR/roll/<UTC>-<dir>/), stop the nodes (never the witness
+# or the relay), rewrite, start lab-1 then the rest, restore each recorded policy and read it back, `check` and `running`, then
+# `asg-live-env repoint` (asg-agent-team-ethan CR-069a; its done check is the last proof), `check` and `running` once more.
+# Any failure after the first change rolls every node back to the kit's files and policies. Exit: 0 rolled; 2 refused before
+# anything was touched; 1 failed and rolled back; 3 the rollback failed or the live env file stays repointed: a person must look.
+ROLL_STEP="" ROLL_KIT="" ROLL_ENV_TOUCHED=0 ROLL_REMOTE_TOUCHED=0 ROLL_PAY=() ROLL_REPOINT_OUT=""
+ROLL_REAL_ENV=0
+roll_dir() { echo "$LAB_DIR/roll"; }
+roll_step() { ROLL_STEP=$1; echo "roll: $1"; }
+roll_paths() { python3 -B "$ROOT/lab/roll.py" paths --launcher "$LAB_DIR/run/$1.sh" --config "$(home_of "$1")/config.toml"; }
+# The policy the node's pay-lightning plugin reports now, as {"mode","daily_budget_msat"}; fails when it cannot be read.
+pay_policy_read() { # NODE
+  curl -fsS --max-time 60 -X POST -H 'Content-Type: application/json' "$(console "$1")/api/plugins/pay-lightning/tools/control" \
+    -d '{"command":"policy"}' | python3 -B "$ROOT/lab/roll.py" policy
+}
+# Make NODE's policy equal the recorded one (FILE) and read it back: only mode and daily_budget_msat, no other payment setting.
+pay_policy_restore() { # NODE FILE
+  local want body now
+  want=$(cat "$2")
+  body=$(python3 -c 'import json,sys; w=json.loads(sys.argv[1]); print(json.dumps({"command":"policy","value":{k:v for k,v in w.items() if v is not None}}))' "$want") || return 1
+  curl -fsS --max-time 60 -X POST -H 'Content-Type: application/json' "$(console "$1")/api/plugins/pay-lightning/tools/control" -d "$body" > /dev/null || return 1
+  now=$(pay_policy_read "$1") || return 1
+  [ "$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1]), sort_keys=True))' "$want")" = "$now" ] || { echo "lab.sh: $1's policy reads back $now, recorded $want" >&2; return 1; }
+  echo "$1: pay-lightning policy restored and read back: $now"
+}
+node_up() { curl -fsS --max-time 10 "$(console "$1")/api/status" > /dev/null 2>&1; }
+# Stop this host's nodes only: not the witness, the relay, the tmux session or the tunnel (cmd_stop's node half).
+stop_nodes() {
+  local n p _ any
+  for n in "${MINE[@]}"; do p=$(pid_of "$n") && kill -TERM "$p" 2> /dev/null || true; done
+  for _ in $(seq 60); do
+    any=0
+    for n in "${MINE[@]}"; do alive "$n" && any=1; done
+    [ "$any" = 0 ] && break
+    sleep 0.5
+  done
+  for n in "${MINE[@]}"; do
+    if alive "$n"; then kill -KILL "$(pid_of "$n")" 2> /dev/null || true; fi
+    rm -f "$(pidfile "$n")"
+  done
+}
+# What a roll keeps of this host's nodes: launcher, config, build mark, and (driver) build.json, the served model name and the
+# invite token's sha256 (never the token). The old binaries must exist: they are what a rollback starts.
+roll_save_files() { # KIT
+  local kit=$1 n b r c sha
+  mkdir -p "$(roll_dir)" "$kit" && chmod 700 "$(roll_dir)" "$kit"
+  for n in "${MINE[@]}"; do
+    [ -s "$LAB_DIR/run/$n.sh" ] && [ -s "$(home_of "$n")/config.toml" ] || die "roll: $n has no saved launcher and config.toml: it was not started by lab.sh start"
+    { read -r b; read -r r; read -r c; } < <(roll_paths "$n") || die "roll: cannot read $n's build paths from its launcher and config"
+    [ -x "$b" ] && [ -x "$c" ] && { [ "$r" = - ] || [ -d "$r" ]; } || die "roll: $n's current build is gone ($b, $r, $c): a rollback could not start it"
+    cp -p "$LAB_DIR/run/$n.sh" "$kit/$n.sh" && cp -p "$(home_of "$n")/config.toml" "$kit/$n.config.toml" || die "roll: cannot save $n's files"
+    [ ! -f "$LAB_DIR/run/$n.build.json" ] || cp -p "$LAB_DIR/run/$n.build.json" "$kit/$n.build.json"
+    printf '%s\n%s\n%s\n' "$b" "$r" "$c" > "$kit/$n.old.paths"
+    { sha256sum < "$b" | cut -d' ' -f1; sha256sum < "$c" | cut -d' ' -f1; } > "$kit/$n.old.sha"
+  done
+  if [ "${#ONLY[@]}" = 0 ]; then
+    if [ -f "$LAB_DIR/build.json" ]; then cp -p "$LAB_DIR/build.json" "$kit/build.json"; else : > "$kit/build.json.absent"; fi
+    [ ! -f "$LAB_DIR/run/model-name" ] || cp -p "$LAB_DIR/run/model-name" "$kit/model-name"
+    sha256sum < "$(token_file)" | cut -d' ' -f1 > "$kit/token.sha256"
+  fi
+}
+roll_restore_files() { # KIT: every node is tried; fails when any copy failed
+  local kit=$1 n rc=0
+  for n in "${MINE[@]}"; do
+    { cp -p "$kit/$n.sh" "$LAB_DIR/run/$n.sh" && cp -p "$kit/$n.config.toml" "$(home_of "$n")/config.toml"; } || { echo "lab.sh: cannot restore $n's launcher and config from $kit" >&2; rc=1; continue; }
+    if [ -f "$kit/$n.build.json" ]; then cp -p "$kit/$n.build.json" "$LAB_DIR/run/$n.build.json" || rc=1; fi
+  done
+  if [ "${#ONLY[@]}" = 0 ]; then
+    if [ -f "$kit/build.json" ]; then cp -p "$kit/build.json" "$LAB_DIR/build.json" || rc=1; else rm -f "$LAB_DIR/build.json"; fi
+    if [ -f "$kit/model-name" ]; then cp -p "$kit/model-name" "$LAB_DIR/run/model-name" || rc=1; fi
+  fi
+  return "$rc"
+}
+roll_apply_files() { # STAGED_DIR
+  local n
+  for n in "${MINE[@]}"; do
+    python3 -B "$ROOT/lab/roll.py" apply --launcher "$LAB_DIR/run/$n.sh" --config "$(home_of "$n")/config.toml" \
+      --mesh "$1/mesh-llm" --runtime "$1/native-runtimes" --capsules "$1/capsules" || return 1
+  done
+}
+# The second host's verbs (loop-lab-remote): save its nodes' files, point them at the staged dir, put the saved files back, start one saved launcher.
+roll_kit_id() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]] || die "roll: not a kit id: ${1:-}"; }
+roll_only() { [ "${#ONLY[@]}" -gt 0 ] || die "$1 runs on the second host (LAB_ONLY)"; }
+# roll-save KIT DIR MARKER_SHA256: also the second host's staged dir must be the driver's, byte for byte (its marker is the sha256 of every file), before anything is stopped.
+cmd_roll_save() {
+  roll_only roll-save; roll_kit_id "${1:-}"
+  local d=${2:-}
+  [[ $d =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ ${3:-} =~ ^[0-9a-f]{64}$ ]] || die "roll-save: needs a plain staged dir path and the marker's sha256"
+  [ -f "$d/.asg-lab-rebuild" ] && [ "$(stage_marker "$d")" = "$(cat "$d/.asg-lab-rebuild")" ] || die "roll-save: $d is missing here or does not match its marker: run lab.sh stage here first"
+  [ "$(sha256sum < "$d/.asg-lab-rebuild" | cut -d' ' -f1)" = "$3" ] || die "roll-save: $d here is not the driver's build (its marker differs)"
+  [ -x "$d/mesh-llm" ] && [ -x "$d/capsules" ] && [ -d "$d/native-runtimes" ] || die "roll-save: $d lacks mesh-llm, capsules or native-runtimes"
+  roll_save_files "$(roll_dir)/$1"; echo "roll-save: ${MINE[*]} saved in $(roll_dir)/$1"
+}
+cmd_roll_apply() {
+  roll_only roll-apply; roll_kit_id "${1:-}"; [ -f "$(roll_dir)/$1/${MINE[0]}.sh" ] || die "roll-apply: no kit $1 here"
+  CAPSULES_BIN="${2:-}/capsules"; roll_apply_files "${2:-}" || die "roll-apply: cannot point ${MINE[*]} at ${2:-}"; echo "roll-apply: ${MINE[*]} point at ${2:-}"
+}
+cmd_roll_restore() {
+  roll_only roll-restore; roll_kit_id "${1:-}"; roll_restore_files "$(roll_dir)/$1" || die "roll-restore: cannot restore from kit $1"
+  echo "roll-restore: ${MINE[*]} restored from kit $1"
+}
+cmd_node_launch() { # NAME: the saved launcher, as `start` would run it (mark the plugin build first)
+  local n=${1:-}
+  [ "${#ONLY[@]}" -gt 0 ] && in_list "$n" "${ONLY[@]}" || die "node-launch: $n is not one of this host's nodes (LAB_ONLY)"
+  local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n") || die "node-launch: cannot read $n's launcher"
+  CAPSULES_BIN=$c; run mkdir -p "$LAB_DIR/run" "$LAB_DIR/logs"
+  launch_saved "$n"
+}
+launch_saved() { # NAME
+  local p n=$1
+  for p in "$(api_port "$n")" "$(console_port "$n")" "$(bind_port "$n")"; do
+    [ "$DRY" = 1 ] || port_free "$p" || die "port $p is in use: $n is not stopped"
+  done
+  run rm -f "$(pidfile "$n")"
+  mark_build "$n"
+  launch_window "$n"
+}
+# Waits after one node is up, as `start` makes them for its joined nodes.
+roll_wait_node() { # NAME
+  local n=$1
+  if serves_model "$n"; then wait_for 600 "$n has loaded the model itself" node_ready "$n" || return 1; fi
+  [ "$n" = lab-1 ] || wait_for 300 "$n can route to lab-1's model" routes_model "$n" || return 1
+}
+roll_start_nodes() {
+  local n state want_sha got
+  STARTED=()
+  want_sha=$(cat "$ROLL_KIT/token.sha256")
+  for n in "${NODES[@]}"; do
+    roll_step "start $n"
+    if is_remote "$n"; then rcmd node-launch "$n" || die "$n did not start on $REMOTE_SSH"; else launch_saved "$n"; fi
+    if [ "$n" = lab-1 ]; then
+      wait_for 600 "lab-1 has loaded the model" model_ready || return 1
+      # The same mesh: lab-1 restarted under its own key reports the invite token the others hold. Another token is a new mesh.
+      got=$(curl -fsS "$(console lab-1)/api/status" | json_field token | tr -d '\n' | sha256sum | cut -d' ' -f1) || return 1
+      local have; have=$(sha256sum < "$(token_file)" | cut -d' ' -f1)
+      [ "$have" = "$want_sha" ] || die "roll: the invite token file changed during the roll"
+      [ "$got" = "$(tr -d '\n' < "$(token_file)" | sha256sum | cut -d' ' -f1)" ] || die "roll: lab-1 restarted with a different invite token: that is a new mesh"
+    fi
+    roll_wait_node "$n" || return 1
+  done
+  for n in "${NODES[@]}"; do
+    state=$(curl -fsS "$(console "$n")/api/status" | json_field publication_state) || return 1
+    [ "$state" = private ] || die "roll: $n reports publication_state=${state:-absent}, not private"
+  done
+  for n in "${NODES[@]}"; do wait_for 120 "$n's plugin knows its node id" knows_own_id "$n" || return 1; done
+  for n in "${NODES[@]}"; do wait_for 300 "$n's host announces the other nodes' plugin keys" keys_announced "$n" || return 1; done
+  sleep "$KEY_SETTLE"
+}
+roll_restore_policies() { # FILE_DIR
+  local n
+  for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do
+    roll_step "restore $n's pay-lightning policy"
+    pay_policy_restore "$n" "$1/policy.$n.json" || die "roll: cannot restore $n's pay-lightning policy and read it back"
+  done
+}
+roll_proof() {
+  # Subshells: cmd_check ends in `exit 1` when the build is not the pinned one.
+  roll_step "lab.sh check"; (cmd_check) || die "roll: lab.sh check fails on the rolled lab"
+  roll_step "lab.sh running"; (cmd_running) || die "roll: lab.sh running fails on the rolled lab"
+}
+# The EXIT trap, armed before the first change: any exit with the roll not done rolls every node back.
+roll_exit() {
+  local rc=$?
+  trap - EXIT
+  set +e
+  [ "$ROLL_STATE" = done ] && exit 0
+  [ "$ROLL_STATE" = pre ] && exit "$rc"
+  # A refusal in the gate touched nothing: the kit it began is dropped.
+  [ "$ROLL_STATE" = gate ] && { rm -rf "$ROLL_KIT"; exit "$rc"; }
+  local why="${LAST_ERR:-exit $rc}" bad=0 n
+  echo "lab.sh: roll FAILED at '$ROLL_STEP': $why" >&2
+  echo "lab.sh: rolling every node back to the build and policy recorded in $ROLL_KIT" >&2
+  ROLL_STATE=rolling-back
+  # Each host and each node is recovered on its own: one failure marks the rollback incomplete but never stops the others.
+  local remote_ok=1
+  stop_nodes
+  roll_restore_files "$ROLL_KIT" || bad=1
+  if [ "${#REMOTE[@]}" -gt 0 ]; then
+    rcmd stop || { echo "lab.sh: ROLLBACK: cannot stop ${REMOTE[*]} on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
+    # A restore that failed for one node still lets the others start (the wrapper restores every node it can); `running` names the one that is wrong.
+    [ "$remote_ok" = 0 ] || rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }
+  fi
+  STARTED=()
+  for n in "${NODES[@]}"; do
+    if is_remote "$n"; then
+      [ "$remote_ok" = 0 ] || rcmd node-launch "$n" || bad=1
+    else
+      local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n"); CAPSULES_BIN=$c
+      launch_saved "$n" || bad=1
+    fi
+    [ "$n" != lab-1 ] || wait_for 600 "lab-1 (old build) has loaded the model" model_ready || bad=1
+    roll_wait_node "$n" || bad=1
+  done
+  for n in "${NODES[@]}"; do node_up "$n" || { echo "lab.sh: ROLLBACK: $n's console does not answer" >&2; bad=1; }; done
+  for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do pay_policy_restore "$n" "$ROLL_KIT/policy.$n.json" || { echo "lab.sh: ROLLBACK: $n's policy" >&2; bad=1; }; done
+  # The old bytes, on both hosts: `running` against the sha256 values recorded in the kit before the stop (the same bytes on both hosts, as
+  # `running` already assumes; a binary replaced since then is not certified), so a node whose plugin did not come back is named.
+  local om oc; om=$(sed -n 1p "$ROLL_KIT/lab-1.old.paths") oc=$(sed -n 3p "$ROLL_KIT/lab-1.old.paths")
+  (MESH_LLM_BIN=$om CAPSULES_BIN=$oc LAB_EXPECT_MESH_SHA256=$(sed -n 1p "$ROLL_KIT/lab-1.old.sha") LAB_EXPECT_CAPSULES_SHA256=$(sed -n 2p "$ROLL_KIT/lab-1.old.sha") cmd_running) || { echo "lab.sh: ROLLBACK: not every node runs its recorded build" >&2; bad=1; }
+  echo "$ROLL_STATE: failed at '$ROLL_STEP': $why" > "$ROLL_KIT/state"
+  if [ "$ROLL_ENV_TOUCHED" = 1 ]; then
+    echo "lab.sh: the live env file WAS repointed and is NOT restored; repoint printed its rollback line in $ROLL_REPOINT_OUT. Restore it by hand." >&2
+    bad=1
+  fi
+  if [ "$bad" = 1 ]; then echo "lab.sh: ROLL ROLLBACK INCOMPLETE: a person must look (kit $ROLL_KIT)" >&2; exit 3; fi
+  echo "lab.sh: rolled back: every node runs its recorded build with its recorded policy" >&2
+  exit 1
+}
+cmd_roll() {
+  local D=${1:-} envfile=${2:-} n mesh_sha cap_sha repoint=${ASG_LIVE_ENV:-asg-live-env}
+  [ -n "$D" ] && [ -n "$envfile" ] || die "usage: lab.sh [--dry-run] roll <staged-dir> <live env file>"
+  [ "${#ONLY[@]}" = 0 ] || die "roll runs on the driver host, not with LAB_ONLY"
+  D=${D%/}
+  [[ $D =~ ^/[A-Za-z0-9._/-]+$ ]] || die "roll: the staged dir must be an absolute path of [A-Za-z0-9._/-] (it is sent to the second host as a word)"
+  [[ $envfile =~ ^[A-Za-z0-9._/-]+$ ]] || die "roll: the live env file must be a plain file name or path of [A-Za-z0-9._/-]"
+  local kitid; kitid="$(date -u +%Y%m%dT%H%M%SZ)-$(basename "$D")"
+  [[ $kitid =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]] || die "roll: the staged dir's name has characters a kit name cannot hold"
+  ROLL_KIT="$(roll_dir)/$kitid"
+  ROLL_PAY=(); [ "$PAY_PLUGIN" = pay-lightning ] && ROLL_PAY=("${PAYS[@]+"${PAYS[@]}"}")
+  if [ "$DRY" = 1 ]; then
+    export MESH_LLM_BIN="$D/mesh-llm" MESH_LLM_RUNTIME="$D/native-runtimes" CAPSULES_BIN="$D/capsules"
+    echo "roll: the plan, nothing is run, written or started"
+    echo "  verify $D against its marker .asg-lab-rebuild; mesh-llm, capsules, native-runtimes, mesh-llm.commit, capsules.commit"
+    echo "  MESH_LLM_BIN=$D/mesh-llm MESH_LLM_RUNTIME=$D/native-runtimes CAPSULES_BIN=$D/capsules MESH_LLM_SRC and CAPSULES_SRC from ${D%/*}/src/<name>-<commit>"
+    echo "  every node must answer its console, and ${NODES[*]} must have a saved launcher and config (a mismatch refuses the roll)"
+    echo "  the invite token $(token_file) must exist; its sha256 is recorded in the kit, never the token"
+    for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do say curl -fsS -X POST "$(console "$n")/api/plugins/pay-lightning/tools/control" -d '{"command":"policy"}'; done
+    echo "  lab.sh check (the candidate gate; $LAB_DIR/build.json is saved first and put back on a failure)"
+    echo "  kit $ROLL_KIT (launchers, configs, build marks, build.json, model-name, token sha256, policies; mode 700)"
+    [ "${#REMOTE[@]}" = 0 ] || { cmd_put_src; rcmd roll-save "$kitid" "$D" "<marker sha256>"; }
+    for n in "${MINE[@]}"; do say kill -TERM "<pid in $(pidfile "$n")>"; done
+    [ "${#REMOTE[@]}" = 0 ] || rcmd stop
+    echo "  (the witness, the relay and the tunnel are not touched)"
+    for n in "${MINE[@]}"; do echo "  rewrite $LAB_DIR/run/$n.sh and $(home_of "$n")/config.toml: build paths only"; done
+    [ "${#REMOTE[@]}" = 0 ] || rcmd roll-apply "$kitid" "$D"
+    for n in "${NODES[@]}"; do
+      if is_remote "$n"; then rcmd node-launch "$n"; else launch_saved "$n"; fi
+      [ "$n" != lab-1 ] || echo "  lab-1's invite token must hash to the recorded sha256: the same mesh"
+      wait_for 600 "$n is up on the staged build" node_up "$n"
+    done
+    for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do say curl -fsS -X POST "$(console "$n")/api/plugins/pay-lightning/tools/control" -d '{"command":"policy","value":<recorded mode and daily_budget_msat>}'; echo "  (then read $n's policy back and compare)"; done
+    cmd_check; cmd_running
+    say "$repoint" repoint "$envfile"
+    cmd_check; cmd_running
+    echo "  on any failure after the first change: stop the nodes, put the kit's files back, start them, restore the policies, exit 1 (3 if that fails too)"
+    return 0
+  fi
+  # --- the gate: nothing has been touched yet; a failure here is exit 2 ---
+  [ -f "$D/.asg-lab-rebuild" ] || die "roll: $D has no marker: it is not a staged build (lab.sh stage)"
+  [ "$(stage_marker "$D")" = "$(cat "$D/.asg-lab-rebuild")" ] || die "roll: $D does not match its marker"
+  [ -x "$D/mesh-llm" ] && [ -x "$D/capsules" ] && [ -d "$D/native-runtimes" ] || die "roll: $D lacks mesh-llm, capsules or native-runtimes"
+  mesh_sha=$(tr -d '[:space:]' < "$D/mesh-llm.commit" 2> /dev/null) cap_sha=$(tr -d '[:space:]' < "$D/capsules.commit" 2> /dev/null)
+  is_sha "$mesh_sha" && is_sha "$cap_sha" || die "roll: $D has no mesh-llm.commit and capsules.commit stamps"
+  export MESH_LLM_BIN="$D/mesh-llm" MESH_LLM_RUNTIME="$D/native-runtimes" CAPSULES_BIN="$D/capsules"
+  export MESH_LLM_SRC="${D%/*}/src/mesh-llm-$mesh_sha" CAPSULES_SRC="${D%/*}/src/capsules-$cap_sha"
+  [ -d "$MESH_LLM_SRC" ] && [ -d "$CAPSULES_SRC" ] || die "roll: the source trees $MESH_LLM_SRC and $CAPSULES_SRC are not beside $D"
+  command -v "$repoint" > /dev/null 2>&1 || die "roll: $repoint is not found (asg-agent-team-ethan bin/asg-live-env; ASG_LIVE_ENV names another path)"
+  ensure_tunnel || die "the remote nodes are not reachable"
+  for n in lab-1 lab-2 lab-3 lab-4; do
+    if ! is_remote "$n" && [ -e "$LAB_DIR/run/$n.sh" ]; then in_list "$n" "${NODES[@]}" || die "roll: $n has a saved launcher but is not in this lab's nodes (LAB_TWINS?): refusing a roll that would leave it behind"; fi
+  done
+  for n in "${MINE[@]}"; do [ -e "$LAB_DIR/run/$n.sh" ] || die "roll: $n has no saved launcher: it never ran here"; done
+  for n in "${NODES[@]}"; do node_up "$n" || die "roll: $n's console does not answer: every node must be up before a roll"; done
+  [ -s "$(token_file)" ] || die "roll: no invite token at $(token_file)"
+  mkdir -p "$(roll_dir)" && chmod 700 "$(roll_dir)"
+  mkdir "$ROLL_KIT" 2> /dev/null && chmod 700 "$ROLL_KIT" || die "roll: cannot make the kit $ROLL_KIT"
+  ROLL_STATE=gate
+  trap roll_exit EXIT
+  roll_save_files "$ROLL_KIT"
+  if [ "${#REMOTE[@]}" -gt 0 ]; then
+    cmd_put_src  # the second host runs this tree's lab.sh for the roll verbs, and `running` compares it with this one
+    rcmd roll-save "$kitid" "$D" "$(sha256sum < "$D/.asg-lab-rebuild" | cut -d' ' -f1)" || die "roll: cannot save ${REMOTE[*]}'s files on $REMOTE_SSH"
+  fi
+  for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do
+    pay_policy_read "$n" > "$ROLL_KIT/policy.$n.json" || die "roll: cannot read $n's pay-lightning policy: not rolling"
+    echo "$n: recorded policy $(cat "$ROLL_KIT/policy.$n.json")"
+  done
+  echo saved > "$ROLL_KIT/state"
+  ensure_deps
+  roll_step "candidate gate: lab.sh check on $D"
+  (cmd_check) || { roll_restore_files "$ROLL_KIT" 2> /dev/null; die "roll: the staged build fails lab.sh check: not rolling"; }
+  # --- from here every failure rolls back ---
+  ROLL_STATE=touched
+  roll_step "stop the nodes"
+  [ "${#REMOTE[@]}" = 0 ] || ROLL_REMOTE_TOUCHED=1
+  stop_nodes
+  [ "${#REMOTE[@]}" = 0 ] || rcmd stop || die "roll: cannot stop ${REMOTE[*]} on $REMOTE_SSH"
+  roll_step "point the nodes at $D"
+  roll_apply_files "$D" || die "roll: cannot rewrite the nodes' launchers and configs"
+  [ "${#REMOTE[@]}" = 0 ] || rcmd roll-apply "$kitid" "$D" || die "roll: cannot point ${REMOTE[*]} at $D"
+  roll_start_nodes
+  roll_restore_policies "$ROLL_KIT"
+  refresh_mirror
+  roll_proof
+  roll_step "asg-live-env repoint $envfile"
+  ROLL_REPOINT_OUT="$ROLL_KIT/repoint.out"
+  if "$repoint" repoint "$envfile" > "$ROLL_REPOINT_OUT" 2>&1; then ROLL_ENV_TOUCHED=1; else
+    grep -q 'rollback: mv' "$ROLL_REPOINT_OUT" && ROLL_ENV_TOUCHED=1
+    cat "$ROLL_REPOINT_OUT" >&2; die "roll: asg-live-env repoint failed"
+  fi
+  cat "$ROLL_REPOINT_OUT"
+  roll_proof
+  echo done > "$ROLL_KIT/state"
+  ROLL_STATE=done
+  echo "roll: rolled onto $D (kit $ROLL_KIT); check, running and repoint passed"
+}
+
 # The second host's nodes are reached through the ssh session, and the steps read their ledgers from a fresh mirror.
 case "$cmd" in
-  put-src | start | exchange | bind | commitments | bundles | twins | loop | ask | admit | deal | settle | dispute | refresh-mirror)
+  put-src | start | roll | exchange | bind | commitments | bundles | twins | loop | ask | admit | deal | settle | dispute | refresh-mirror)
     ensure_tunnel || die "the remote nodes are not reachable" ;;
   status | join | witness) ensure_tunnel || true ;;  # driver-side files only; status says what it cannot reach
 esac
@@ -1726,7 +2054,9 @@ case "$cmd" in
   admit | deal | settle | dispute | ask | loop | bundles | twins) refresh_mirror ;;
 esac
 case "$cmd" in
-  node-start | node-id | mirror | config-digest) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" ;;
+  node-start | node-id | mirror | config-digest | node-launch) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" ;;
+  roll-save | roll-apply | roll-restore) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" "${3:-}" "${4:-}" ;;
+  roll) cmd_roll "${2:-}" "${3:-}" ;;
   refresh-mirror) refresh_mirror "${2:-}" ;;
   guard-moved) is_remote "${2:-}" || die "guard-moved: ${2:-} is not in LAB_REMOTE_NODES"; guard_moved "$2"; echo "guard-moved: $2 may start on $REMOTE_SSH" ;;
   stage | check | running | tools | start | status | exchange | join | witness | relay | bind | entries | commitments | loop | admit | deal | bundles | settle | twins | dispute | ask | pack | stop | all) "cmd_$cmd" ;;

@@ -1,0 +1,392 @@
+"""Tests for `lab/lab.sh roll` (loop#535) and lab/roll.py: rolling the lab nodes onto a staged build.
+
+Run: python3 -B -m unittest tests.test_lab_roll -v
+Nothing here touches a real lab. A throwaway LAB_DIR is brought up by `lab.sh start` with fake nodes (copies of bash that run
+tests/lab_roll_fake_node.py as their console and API, so /proc/<pid>/exe carries each build's own sha256) in a tmux
+server of its own, then rolled onto a second staged dir with a fake asg-live-env. The live lab-1..4 are never named.
+The rolled-lab tests read /proc and skip loudly where there is none.
+"""
+import atexit
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LAB = ROOT / "lab" / "lab.sh"
+
+# lab.sh starts and kills tmux sessions. Every tmux call this module makes, its cleanups included, goes to a private
+# tmux server, never the one the person (or agent) running the tests works in: drop TMUX and TMUX_PANE, point
+# TMUX_TMPDIR at a directory of our own, and stop that server when the run ends (loop#490). tests/test_lab_bringup.py
+# checks every module that runs lab/lab.sh holds this block.
+if not os.environ.get("LOOP_TEST_TMUX_TMPDIR"):
+    # Under /tmp, not $TMPDIR: tmux's socket path must stay under the 104-byte limit of a Unix socket name.
+    os.environ["LOOP_TEST_TMUX_TMPDIR"] = tempfile.mkdtemp(prefix="loop-test-tmux-", dir="/tmp")
+    atexit.register(lambda d=os.environ["LOOP_TEST_TMUX_TMPDIR"]: (
+        shutil.which("tmux") and subprocess.run(["tmux", "kill-server"], capture_output=True,
+                                                 env={**os.environ, "TMUX_TMPDIR": d}),
+        shutil.rmtree(d, ignore_errors=True)))
+os.environ.pop("TMUX", None)
+os.environ.pop("TMUX_PANE", None)
+os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "lab"))
+import roll  # noqa: E402
+from test_lab_bringup import BUILD, LabRoot  # noqa: E402
+
+HAS_PROC = Path("/proc/self/exe").exists()
+NODES = ("lab-1", "lab-2", "lab-3")
+POLICY = {"lab-1": 20000, "lab-2": 9000, "lab-3": 20000}  # lab.sh start's default LAB_PAY_POLICY
+
+SERVE = r'''# the fake node: run by a copy of bash as `mesh-llm serve --config ...` (this file is ./serve)
+cfg= console= api=
+while [ $# -gt 0 ]; do case $1 in --config) cfg=$2; shift 2 ;; --console) console=$2; shift 2 ;; --port) api=$2; shift 2 ;; *) shift ;; esac; done
+home=$(dirname "$cfg"); name=$(basename "$home"); stage=$(dirname "$MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR")
+grep -q "^$name: exit" "$stage/behave" 2> /dev/null && { echo "planted failure: $name exits" >&2; exit 1; }
+mkdir -p "$home/.local/share/capsules" "$home/.mesh-llm"
+printf '%064d\n' 7 > "$home/.local/share/capsules/self-peer-id"
+[ -f "$home/.mesh-llm/key" ] || echo "key-$name-$RANDOM$RANDOM" > "$home/.mesh-llm/key"
+caps=$(sed -n 's/^command = "\(.*\)"$/\1/p' "$cfg")
+"$caps" -c 'sleep 60; :' &
+"$home/.mesh-llm/plugins/installed/pay-lightning/pay-lightning" -c 'sleep 60; :' &
+"$home/.mesh-llm/plugins/installed/lexe-wallet/lexe-wallet" -c 'sleep 60; :' &
+python3 -B "$FAKE_NODE" "$console" "$api" "$name" "$home" "$stage/behave" &
+trap 'pkill -P $$ 2> /dev/null; exit 0' TERM
+wait
+'''
+
+REPOINT = r'''#!/bin/bash
+echo "$*" >> "$REPOINT_LOG"
+case "${REPOINT_MODE:-ok}" in
+  ok) echo "LIVE_ENV /home/looplab/env now abc123 (was backed up to /home/looplab/env.pre-1; rollback: mv /home/looplab/env.pre-1 /home/looplab/env)" ;;
+  fail) echo "refused: LIVE_RUN exists"; exit 3 ;;
+  touched-fail) echo "LIVE_ENV /home/looplab/env now abc123 (was backed up to /home/looplab/env.pre-1; rollback: mv /home/looplab/env.pre-1 /home/looplab/env)"; echo "check failed"; exit 1 ;;
+  break-old) rm -f "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
+  replace-old) printf x >> "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
+  break-kit) rm -f $REPOINT_BREAK/lab-2.sh; echo "refused"; exit 3 ;;
+esac
+'''
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def read_policy(console_port):
+    req = urllib.request.Request(f"http://127.0.0.1:{console_port}/api/plugins/pay-lightning/tools/control",
+                                 data=b'{"command":"policy"}', headers={"Content-Type": "application/json"})
+    return roll.policy(urllib.request.urlopen(req, timeout=10).read().decode())
+
+
+class RollUnitTest(unittest.TestCase):
+    """lab/roll.py: reading and rewriting a saved launcher and config, and reading a policy."""
+
+    def files(self):
+        t = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t)
+        launcher, config = t / "lab-1.sh", t / "config.toml"
+        launcher.write_text("#!/usr/bin/env bash\n# lab-1: started by lab/lab.sh. No relay, never --publish.\necho $$ > /l/run/lab-1.pid\n"
+                            "exec env -u CAPSULES_PEER_KEYS HOME=/l/nodes/lab-1 MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR=/old\\ dir/native-runtimes "
+                            "CAPSULES_HOST_CONSOLE_URL=http://127.0.0.1:9811 /old\\ dir/mesh-llm serve --config /l/nodes/lab-1/config.toml "
+                            "--port 9801 --headless < /dev/null >> /l/logs/lab-1.log 2>&1\n")
+        config.write_text('version = 1\n\n[[plugin]]\nname = "capsules"\nenabled = true\ncommand = "/old dir/capsules"\nargs = []\n')
+        return launcher, config
+
+    def test_paths_reads_the_old_build_through_bash_escapes(self):
+        launcher, config = self.files()
+        self.assertEqual(roll.paths(launcher, config), ("/old dir/mesh-llm", "/old dir/native-runtimes", "/old dir/capsules"))
+
+    def test_apply_changes_the_three_build_paths_and_nothing_else(self):
+        launcher, config = self.files()
+        before_l, before_c = launcher.read_text(), config.read_text()
+        launcher.chmod(0o700)
+        roll.apply(str(launcher), str(config), "/s/ml-1/mesh-llm", "/s/ml-1/native-runtimes", "/s/ml-1/capsules")
+        self.assertEqual(roll.paths(launcher, config), ("/s/ml-1/mesh-llm", "/s/ml-1/native-runtimes", "/s/ml-1/capsules"))
+        self.assertEqual(launcher.read_text().replace("/s/ml-1/mesh-llm", "/old\\ dir/mesh-llm").replace("/s/ml-1/native-runtimes", "/old\\ dir/native-runtimes"), before_l)
+        self.assertEqual(config.read_text().replace("/s/ml-1/capsules", "/old dir/capsules"), before_c)
+        self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
+
+    def test_apply_adds_the_runtime_a_launcher_lacked_and_refuses_an_unsafe_path(self):
+        launcher, config = self.files()
+        launcher.write_text(launcher.read_text().replace(" MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR=/old\\ dir/native-runtimes", ""))
+        roll.apply(str(launcher), str(config), "/s/m", "/s/rt", "/s/c")
+        self.assertEqual(roll.paths(launcher, config)[1], "/s/rt")
+        with self.assertRaises(SystemExit):
+            roll.apply(str(launcher), str(config), "/s/m x", "/s/rt", "/s/c")
+
+    def test_a_policy_is_found_at_any_depth_and_a_missing_one_is_refused(self):
+        want = {"mode": "automatic", "daily_budget_msat": 9000}
+        self.assertEqual(roll.policy(json.dumps(want)), want)
+        self.assertEqual(roll.policy(json.dumps({"ok": True, "result": {**want, "extra": 1}})), want)
+        self.assertEqual(roll.policy(json.dumps({"content": [{"text": json.dumps(want)}]})), want)
+        for bad in ("not json", json.dumps({"ok": True}), json.dumps({"mode": 3}), json.dumps({"mode": "x", "daily_budget_msat": "9"})):
+            with self.assertRaises(SystemExit):
+                roll.policy(bad)
+
+
+class RollDryRunTest(LabRoot):
+    def test_the_plan_names_every_step_and_changes_nothing(self):
+        before = sorted(p.name for p in self.tmp.rglob("*"))
+        r = self.run_lab("--dry-run", "roll", "/stage/ml-aaaaaaaaaaaa-capbbbbbbbbbbbb", "labenv-1129.sh", LAB_PAYMENTS="lab-1 lab-2",
+                         LAB_PAY_PLUGIN="pay-lightning", PAY_LIGHTNING_BIN="/p", LEXE_PLUGIN="/l")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout
+        for text in ("verify /stage/ml-aaaaaaaaaaaa-capbbbbbbbbbbbb against its marker", "kit " + str(self.lab / "roll"),
+                     'kill -TERM', "the witness, the relay and the tunnel are not touched", "build paths only",
+                     "lab-1's invite token must hash to the recorded sha256", "asg-live-env repoint labenv-1129.sh",
+                     "on any failure after the first change"):
+            self.assertIn(text, out)
+        self.assertEqual(out.count("/api/plugins/pay-lightning/tools/control"), 4)  # a read and a restore for each of two nodes
+        self.assertIn("/stage/ml-aaaaaaaaaaaa-capbbbbbbbbbbbb/mesh-llm", out)
+        self.assertNotIn("--join-file", out)  # the nodes start from their saved launchers: no new mesh, no new token
+        self.assertNotIn("invite.token.tmp", out)
+        self.assertFalse(self.lab.exists())  # nothing written, no tmux session
+        self.assertEqual(before, sorted(p.name for p in self.tmp.rglob("*")))
+
+    def test_it_needs_a_staged_dir_and_an_env_file_and_refuses_unsafe_names(self):
+        for args in ((), ("/stage/x",), ("relative", "labenv.sh"), ("/stage/a b", "labenv.sh"), ("/stage/x", "a;b")):
+            r = self.run_lab("--dry-run", "roll", *args)
+            self.assertEqual(r.returncode, 2, args)
+        self.assertIn("usage: lab.sh", self.run_lab("--dry-run", "roll").stderr)
+
+    def test_tmux_isolation_block_is_present(self):
+        self.assertIn('os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]', Path(__file__).read_text())
+
+
+@unittest.skipUnless(HAS_PROC and shutil.which("tmux"), "SKIPPED LOUDLY: the rolled-lab tests read /proc and need tmux: Linux only")
+class RollTest(LabRoot):
+    """A throwaway lab of three fake nodes, started by `lab.sh start` on the old build, rolled onto a staged one."""
+
+    def bash_copy(self, path, tail):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(shutil.which("bash"), path)
+        path.write_bytes(path.read_bytes() + tail)  # the same program, another sha256
+        path.chmod(0o755)
+        return path
+
+    def stage_dir(self, name, tail):
+        d = self.tmp / "stage" / name
+        self.bash_copy(d / "mesh-llm", b"mesh" + tail)
+        self.bash_copy(d / "capsules", b"caps" + tail)
+        (d / "native-runtimes").mkdir(exist_ok=True)
+        (d / "native-runtimes" / "libfake.so").write_text("x")
+        (d / "mesh-llm.commit").write_text(self.mesh[1] + "\n")
+        (d / "capsules.commit").write_text(self.cap[0] + "\n")
+        self.mark(d)
+        return d
+
+    def mark(self, d):
+        lines = []
+        for p in sorted(f"./{f.relative_to(d).as_posix()}" for f in d.rglob("*") if f.is_file() and f.name != ".asg-lab-rebuild"):
+            lines.append(f"{sha(d / p)}  {p}")
+        (d / ".asg-lab-rebuild").write_text("\n".join(lines) + "\n")
+
+    def setUp(self):
+        super().setUp()
+        self.port = 21000 + abs(hash((os.getpid(), self.id()))) % 8000
+        self.session = f"loop-lab-test-{os.getpid()}-{abs(hash(self.id())) % 100000}"
+        self.addCleanup(subprocess.run, ["tmux", "kill-session", "-t", f"={self.session}"], capture_output=True)
+        # The old build: bash copies standing in for mesh-llm and the capsules plugin; the new build's source trees sit beside it.
+        self.old = self.stage_dir("old-build", b"old")
+        self.new = self.stage_dir(f"ml-{self.mesh[1][:12]}-cap{self.cap[0][:12]}", b"new")
+        (self.tmp / "stage" / "src").mkdir()
+        (self.tmp / "stage" / "src" / f"mesh-llm-{self.mesh[1]}").symlink_to(self.tmp / "mesh-llm")
+        (self.tmp / "stage" / "src" / f"capsules-{self.cap[0]}").symlink_to(self.tmp / "capsules")
+        self.pay = self.bash_copy(self.tmp / "bin" / "pay-lightning", b"pay")
+        self.lexe = self.bash_copy(self.tmp / "bin" / "lexe-wallet", b"lexe")
+        (self.root / "serve").write_text(SERVE)  # the tmux windows run in this directory: `mesh-llm serve` runs it
+        repoint = self.tmp / "bin" / "asg-live-env"
+        repoint.write_text(REPOINT)
+        repoint.chmod(0o755)
+        self.repoint_log = self.tmp / "repoint.log"
+        self.lab.mkdir()
+        (self.lab / "build.json").write_text(json.dumps(BUILD))
+        for n in NODES:
+            for plug, src in (("pay-lightning", self.pay), ("lexe-wallet", self.lexe)):
+                f = self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "installed" / plug / plug
+                f.parent.mkdir(parents=True)
+                shutil.copy(src, f)
+        self.env.update({"MESH_LLM_BIN": str(self.old / "mesh-llm"), "CAPSULES_BIN": str(self.old / "capsules"),
+                         "MESH_LLM_RUNTIME": str(self.old / "native-runtimes"), "LAB_MODEL": str(self.tmp / "m.gguf"),
+                         "LAB_PAYMENTS": "lab-1 lab-2 lab-3", "LAB_PAY_PLUGIN": "pay-lightning", "PAY_LIGHTNING_BIN": str(self.pay),
+                         "LEXE_PLUGIN": str(self.lexe), "LAB_KEY_SETTLE": "0", "LAB_UP_SECONDS": "1", "LAB_PORT_BASE": str(self.port),
+                         "LAB_TMUX_SESSION": self.session, "FAKE_NODE": str(ROOT / "tests" / "lab_roll_fake_node.py"),
+                         "ASG_LIVE_ENV": str(repoint), "REPOINT_LOG": str(self.repoint_log), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}"})
+        r = self.run_lab("start")
+        self.addCleanup(lambda: self.run_lab("stop"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A witness-like process the roll must leave alone (no run/witness.sh, so `running` ignores it).
+        self.witness = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(lambda: (self.witness.kill(), self.witness.wait()))
+        (self.lab / "run" / "witness.pid").write_text(f"{self.witness.pid}\n")
+        self.before = self.state()
+
+    def console(self, n):
+        return self.port + 10 + int(n[-1])
+
+    def exe_sha(self, n):
+        pid = (self.lab / "run" / f"{n}.pid").read_text().strip()
+        return sha(f"/proc/{pid}/exe")
+
+    def state(self):
+        return {"token": (self.lab / "run" / "invite.token").read_text(),
+                "keys": {n: (self.lab / "nodes" / n / ".mesh-llm" / "key").read_text() for n in NODES},
+                "policy": {n: read_policy(self.console(n)) for n in NODES},
+                "sha": {n: self.exe_sha(n) for n in NODES}}
+
+    def roll(self, **env):
+        return self.run_lab("roll", str(self.new), "labenv-test.sh", **{"REPOINT_MODE": "ok", **env})
+
+    def behave(self, *lines):
+        (self.new / "behave").write_text("\n".join(lines) + "\n")
+        self.mark(self.new)  # the marker covers every file of the staged dir
+
+    def assert_old_build_with_old_policy(self, r):
+        s = self.state()
+        self.assertEqual(s["sha"], self.before["sha"], r.stderr)
+        self.assertEqual(s["policy"], self.before["policy"], r.stderr)
+        self.assertEqual(s["keys"], self.before["keys"])
+        self.assertEqual((self.lab / "build.json").read_text(), json.dumps(BUILD))
+        self.assertIsNone(self.witness.poll())
+
+    def test_a_roll_moves_every_node_to_the_staged_build_and_keeps_the_mesh_and_policies(self):
+        r = self.roll()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        s = self.state()
+        self.assertEqual(set(s["sha"].values()), {sha(self.new / "mesh-llm")})
+        self.assertNotEqual(s["sha"], self.before["sha"])
+        self.assertEqual(s["policy"], {n: {"mode": "automatic", "daily_budget_msat": b} for n, b in POLICY.items()})
+        self.assertEqual((s["token"], s["keys"]), (self.before["token"], self.before["keys"]))  # no new mesh, token or key
+        self.assertNotIn("--join-file", (self.lab / "run" / "lab-1.sh").read_text())
+        for n in NODES:
+            self.assertIn(f'command = "{self.new}/capsules"', (self.lab / "nodes" / n / "config.toml").read_text())
+        self.assertIn("rolled onto", r.stdout)
+        self.assertEqual(self.repoint_log.read_text().split("\n").count("repoint labenv-test.sh"), 1)
+        kit, = (self.lab / "roll").iterdir()
+        self.assertEqual((kit / "state").read_text().strip(), "done")
+        self.assertEqual(oct(kit.stat().st_mode & 0o777), "0o700")
+        for n in NODES:  # the kit holds the old launcher, config and the recorded policy, and never the token
+            self.assertIn(str(self.old / "mesh-llm"), (kit / f"{n}.sh").read_text())
+            self.assertEqual(json.loads((kit / f"policy.{n}.json").read_text())["daily_budget_msat"], POLICY[n])
+        self.assertNotIn(self.before["token"].strip(), "".join(f.read_text() for f in kit.iterdir() if f.is_file()))
+        self.assertIsNone(self.witness.poll())  # the witness is no node: the roll leaves it
+        self.assertEqual(self.run_lab("running", MESH_LLM_BIN=str(self.new / "mesh-llm"), CAPSULES_BIN=str(self.new / "capsules")).returncode, 0)
+
+    def test_a_staged_build_that_fails_check_is_refused_before_anything_is_touched(self):
+        self.lock(self.mesh[0], "cd" * 20, "v0.1.5")  # a PR pin the new build's tree lacks
+        r = self.roll()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("fails lab.sh check", r.stderr)
+        self.assertFalse((self.lab / "roll").exists() and any((self.lab / "roll").iterdir()))
+        self.assert_old_build_with_old_policy(r)
+        self.assertFalse(self.repoint_log.exists())
+
+    def test_refusals_before_the_first_change_leave_the_lab_as_it_was(self):
+        for what, mutate, text in (
+            ("a dir without a marker", lambda: (self.new / ".asg-lab-rebuild").unlink(), "has no marker"),
+            ("a file changed after staging", lambda: (self.new / "native-runtimes" / "libfake.so").write_text("y"), "does not match its marker"),
+        ):
+            with self.subTest(what):
+                mutate()
+                r = self.roll()
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(text, r.stderr)
+                self.assertFalse(any((self.lab / "roll").iterdir()) if (self.lab / "roll").exists() else False)
+                self.assert_old_build_with_old_policy(r)
+                self.new = self.stage_dir(self.new.name, b"new")
+                (self.new / "behave").unlink(missing_ok=True)
+
+    def test_a_policy_read_that_answers_no_policy_rolls_back(self):
+        self.behave("lab-2: garbage")  # the new build's lab-2 answers a policy read with no policy in it
+        r = self.roll()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("cannot restore lab-2's pay-lightning policy and read it back", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+
+    def test_a_node_that_is_down_refuses_the_roll(self):
+        subprocess.run(["kill", "-TERM", (self.lab / "run" / "lab-2.pid").read_text().strip()])
+        time.sleep(1.5)
+        r = self.roll()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("lab-2's console does not answer", r.stderr)
+
+    def test_a_lab_with_a_saved_lab_4_launcher_refuses_a_roll_that_does_not_know_it(self):
+        (self.lab / "run" / "lab-4.sh").write_text("#!/bin/bash\n")
+        r = self.roll()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("lab-4 has a saved launcher", r.stderr)
+
+    def test_a_node_that_does_not_start_rolls_every_node_back(self):
+        self.behave("lab-2: exit")
+        r = self.roll()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("roll FAILED at 'start lab-2'", r.stderr)
+        self.assertIn("rolled back", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+        self.assertFalse(self.repoint_log.exists())
+        kit, = (self.lab / "roll").iterdir()
+        self.assertIn("failed at 'start lab-2'", (kit / "state").read_text())
+
+    def test_a_policy_that_does_not_read_back_rolls_back(self):
+        self.behave("lab-3: nopolicy")
+        r = self.roll()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("cannot restore lab-3's pay-lightning policy and read it back", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+
+    def test_a_lab_1_that_restarts_into_another_mesh_rolls_back(self):
+        self.behave("lab-1: badtoken")
+        r = self.roll()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("a different invite token: that is a new mesh", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+
+    def test_a_repoint_that_changed_nothing_rolls_the_nodes_back(self):
+        r = self.roll(REPOINT_MODE="fail")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("asg-live-env repoint failed", r.stderr)
+        self.assertIn("refused: LIVE_RUN exists", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+
+    def test_a_repoint_that_replaced_the_live_env_then_failed_rolls_back_and_says_a_person_must_look(self):
+        r = self.roll(REPOINT_MODE="touched-fail")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("the live env file WAS repointed and is NOT restored", r.stderr)
+        self.assertIn("a person must look", r.stderr)
+        self.assert_old_build_with_old_policy(r)  # the nodes themselves are back
+
+    def test_a_rollback_that_cannot_start_the_old_build_exits_3(self):
+        r = self.roll(REPOINT_MODE="break-old", REPOINT_BREAK=str(self.old / "mesh-llm"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("ROLL ROLLBACK INCOMPLETE: a person must look", r.stderr)
+        self.assertIsNone(self.witness.poll())
+
+    def test_a_rollback_whose_old_capsules_plugin_is_gone_is_not_called_a_success(self):
+        r = self.roll(REPOINT_MODE="break-old", REPOINT_BREAK=str(self.old / "capsules"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("not every node runs its recorded build", r.stderr)
+
+    def test_a_replaced_old_binary_is_not_certified_as_the_recorded_build(self):
+        r = self.roll(REPOINT_MODE="replace-old", REPOINT_BREAK=str(self.old / "mesh-llm"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("not every node runs its recorded build", r.stderr)
+
+    def test_one_node_whose_kit_file_is_lost_does_not_stop_the_others_from_coming_back(self):
+        r = self.roll(REPOINT_MODE="break-kit", REPOINT_BREAK=str(self.lab / "roll" / "*"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("cannot restore lab-2's launcher and config", r.stderr)
+        s = self.state()
+        self.assertEqual((s["sha"]["lab-1"], s["sha"]["lab-3"]), (self.before["sha"]["lab-1"], self.before["sha"]["lab-3"]))
+        self.assertEqual(s["policy"]["lab-1"], self.before["policy"]["lab-1"])
+        self.assertIsNone(self.witness.poll())
+
+
+if __name__ == "__main__":
+    unittest.main()
