@@ -44,7 +44,7 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 ./loop.sh --ecosystem goose
 ```
 
-One command, no other step. The first time, it installs the Goose tools (a few minutes; needs git, go, python3, flock and
+One command, no other step. The first time, it installs the Goose tools (a few minutes; needs git, go, cargo, openssl 3, python3, flock and
 network). It then runs a simulated purchase between two Goose nodes on a mock rail, so no real money moves, checks each step,
 and ends with whether a purchase happened, what was bought and for how much, who paid whom, the seller's history card, the
 page to open (`status.html` in the run's findings folder), and one closing line: `DONE`, `FAILED` (with why and what to do

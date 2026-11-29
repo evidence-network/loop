@@ -183,7 +183,7 @@ class LoopTest(unittest.TestCase):
     def test_a_first_run_installs_the_tools_then_runs_and_a_failed_install_says_what_failed(self):
         calls = self.dir / "installs"
         stub = self.dir / "tools.sh"
-        stub.write_text(f"#!/bin/sh\necho x >> {calls}\necho 'goose_tools: the goose setup failed (stub)' >&2\nexit 1\n")
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\necho 'goose_tools: the goose setup failed (stub)' >&2\nexit 1\n")
         stub.chmod(0o755)
         env = {"LOOP_TOOLS": str(self.dir / "no-tools"), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)}
         r = self.loop_as_typed("--ecosystem", "goose", env=env)
@@ -193,10 +193,31 @@ class LoopTest(unittest.TestCase):
         self.assertTrue(r.stdout.splitlines()[-1].startswith("FAILED: the simulated purchase did not complete"), r.stdout)
         self.assertIn("goose_tools: the goose setup failed (stub)", r.stdout.splitlines()[-1])
         # An install that succeeds without making the tools appear runs the rehearsal once more, then says nothing ran.
-        stub.write_text(f"#!/bin/sh\necho x >> {calls}\nexit 0\n")
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\nexit 0\n")
         r = self.loop_as_typed("--ecosystem", "goose", "--out", str(self.dir / "again"), env=env)
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertTrue(r.stdout.splitlines()[-1].startswith("NOTHING RAN"), r.stdout)
+
+    def test_a_half_installed_tool_set_is_finished_before_the_purchase(self):
+        # --check fails (one tool missing) although the node itself is there: the install runs, not the old "node missing" test.
+        tools = self.dir / "tools"
+        for f in ("goose/venv/bin/python", "goose/bin/capsulectl-deal"):
+            (tools / f).parent.mkdir(parents=True, exist_ok=True)
+            (tools / f).write_text("")
+        calls = self.dir / "installs"
+        stub = self.dir / "tools.sh"
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\nexit 1\n")
+        stub.chmod(0o755)
+        r = self.loop_as_typed("--ecosystem", "goose", env={"LOOP_TOOLS": str(tools), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(calls.read_text().split(), ["x"])
+
+    def test_goose_tools_check_reports_a_missing_tool_without_installing(self):
+        tools = self.dir / "empty"
+        r = subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], env={**os.environ, "LOOP_TOOLS": str(tools)},
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", ""))
+        self.assertFalse(tools.exists())
 
     def test_a_goose_row_without_an_input_names_the_driver_of_its_population(self):
         r = self.loop("--ecosystem", "goose", "--steps", "09", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})

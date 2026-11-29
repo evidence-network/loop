@@ -221,10 +221,16 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
     echo "Running the simulated purchase between two Goose nodes (about a minute)..." >&2
     python3 -B "$ROOT/scripts/goose_rehearsal.py" --work "$goose_work/work" >"$goose_log" 2>&1
   }
-  run_goose; rc=$?
+  goose_tools=${LOOP_GOOSE_TOOLS_SCRIPT:-$ROOT/scripts/goose_tools.sh}
+  # Every tool the steps need, not only the node: a first run that stopped half way installs the rest.
+  if [ "$no_install" = no ] && ! "$goose_tools" --check; then
+    rc=3
+  else
+    run_goose; rc=$?
+  fi
   if [ "$rc" -eq 3 ] && [ "$no_install" = no ]; then
     echo "The Goose tools are not installed. Installing them now (first run only; a few minutes)..." >&2
-    "${LOOP_GOOSE_TOOLS_SCRIPT:-$ROOT/scripts/goose_tools.sh}" 2>&1 | tee "$goose_work/install.log" >&2
+    "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then
       run_goose; rc=$?
     else
@@ -398,10 +404,12 @@ echo "$summary"
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   # What a person reads last: built from the rehearsal's files, which the exit trap deletes.
   printf '%s\n' "$summary" > "$goose_work/results.txt"
+  driven=""
+  for nn in $goose_driven; do [[ " $steps " == *" $nn "* ]] && driven="$driven $nn"; done  # only the steps this run selected
   cp "$goose_log" "$out/goose-rehearsal.log"
   python3 -B "$ROOT/scripts/goose_summary.py" --out "$out" --state "$goose_state" --work "$goose_work/work" \
-    --log "$out/goose-rehearsal.log" --results "$goose_work/results.txt" --driven "$goose_driven" \
-    $([ "$no_install" = yes ] && echo --no-install)
+    --log "$out/goose-rehearsal.log" --results "$goose_work/results.txt" --driven "$driven" \
+    $([ "$no_install" = yes ] && echo --no-install) $([ "$status" -ne 0 ] && echo --checks-failed)
   src=$?
   [ "$status" -ne 0 ] || status=$src
 fi

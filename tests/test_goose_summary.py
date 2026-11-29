@@ -16,8 +16,8 @@ BUYER, SELLER = "b" * 64, "5" * 64
 DRIVEN = "01 02 03 04 05 06 07 12"
 
 
-def work_dir(root, *, complete=True, ledger=True, item="inference: 1k tokens"):
-    """The files a rehearsal leaves: run/deal.json (written last), the offer, the seller's card, the rail's ledger."""
+def work_dir(root, *, complete=True, ledger=True, card=True, item="inference: 1k tokens"):
+    """The files a rehearsal leaves: the offer, the seller's card, the files a closed deal leaves, the rail's ledger."""
     run = root / "work" / "run"
     (root / "work" / "population" / "rail").mkdir(parents=True)
     run.mkdir(parents=True)
@@ -25,9 +25,11 @@ def work_dir(root, *, complete=True, ledger=True, item="inference: 1k tokens"):
         "currency": "USD", "item": item, "price_minor": 50}}}}))
     artifact = {"derivation": "history_card/2", "evidence_stream": "deal-cadence/abc", "history": [{}, {}, {}]}
     raw = base64.urlsafe_b64encode(json.dumps(artifact).encode()).decode().rstrip("=")
-    (run / "seller-history-card.json").write_text(json.dumps({"reply": {"artifact": raw, "responder": SELLER}}))
+    if card:
+        (run / "seller-history-card.json").write_text(json.dumps({"reply": {"artifact": raw, "responder": SELLER}}))
     if complete:
-        (run / "deal.json").write_text(json.dumps({"deal_id": "deal-1", "buyer": BUYER, "seller": SELLER}))
+        for f in goose_summary.CLOSED:
+            (run / f).write_text("{}")
     if ledger:
         row = {"amount_atomic": 50, "currency": "USD", "decimals": 2, "fee_atomic": 1, "final": True,
                "exchange_id": "deal-1", "payer": BUYER, "payee": SELLER, "rail": "mock", "settlement_id": "s" * 64}
@@ -56,8 +58,11 @@ class GooseSummaryTest(unittest.TestCase):
 
     def run_summary(self, state, *extra):
         buf = io.StringIO()
+        args = ["--out", str(self.out), "--state", state, *extra]
+        if "--driven" not in extra:
+            args += ["--driven", DRIVEN]
         with contextlib.redirect_stdout(buf):
-            code = goose_summary.main(["--out", str(self.out), "--state", state, "--driven", DRIVEN, *extra])
+            code = goose_summary.main(args)
         return code, buf.getvalue()
 
     def test_a_completed_purchase_shows_the_receipt_and_the_sellers_card_and_ends_done(self):
@@ -86,6 +91,37 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertIn("boom: the seller refused", last)
         self.assertIn(f"Next: read {log}", last)
         self.assertNotIn("Receipt", (self.out / "status.html").read_text())
+
+    def test_a_closed_deal_is_a_purchase_even_when_the_run_stopped_before_deal_json(self):
+        # deal.json is written after the reports, probes and cards; a failure there must not deny the purchase.
+        work = work_dir(self.root)
+        self.assertFalse((work / "run" / "deal.json").exists())
+        self.assertIsNotNone(goose_summary.purchase(work))
+
+    def test_a_seller_card_that_cannot_be_read_fails_the_run_after_the_purchase(self):
+        work = work_dir(self.root, card=False)
+        code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
+        self.assertEqual(code, 3)
+        self.assertIn("Purchase: yes", text)
+        self.assertIn("but the seller's history card could not be read", text.splitlines()[-1])
+
+    def test_a_selected_subset_counts_only_what_ran_and_a_missing_result_is_a_failure(self):
+        work = work_dir(self.root)
+        res = self.root / "results.txt"
+        res.write_text("01 seal PASS\n08 verify NOT_CHECKED\n")
+        code, text = self.run_summary("ran", "--work", str(work), "--results", str(res), "--driven", "01")
+        self.assertEqual(code, 0)
+        self.assertIn("all 1 checks that run on Goose passed", text.splitlines()[-1])
+        code, text = self.run_summary("ran", "--work", str(work), "--results", str(res))  # eight driven, one result
+        self.assertEqual(code, 3)
+        self.assertIn("02  MISSING", text.splitlines()[-1])
+
+    def test_findings_that_did_not_check_never_end_in_done(self):
+        work = work_dir(self.root)
+        code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)),
+                                      "--checks-failed")
+        self.assertEqual(code, 3)
+        self.assertTrue(text.splitlines()[-1].startswith("FAILED: the purchase happened (receipt above), but loop.sh's own check"))
 
     def test_a_purchase_followed_by_a_failed_run_says_it_happened_and_what_stopped(self):
         work = work_dir(self.root)

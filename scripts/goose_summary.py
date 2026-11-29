@@ -13,9 +13,11 @@ lines a person reads last: whether a purchase happened, what it was, the page to
 
 Exit status: 0 DONE, 3 FAILED, 4 NOTHING RAN. --results is loop.sh's summary, one `NN name RESULT` line per step.
 
-A purchase happened when the scripted run reached its end: run/deal.json exists, the rail's ledger holds that deal's final
-settlement, and the offer names what was bought. The ledger alone is not enough (it is written before the buyer's call that
-records the payment). Everything shown is read from files the run wrote; nothing is made up. Standard library only.
+A purchase happened when the deal closed: the rail's ledger holds a final settlement, the seller's payment leg, its delivery
+and both closing statements are in the run, and the offer names what was bought. The ledger alone is not enough (it is written
+before the buyer's call that records the payment). The run's later work (reports, probes, cards) may still fail; the purchase
+is then reported as happened, with what stopped after it. Everything shown is read from files the run wrote; nothing is made
+up. Standard library only.
 """
 import argparse
 import base64
@@ -41,17 +43,20 @@ def short(key):
     return f"{key[:12]}…" if isinstance(key, str) and len(key) > 12 else str(key)
 
 
+# What a deal that closed leaves in the run: the seller's payment leg, its delivery and each side's closing statement.
+CLOSED = ("seller-leg.json", "seller-delivery.json", "buyer-statement.json", "seller-statement.json")
+
+
 def purchase(work):
     """The receipt of the deal the scripted run completed, or None when it did not reach its end."""
     run = Path(work) / "run"
-    deal = read_json(run / "deal.json")
-    if not isinstance(deal, dict) or "deal_id" not in deal:
+    if not all((run / f).is_file() for f in CLOSED):
         return None
     ledger = None
     try:
         for line in (Path(work) / "population" / "rail" / "ledger.jsonl").read_text().splitlines():
             row = json.loads(line)
-            if row.get("exchange_id") == deal["deal_id"] and row.get("final") is True:
+            if row.get("final") is True:
                 ledger = row
     except (OSError, ValueError, AttributeError):
         return None
@@ -65,7 +70,7 @@ def purchase(work):
         return None
     try:
         decimals = int(ledger["decimals"])
-        r = {"deal_id": deal["deal_id"], "item": item,
+        r = {"deal_id": ledger["exchange_id"], "item": item,
              "amount": money(int(ledger["amount_atomic"]), ledger["currency"], decimals),
              "fee": money(int(ledger["fee_atomic"]), ledger["currency"], decimals),
              "buyer": ledger["payer"], "seller": ledger["payee"], "rail": ledger["rail"],
@@ -133,6 +138,7 @@ def main(argv=None):
     ap.add_argument("--results", type=Path)
     ap.add_argument("--driven", default="")
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--checks-failed", action="store_true", help="loop.sh's own check of the findings did not pass")
     a = ap.parse_args(argv)
     results = []
     if a.results and a.results.is_file():
@@ -140,7 +146,9 @@ def main(argv=None):
     receipt = purchase(a.work) if a.work else None
     cards = {"seller": card(a.work / "run" / "seller-history-card.json") if a.work else None}
     driven = a.driven.split()
-    red = [(nn, name, res) for nn, name, res in results if nn in driven and res != "PASS"]
+    have = {nn: (name, res) for nn, name, res in results}
+    red = [(nn, have.get(nn, ("", "MISSING"))[0], have.get(nn, ("", "MISSING"))[1]) for nn in driven
+           if have.get(nn, ("", "MISSING"))[1] != "PASS"]
     out = []
     if a.state == "no_tools":
         why = "the Goose tools are not installed on this machine" + (
@@ -162,6 +170,14 @@ def main(argv=None):
         closing = ("FAILED: the run finished but left no receipt, so no purchase is shown. Next: read the step "
                    "findings in the run's index.md.")
         headline, code = "Failed: no receipt", 3
+    elif a.checks_failed:
+        closing = ("FAILED: the purchase happened (receipt above), but loop.sh's own check of the run's findings did not "
+                   "pass (its messages are above). Next: fix what they name, then run this command again.")
+        headline, code = "The purchase happened, but the run's findings did not check", 3
+    elif not cards["seller"]:
+        closing = ("FAILED: the purchase happened (receipt above), but the seller's history card could not be read from "
+                   f"{a.work / 'run' / 'seller-history-card.json'}. Next: read the run's log, then run this command again.")
+        headline, code = "The purchase happened, but the seller's history card is missing", 3
     elif red:
         names = ", ".join(f"{nn} {name} {res}" for nn, name, res in red)
         closing = (f"FAILED: the purchase happened (receipt above), but a check did not pass: {names}. Next: open the "
@@ -169,8 +185,10 @@ def main(argv=None):
                    "(scripts/goose_tools.sh installs them).")
         headline, code = "The purchase happened, but a check did not pass", 3
     else:
-        closing = (f"DONE: a simulated purchase happened and all {len(driven)} checks that run on Goose passed (the other "
-                   f"steps are not wired for Goose yet). Receipt and the seller's history card: {a.out / 'status.html'}")
+        what = (f"all {len(driven)} checks that run on Goose passed (the other steps are not wired for Goose yet)"
+                if driven else "no check was selected (--steps)")
+        closing = (f"DONE: a simulated purchase happened and {what}. Receipt and the seller's history card: "
+                   f"{a.out / 'status.html'}")
         headline, code = "The purchase happened", 0
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results))
