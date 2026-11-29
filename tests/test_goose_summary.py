@@ -74,14 +74,14 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens for 0.50 USD, "
                       "paid by the buyer (key bbbbbbbbbbbb…) to the seller (key 555555555555…).", text)
-        self.assertIn("The seller's history card: the seller's own statement, not recounted here: 3 checkpoint(s) from "
-                      "2026-11-29, the latest covering a log of 6 entries (it holds records), no witness receipts.", text)
+        self.assertIn("The seller's history card (the seller's own statement): 3 checkpoints (signed summaries of its "
+                      "log) since Nov 29, 2026, the latest covering 6 log entries, no witness receipts.", text)
         self.assertNotIn("deal-cadence", text)  # no stream token in the lines a person reads; it is on the page
         self.assertNotIn("fee", text.lower())
         self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
         page = (self.out / "status.html").read_text()
         for want in ("inference: 1k tokens", "0.50 USD", BUYER, SELLER, "history_card/2", "deal-cadence/abc",
-                     "simulated payment, no money moved", "the seller&#x27;s own statement, not recounted here"):
+                     "simulated payment, no money moved", "What it says (the seller&#x27;s own statement)"):
             self.assertIn(want, page)
 
     def test_a_failed_install_says_the_purchase_never_started(self):

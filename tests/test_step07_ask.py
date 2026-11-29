@@ -13,6 +13,8 @@ import datetime as dt
 import hashlib
 import importlib.machinery
 import importlib.util
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -109,7 +111,13 @@ class BookBackendTest(Tmp):
     @needs_capsulectl
     def test_rehearsal_population_asks_and_passes(self):
         pop = ROOT / "population" / "rehearsal"
-        self.assertEqual(step.main(["--population", str(pop), "--out", str(self.out)]), 0)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(step.main(["--population", str(pop), "--out", str(self.out)]), 0)
+        # the line a person reads says it in plain words; finding.json keeps the recorded detail (loop#536)
+        for token in ("exchange_late", "recorded_absence", "history_card artifact", "exchange refusal"):
+            self.assertNotIn(token, err.getvalue())
+        self.assertIn("alice asked bob through bob's mailbox", err.getvalue())
         self.assertEqual(finding.check(self.out.parent), [])
         r = json.loads((self.out / "finding.json").read_text())
         self.assertEqual(r["result"], "PASS", r["detail"])
@@ -552,6 +560,18 @@ class LiveCommitmentTest(Tmp):
     def test_a_join_records_json_checkpoint_still_reads(self):
         adv = step.step12.advertised(LIVE / "old-join")
         self.assertEqual((adv["book_id"], adv["policy_digest"]), ("lab-1-book", self.OLD))
+
+    def test_a_standard_base64_checkpoint_reads_without_a_warning(self):
+        # step 03 writes checkpoint.bytes in the standard alphabet; the URL-safe decode warned about its "+" and "/" (loop#532)
+        import warnings
+        att = json.dumps({"book_id": "lab>>>???book", "checkpoint_key": "k"}).encode()
+        doc = {"checkpoint": {"bytes": base64.b64encode(att).decode()}}
+        self.assertTrue(set("+/") & set(doc["checkpoint"]["bytes"]))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(step.step12.checkpoint_member(doc), ("lab>>>???book", "k"))
+        doc["checkpoint"]["bytes"] = base64.urlsafe_b64encode(att).decode()  # the URL-safe form still reads
+        self.assertEqual(step.step12.checkpoint_member(doc), ("lab>>>???book", "k"))
 
     def test_a_checkpoint_that_is_neither_form_does_not_read(self):
         doc = json.loads((LIVE / "published" / self.node).read_text())

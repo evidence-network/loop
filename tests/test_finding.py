@@ -134,6 +134,38 @@ class FindingTest(unittest.TestCase):
             self.write(proof=[str(self.step / "capsule.json")])
 
 
+class PlainDetailTest(unittest.TestCase):
+    def test_a_printed_detail_has_no_record_type_ruling_id_derivation_or_full_commit(self):
+        sha = "7f4c33296188148fabc59968548eca98e5a6530c"
+        detail = ("ask backend: goose. buyer asked seller: exchange refusal, exchange_late recorded_absence, history_card artifact; "
+                  "the askers are the deal's parties (deal-ce3b8e9a6af7fd13), the nodes of steps 01-06; "
+                  "buyer: joined as e77ab85109e2 (loop_join's commitment and its join record verify), the commitment it is "
+                  "asked through names no controller binding (optional, u137), history_card/2 probed by 1 stranger(s); "
+                  f"its stapled history_card/2 verifies with capsule-cli {sha}")
+        shown = finding.plain(detail)
+        for token in ("exchange_late", "recorded_absence", "u137", "loop_join", "history_card", "stranger(s)", "ask backend", "steps 01-06", sha):
+            self.assertNotIn(token, shown)
+        self.assertIn("a reply that came too late was recorded as no answer", shown)
+        self.assertIn("A stranger asked for its history card", shown)
+        self.assertNotIn(";\n", shown)
+        self.assertNotIn("..", shown)
+        self.assertIn("capsule-cli 7f4c33296188", shown)
+        self.assertIn("e77ab85109e2", shown)
+        two = finding.plain("a: joined as x1 (loop_join's commitment and its join record verify), the commitment it is asked "
+                            "through names no controller binding (optional, u137), history_card/2 probed by 2 stranger(s)")
+        self.assertIn("2 strangers asked for its history card", two)
+
+
+class PrintedLineTest(unittest.TestCase):
+    def test_a_one_line_detail_follows_the_result_and_a_multi_line_one_starts_on_its_own_line(self):
+        self.assertEqual(finding.line("07-ask", {"result": "PASS", "detail": "all good"}), "07-ask: PASS: all good")
+        out = finding.line("12-join", {"result": "PASS", "detail": "probe backend: goose. a: joined as x (loop_join's commitment and its "
+                                       "join record verify), the commitment it is asked through names no controller binding "
+                                       "(optional, u137), history_card/2 probed by 1 stranger(s)"})
+        self.assertTrue(out.startswith("12-join: PASS:\n  a: joined as x."), out)
+        self.assertEqual(out, "\n".join(x.rstrip() for x in out.split("\n")))
+
+
 class CheckoutRefTest(unittest.TestCase):
     """finding.checkout_ref: the revision a Goose run records, compared with the goose-g1 pin (loop#501)."""
 

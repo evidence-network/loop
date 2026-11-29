@@ -314,7 +314,10 @@ def load(path):
 # checkpoint itself (a COSE_Sign1, CBOR tag 18): its stream is the book id and its kid the checkpoint key.
 def checkpoint_member(c):
     """(book_id, checkpoint_key) of a commitment's checkpoint member, in either form."""
-    raw = base64.urlsafe_b64decode(c["checkpoint"]["bytes"] + "=" * (-len(c["checkpoint"]["bytes"]) % 4))
+    # checkpoint.bytes is standard base64 in step 03's commitment ("+", "/"; one writer uses the URL-safe alphabet). The URL-safe
+    # decode discards "+" and "/" with a FutureWarning (#532), so both alphabets are mapped to the standard one and decoded strictly.
+    b = c["checkpoint"]["bytes"].replace("-", "+").replace("_", "/")
+    raw = base64.b64decode(b + "=" * (-len(b) % 4), validate=True)
     if raw[:1] == b"\xd2":
         return hc.checkpoint_identity(raw)
     attestation = json.loads(raw)
@@ -1656,13 +1659,13 @@ def main(argv=None):
         run_reporter(pop, a.out, a.console, self_node=a.self_node, second_console=a.second_console,
                      node_consoles=node_consoles)
         r = judge_live(pop, a.out, started)
-        print(f"12-join: {r['result']}: {r['detail']}", file=sys.stderr)
+        print(finding.line("12-join", r), file=sys.stderr)
         return 0
     else:
         print(f"12-join: unknown probe backend {which!r}", file=sys.stderr)
         return 2
     r = conclude(a.out, pop["population"], failures, not_checked, proof, lines, started, which)
-    print(f"12-join: {r['result']}: {r['detail']}", file=sys.stderr)
+    print(finding.line("12-join", r), file=sys.stderr)
     return 0
 
 
