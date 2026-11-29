@@ -1,0 +1,395 @@
+{
+  "asserts": "a later exchange request is sealed in the asker's book before it is sent, and is answered with a signed artifact or a signed refusal under the asked node's listed key, or recorded as an absence; a refusal is not of a subject the asked node's advertised policy answers; the deadline is the commitment's answers_within, and an answer after it counts as an absence",
+  "detail": "ask backend: reporter. stevenmih-1 (asked through the reporter's console): checkpoint_range answered under the listed key; history_card/2 answered under the listed key; exchange answered under the listed key; stevenmih-2 (asked through the reporter's console): checkpoints answered under the listed key; history_card/2 answered under the listed key; exchange answered under the listed key; stevenmih-3 (asked through a second node's console): checkpoint_range answered under the listed key; history_card/2 answered under the listed key; exchange answered under the listed key.",
+  "finished": "2026-11-29T08:29:34Z",
+  "name": "ask",
+  "not_checked": [],
+  "pinned": {
+    "capsulectl": {
+      "ref": "capsulectl/v0.1.3",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsulectl-book": {
+      "ref": "capsulectl/v0.1.3",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsules": {
+      "ref": "251f6eb25322d636df178db6b69b52d928e33514",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "mesh-llm": {
+      "ref": "6d05e100b84f75a4c2fd1a9d6d7c9a2278b64a34",
+      "repository": "Mesh-LLM/mesh-llm"
+    },
+    "mesh-llm-pr-3066": {
+      "ref": "13b17716cb39176bed4d0d9bc84312edb2d82e40",
+      "repository": "Mesh-LLM/mesh-llm"
+    },
+    "mesh-llm-pr-3218": {
+      "ref": "fae0d57809447f9f31e287f66a334b544b727541",
+      "repository": "Mesh-LLM/mesh-llm"
+    },
+    "reporter": {
+      "ref": "4d00c42c9856fc892f7309ee9b434dca1bb69202",
+      "repository": "evidence-network/loop"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "first-answered.json",
+      "sha256": "f89e0be3ef4dd4570d78317c9693e5f82ec87b431efbcb3b102739141f51253c"
+    },
+    {
+      "path": "ask.json",
+      "sha256": "d05fa8b749735d5de7fce190467ae95f853e7f67e7dec1556d0d970728f85aed"
+    },
+    {
+      "path": "stevenmih-1/commitment/choice.json",
+      "sha256": "6fa771c41e90867ec8634babe0fca1ca2187d8d1f270a10b378167dd9f7b3ecf"
+    },
+    {
+      "path": "stevenmih-1/commitment/commitment.json",
+      "sha256": "5d3296ea2b43a4f8a4ade2ba938caa04dd0b394852c9102516e4ae4ed91ab5ac"
+    },
+    {
+      "path": "stevenmih-1/commitment/policies/16a607c33006dd4243cb2347c4bdbaa5129a590b5257eea62ac5047abcf87864.json",
+      "sha256": "c0d4120d09b478e391dd53727b513898dbc6f9491a0aead9917ce8502c92ebec"
+    },
+    {
+      "path": "stevenmih-1/exchange-subject.json",
+      "sha256": "c8f6a1e9c30b372f51e0f5a6217cf98bafca07d259fddcac90047caad2c9a6be"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/ATTEMPT",
+      "sha256": "09aa86cab3a9a55f540d8c97d16da14da2b971258d9ea113bbf9366b98e5c32c"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/checkpoints.checkpoint.json",
+      "sha256": "9d8b79d79a1ffdcbcbef62a6aff93ef9484bbf4ebf7f03c444ec5276c9df43f7"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/checkpoints.ledger.json",
+      "sha256": "8f697a8a09aad7b94c0ba1202ffacd1a0e5331bc7f6321d0b90b62ce5e7c83ae"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/checkpoints.request.json",
+      "sha256": "fe4642a6ce776e32b3e3f212266a0ce1d227067036b639d06de9d080aa04a116"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/checkpoints.response.json",
+      "sha256": "9b9814db66448fb5e5753ccacd6cfaee3c002c2b1ddc1e569be6715449de98e2"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/checkpoints.verification",
+      "sha256": "bd850d2c8e9074c5095a9a8d58c8d335b7e58bd99ef6981a8021dc4ea64b211a"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/peer-key.json",
+      "sha256": "7787dba20a6c2484a9de95bca9096c6ea39f1c84736c41607b2dc107cf75e7fa"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082907Z/timing.json",
+      "sha256": "159c19cb8de618bdd950988cf684e98e8e6098dff41f11cf3599341c8076756a"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/ATTEMPT",
+      "sha256": "bfaf114a2f786bd6207939b9599942f29c5ab4a4261ea389eb9fe271e6f86355"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/history_card.checkpoint.json",
+      "sha256": "feae6cf04f8224d288c44900fed71062c31f23a26246fb845b49a7f0b95b2fbc"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/history_card.ledger.json",
+      "sha256": "ae5a5f860b9acaa546725a3527c5e8b8f6049c46d6a7ff3d9226882253a0ea1a"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/history_card.request.json",
+      "sha256": "9a88f881799ea534982054707a02629794a51db7b6360e9f0b1adb4375888538"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/history_card.response.json",
+      "sha256": "260845c56cff2172dab44d1a82d27cda707589332b9f0d3faa1407af1a7665a3"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/history_card.verification",
+      "sha256": "b2eb4ee6e1b5fa18b358bb4c4c77e586d284483408742f5ca0f21174467b250b"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/peer-key.json",
+      "sha256": "7787dba20a6c2484a9de95bca9096c6ea39f1c84736c41607b2dc107cf75e7fa"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082908Z/timing.json",
+      "sha256": "14109871dafb34b5c492f2caeb81a25ca6fabef6e3d0717ba2c11a186b82202d"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/ATTEMPT",
+      "sha256": "63460752640ecf0a80731d8afdf0a5f056a2928c9e82179fafff31ee142290c3"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/exchange.checkpoint.json",
+      "sha256": "2abbf93fd4002b45e0716268468cd6a9b2244b452d4b32698d4a9e3d45f84e68"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/exchange.ledger.json",
+      "sha256": "5e08f76ed4aff2fa4786de8bbf3002dc7ce4ef0d84a7ea6b38197440ab335cdd"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/exchange.request.json",
+      "sha256": "d72605769941bbbd003793065f6a5d8e7ae3dcd9515c98e7b25d7b9a2828ff63"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/exchange.response.json",
+      "sha256": "dc6797b147d705ee07ada8a46193233738712395956891f3db8a6a8a6f5f8e43"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/exchange.verification",
+      "sha256": "132bbabe1f3637a2eba0601277fe6dde5631381899597bcf1c73f70dc4d216a7"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/peer-key.json",
+      "sha256": "7787dba20a6c2484a9de95bca9096c6ea39f1c84736c41607b2dc107cf75e7fa"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261129T082909Z/timing.json",
+      "sha256": "d2a2b795c173b6e12ee29a06da4a17d96afa2433840fadb5ee00ed177c05145f"
+    },
+    {
+      "path": "asker-ledger/stevenmih-3/capsules.jsonl",
+      "sha256": "83185273d6590625fd2f53b5290e11d888f8b4fe13f55377ed5c9a48e6a17d82"
+    },
+    {
+      "path": "stevenmih-2/commitment/choice.json",
+      "sha256": "da6cc1b8720cab84c8158ad8e50e1623ff0570289954c83620df73b2500f2f8c"
+    },
+    {
+      "path": "stevenmih-2/commitment/commitment.json",
+      "sha256": "c329eb054bb6ead1a345a5198c1344eb11add6c50064994d78eaaa7d1b1c887f"
+    },
+    {
+      "path": "stevenmih-2/commitment/policies/91abddbcdf24bfa5920edb467fa125a4506f8a7bad204880b68f92675f62e2d9.json",
+      "sha256": "a9def294d1a14aafa664e9a8cb97bc7748412a39c3e081f5ec70641bd499af78"
+    },
+    {
+      "path": "stevenmih-2/exchange-subject.json",
+      "sha256": "bf3459556fca93c37866da73372e6cfcbc548624ecb1953c7f584e6eb52fbf21"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/ATTEMPT",
+      "sha256": "24975f78d8480c53924799231115472bc0ffc326f4d683574d94b31b811107fe"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/checkpoints.checkpoint.json",
+      "sha256": "a82b45c0e8ae3615217490c81bc4e3b9656dfb24d509728393ddae19b69a15fa"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/checkpoints.ledger.json",
+      "sha256": "fbd8b665688d7054cbf6a935bd79bfbbed46bde9f8d0682fb149b9dd48312ce6"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/checkpoints.request.json",
+      "sha256": "9841e252c3254dc1b7c5ac3727ca5623618347f18656e182cf34df2d441548b5"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/checkpoints.response.json",
+      "sha256": "83e85271a85e2b8172d81792e1f8b852cfeb9c80d2301cad905f85774f6f5b67"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/checkpoints.verification",
+      "sha256": "92e67533066691eb41f2c8458ceb1ff9359fde2d9ca990e19b85403e31601645"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/peer-key.json",
+      "sha256": "3589ddee6d97bd007f865b97f836db4478c53a0e46d8c00ff67a463f4fb8049e"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082911Z/timing.json",
+      "sha256": "c37bfaf1e245e9a95691372aad811a9f0fad162ca562d982e9eccc5531b8bbe8"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/ATTEMPT",
+      "sha256": "77f050c61b02011d166b1e5bdbdd4ad06aaef84cb66c38b6097b92134699d1b6"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/history_card.checkpoint.json",
+      "sha256": "2edd1a820bfba2cbb483dc8234c6f2d7b7a2de21693de545adfa609cf1fb8b2f"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/history_card.ledger.json",
+      "sha256": "525a149aa78c91467962efa2f268f8d20eece092f56ee563ce3e3912c456ca61"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/history_card.request.json",
+      "sha256": "9a88f881799ea534982054707a02629794a51db7b6360e9f0b1adb4375888538"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/history_card.response.json",
+      "sha256": "982edd58d409a45c5143d60226a7ffaad5cb40aff2402e1285ee65ed2eae74ec"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/history_card.verification",
+      "sha256": "f68575950202968e61ecd4f5fc6e2a305138a518d2b76dbde001d4c29c0d2db4"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/peer-key.json",
+      "sha256": "3589ddee6d97bd007f865b97f836db4478c53a0e46d8c00ff67a463f4fb8049e"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082912Z/timing.json",
+      "sha256": "8470d3e16c3e03dd872bf1c3960da61ca1ee7da093ed20623ef998923adc1efd"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/ATTEMPT",
+      "sha256": "1acf18c7ed7238b1c6ea8ef0eb5726f3ce8b142483e93fb412482a0fa93da0bd"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/exchange.checkpoint.json",
+      "sha256": "92c0bc799fd85026a67bc1ee2c46d6f042a65532360aca9dfbc8f29cf362f149"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/exchange.ledger.json",
+      "sha256": "68a1cd1bf67745cf7ac4181dbc1a52583a56eb9f5a54e64c47d6d479ddb0c0e3"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/exchange.request.json",
+      "sha256": "2fb51d1c41d2c83a1f17be7d279542c20f9452f1ef3a30f0021398acb89e5406"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/exchange.response.json",
+      "sha256": "36c7cbbfa034a78bcf66475874f117a590a276c422288c070edecd829f780487"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/exchange.verification",
+      "sha256": "a6d6996c69a1216d89c320789ca4cdf402cdd2f178856d7fb1e2b4293c397ff5"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/peer-key.json",
+      "sha256": "3589ddee6d97bd007f865b97f836db4478c53a0e46d8c00ff67a463f4fb8049e"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261129T082913Z/timing.json",
+      "sha256": "cd53126a198eb9aa969229ab026c663a46742d1762d9433581a4b2758207fcb2"
+    },
+    {
+      "path": "stevenmih-3/commitment/choice.json",
+      "sha256": "13758a3781ee035355ec373b1824191f8921e229975f0b000ef708d97f7f38d4"
+    },
+    {
+      "path": "stevenmih-3/commitment/commitment.json",
+      "sha256": "aafc4a2df330052bc7f443468ce261325ac14f3724549df78f4f101e8fcf1104"
+    },
+    {
+      "path": "stevenmih-3/commitment/policies/2b800a2158c380666493fe83faddccfd882fae61af37639a168c6361704f03ac.json",
+      "sha256": "fc6e35c75177ea86402c7f5b410801091b3abbefc87b8c59362a6cb7c57c0f5c"
+    },
+    {
+      "path": "stevenmih-3/exchange-subject.json",
+      "sha256": "7b610bc97f470d88e70ac45536b7912ef188bd5391e1c95450a898778f27afb8"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/ATTEMPT",
+      "sha256": "1772453e23611333849478a8e4411424604e8718c788fb509e5ca6b846a52da7"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/checkpoints.checkpoint.json",
+      "sha256": "0ef8e0a220ade9475f877afb8e1e3b15544e4045ac11a86c642b10d6963ffeeb"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/checkpoints.ledger.json",
+      "sha256": "6694b1cf6a71f9a48a1129ce3616d0de730b15afbc6a6cb18c96dcaff42efc51"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/checkpoints.request.json",
+      "sha256": "fe4642a6ce776e32b3e3f212266a0ce1d227067036b639d06de9d080aa04a116"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/checkpoints.response.json",
+      "sha256": "9f899be2d47ff11f3d0971c5d863a1ce8152f3f2dc2ba0047e4c2588632b9a65"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/checkpoints.verification",
+      "sha256": "2af9706e472203715a931c9ad142ea7984301e9c1a8b548b0c40735897a957a3"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/peer-key.json",
+      "sha256": "21fcb7bcf0663dc8f66d391722dd25613f844c9974ac087e7ca483180013e868"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082916Z/timing.json",
+      "sha256": "fde2664f64701a4194243f24f00c00fe0b9a6238dfe41f87a430f37bb30eb5d9"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/ATTEMPT",
+      "sha256": "242904b184fc82b248b256dfc6abc0564dbf5b89da751c6ce58dcaa321d2dce5"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/history_card.checkpoint.json",
+      "sha256": "ffa728fea29f297ca88d825f4390e7a1546527469866e9ae40155810d2bb77a8"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/history_card.ledger.json",
+      "sha256": "b5f30544e594e56469a8ce2fa433439b223c1c90d123fbd7b4ab359c9b438a5d"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/history_card.request.json",
+      "sha256": "9a88f881799ea534982054707a02629794a51db7b6360e9f0b1adb4375888538"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/history_card.response.json",
+      "sha256": "976c24e91760d283ec296e1e34689e6a2d29af8d2c1c828266a43cb68ca1abdf"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/history_card.verification",
+      "sha256": "b0632f9c5bf68b46e4931be9c7668941d7b76deaa5503ac035e5cadc7b06b0a1"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/peer-key.json",
+      "sha256": "21fcb7bcf0663dc8f66d391722dd25613f844c9974ac087e7ca483180013e868"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082919Z/timing.json",
+      "sha256": "0eecedbe2286e922b9f15350acc7a7f3d117b64beb3681dbf3ea97d9eba221a3"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/ATTEMPT",
+      "sha256": "a3e885044698199964ab7d895d00723242ae08d4d57bb4a0e74ce4cb4a982fcf"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/exchange.checkpoint.json",
+      "sha256": "7594da77c1adb610b080a6bf8f201959ee8b82d56806582e2aec794af8acca91"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/exchange.ledger.json",
+      "sha256": "60a2846220d163e3d4200cae917743c53191c5a541695858663e4db605aefd7c"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/exchange.request.json",
+      "sha256": "a276f5d16cf673c1f7600a9cdac753fb860056ded0478537850f02c6f5b01ad7"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/exchange.response.json",
+      "sha256": "6a5069a6d2405dbc2b5a24ed4a8fe77d3488956ce3f875a87147d311fd35d957"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/exchange.verification",
+      "sha256": "69bb80b0f8758491683ab7f725468a4f3c32e07c44f170b1114e733b691a7280"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/peer-key.json",
+      "sha256": "21fcb7bcf0663dc8f66d391722dd25613f844c9974ac087e7ca483180013e868"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261129T082922Z/timing.json",
+      "sha256": "8a3364c75b5b7230de04644f645344286e42f6ef4a35291c42111a4a40a992d0"
+    },
+    {
+      "path": "asker-ledger/stevenmih-1/capsules.jsonl",
+      "sha256": "ee5b005d7c9f6dd921bb2e12bc946e458880940a385ca6a29a90ebf5a8dc18a2"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-11-29T08:29:04Z",
+  "step": "07"
+}

@@ -1,7 +1,7 @@
 {
   "ecosystems": {
     "mesh": {
-      "findings": "findings/2026-11-29-live-1",
+      "findings": "findings/2026-11-29-live-2",
       "pins": {
         "aac-go": "action-state-group/agent-action-capsule go/v0.21.0",
         "aac-rust": "action-state-group/agent-action-capsule crates/agent-action-capsule-v0.12.0",
@@ -30,51 +30,51 @@
       },
       "steps": {
         "01": {
-          "finding_sha256": "ac8b43c34590e2b538416aa32acdaf1ce6dcc4603ff8dcc765385ee9babde481",
+          "finding_sha256": "e0cf32b5c5ab1cea9a82557c6f1e443fba32ad669b746f1f4abb95213dd1f2ba",
           "result": "PASS"
         },
         "02": {
-          "finding_sha256": "b273728cde1ab4f089324ac25a82ea83736ea2fd0be5edde352e3e2ffac36b09",
+          "finding_sha256": "d382186d0381e89d6d4eafda30d4d1161733f7f50a3de37c06c081ef621a6d2d",
           "result": "PASS"
         },
         "03": {
-          "finding_sha256": "750f81b30ca3eb6c9e3577148c7c705b610beb4c7e86d278fc4e3c5d73cf2a39",
+          "finding_sha256": "8b465d8e37f3886299c1a5a9bae198b4f947f354d1c82b93e95607092d42df26",
           "result": "PASS"
         },
         "04": {
-          "finding_sha256": "04f8a24e306add2cdfb1593738ac03773c3e135151d80776f94effc9da4fe1f8",
+          "finding_sha256": "88854b800f9dd13e0443db7a93381c69ceb20631b26ba5b0a31f6b70c6a6aa72",
           "result": "PASS"
         },
         "05": {
-          "finding_sha256": "19b31f8a71f71190d2b489ddac1c2f30a1b8587f162e225c9a3e16071ad9885d",
+          "finding_sha256": "3acd6e6cec95c3b406350ee8569c28dc364aa341a606d4ffed5ffca6aa1e5d2d",
           "result": "PASS"
         },
         "06": {
-          "finding_sha256": "41272a51cf269ca8c0059c281fb763019f10c5ecab0723e0cf91a9ffc1f8ce32",
+          "finding_sha256": "44808f79b641a53dd77c57b9548ebc58a807d43619f629d0a79105c1db88ee72",
           "result": "PASS"
         },
         "07": {
-          "finding_sha256": "3de187be645225e2a2a7e6e376d0b9a2367221d7126cbc62fc0efbbb75c237aa",
+          "finding_sha256": "8b1d025656e8bf8fe052438d904fb2b5f34b1fbff08d6b6208c7e5adb709ed86",
           "result": "PASS"
         },
         "08": {
-          "finding_sha256": "d4fd1220724b1ba9a49e34059029579fb5ba574db2d8cc769263fec0503d490e",
+          "finding_sha256": "a13240d7c9c2e05a6ca0f8d6af41cafdcb888391f362dc59727f2b1c9ca3cc92",
           "result": "NOT_CHECKED"
         },
         "09": {
-          "finding_sha256": "8aeb9d84b78eb48caeb6423a7bceff819ce95b5218c6beac483329aba598b6f8",
+          "finding_sha256": "1e0a2571c35c7c05ace7b0daa747a19261ecb01cb655eb5eb20ceccccbbe6787",
           "result": "PASS"
         },
         "10": {
-          "finding_sha256": "cabeaf5a6c19ab01b6258c7de3db1fef72d1ad2fbb7af88bf2e2807ea571b541",
+          "finding_sha256": "ea1abc98255b624765709234e0a6a33694a50571e933bc93bbe2122a9a421cf3",
           "result": "PASS"
         },
         "11": {
-          "finding_sha256": "572320c8e7bfdb3758f084c328209c32c1fd8ba088f649148fd1d2c8328874ae",
+          "finding_sha256": "feceb1e9d15e5e5e2d9a1fa86bbae486717c84576af7cb6fcfbc0b5d7cdabf88",
           "result": "PASS"
         },
         "12": {
-          "finding_sha256": "751e67edb4faa7669ced94e9b85fd4807189edaa379f185570b154c468780b56",
+          "finding_sha256": "c19621fbf75162054a0a416bcb85754b041a5093f124817cd751d5eb932903e4",
           "result": "PASS"
         }
       }
