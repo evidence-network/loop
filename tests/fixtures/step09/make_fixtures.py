@@ -10,9 +10,9 @@ Usage: python3 -B tests/fixtures/step09/make_fixtures.py [CAPSULES_PLUGIN_CLONE]
   copied.
 - keys/stranger/: a TEST key that is no node's, for the wrong-key plant. Made once
   with `openssl genpkey -algorithm ed25519`; this script leaves it as it is.
-- referee-verdict.json: the verdict the pinned capsules plugin's own tests sign
+- referee-verdict.json: the verdict the capsules plugin's own tests sign
   (crates/evidence-plugin/tests/fixtures/referee-verdict.json at the commit
-  versions.lock pins as `capsules`), copied when a clone of the plugin is given.
+  versions.lock pins as `capsules`, or at the given clone's HEAD while that row floats), copied when a clone of the plugin is given.
   The plugin is Apache-2.0.
 """
 import importlib.machinery
@@ -63,6 +63,10 @@ def live(step):
 def verdict(clone):
     ref = next(ln.split()[2] for ln in (ROOT / "versions.lock").read_text().splitlines()
                if ln.split()[:1] == ["capsules"])
+    # The capsules row floats on main, which is no pin: read the commit the caller's clone has checked out.
+    if ref == "main":
+        ref = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], check=True, capture_output=True,
+                             text=True).stdout.strip()
     raw = subprocess.run(["git", "-C", str(clone), "show",
                           f"{ref}:crates/evidence-plugin/tests/fixtures/referee-verdict.json"],
                          check=True, capture_output=True).stdout
