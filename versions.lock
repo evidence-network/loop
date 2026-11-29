@@ -124,7 +124,7 @@ aac-go action-state-group/agent-action-capsule main
 # term rulings (terms 1-3 must_have). Its window.months is not used: step 10 judges every record up to the as-of instant. The repo has no release tag; a full SHA.
 inference-deals action-state-group/evidencebook-skills main
 # step 06 settle, demo population
-# The demo nodes Brattain and Shockley run the lab's build above: mesh-llm lab/asg-2026-11-26 at 3f8da458 on ethanyzhang/mesh-llm
+# The demo nodes Brattain and Shockley run a lab build (not the daily floating capsules row above): mesh-llm lab/asg-2026-11-26 at 3f8da458 on ethanyzhang/mesh-llm
 # (main 6d05e100 plus #3066 and #3218) and the capsules plugin at main 251f6eb2: a commit, not a floating row, because the row records
 # what Brattain and Shockley run (the demo finding pins it; tests/test_step06_settle.py). Only population/demo/population.json names these pins.
 demo-mesh-llm ethanyzhang/mesh-llm 3f8da458b0228bb70df136cf424803ce59747e3f
