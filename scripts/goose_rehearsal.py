@@ -116,6 +116,7 @@ def main(argv=None):
     work.mkdir(parents=True, exist_ok=True)
     run = work / "run"
     env = {**os.environ, "LOOP_GOOSE_SRC": str(src), "PYTHONDONTWRITEBYTECODE": "1", **node_env(a.tools)}
+    print("goose_rehearsal: step 1 of 2: the buyer and the seller agree, pay and close a simulated deal", file=sys.stderr, flush=True)
     r = subprocess.run([str(python), "-B", str(HERE / "goose_session.py"), str(run), str(work / "population" / "rail")],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
     (work / "scripted_run.log").write_text(r.stdout + r.stderr)
@@ -125,6 +126,7 @@ def main(argv=None):
         return 1
     # Step 07: the deal's two nodes (the same homes and keys) ask each other through their advertised mailboxes.
     asks = work / "asks"
+    print("goose_rehearsal: step 2 of 2: each asks the other for its history card", file=sys.stderr, flush=True)
     r = subprocess.run([str(python), "-B", str(HERE / "goose_ask_session.py"), str(asks), str(run)], stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, env=env)
     (work / "ask_session.log").write_text(r.stdout + r.stderr)

@@ -75,6 +75,12 @@ class LoopTest(unittest.TestCase):
         return subprocess.run([str(LOOP), "--stage", "1", *args], capture_output=True, text=True, env=e,
                               timeout=timeout)
 
+    def loop_as_typed(self, *args, env=None, timeout=120):
+        """loop.sh with exactly the arguments a person types (loop() adds --stage 1)."""
+        e = dict(os.environ, LOOP_STEPS_DIR=str(self.steps), LOOP_FINDINGS=str(self.dir / "findings"))
+        e.update(env or {})
+        return subprocess.run([str(LOOP), *args], capture_output=True, text=True, env=e, timeout=timeout)
+
     def finding(self, base, out=None):
         return json.loads(((out or self.out) / base / "finding.json").read_text())
 
@@ -148,10 +154,10 @@ class LoopTest(unittest.TestCase):
                    "07": "ask", "08": "verify", "09": "dispute", "10": "judge", "11": "report", "12": "join"}
 
     def test_goose_without_its_tools_says_not_checked_for_all_twelve_and_cites_what_each_waits_on(self):
-        r = self.loop("--ecosystem", "goose", "--strict", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines(), [f"{n} {self.GOOSE_NAMES[n]} NOT_CHECKED" for n in
-                                                 "01 02 03 04 05 06 07 09 10 11 12 08".split()])
+        r = self.loop("--ecosystem", "goose", "--strict", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
+        self.assertEqual(r.returncode, 4, r.stderr)  # nothing ran: not a pass, not a silent exit 0
+        self.assertEqual(r.stdout.splitlines()[:12], [f"{n} {self.GOOSE_NAMES[n]} NOT_CHECKED" for n in
+                                                      "01 02 03 04 05 06 07 09 10 11 12 08".split()])
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         run = json.loads((out / "run.json").read_text())
         self.assertEqual((run["ecosystem"], len(run["steps"])), ("goose", 12))
@@ -163,9 +169,128 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn("no step", six["not_checked"][0]["why"])
         self.assertEqual(self.loop("--ecosystem", "muse", "--out", str(out)).returncode, 2)
 
+    def test_the_documented_goose_command_without_stage_runs_stage_1_and_a_missing_tool_is_said_plainly(self):
+        # README: `loop.sh --ecosystem goose`; it used to print a usage line and run nothing.
+        r = self.loop_as_typed("--ecosystem", "goose", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertNotIn("usage", (r.stdout + r.stderr).lower())
+        lines = r.stdout.splitlines()
+        self.assertIn("Purchase: no.", lines)
+        self.assertTrue(lines[-1].startswith("NOTHING RAN: the Goose tools are not installed"), lines[-1])
+        self.assertIn("Next: run scripts/goose_tools.sh, then this command again.", lines[-1])
+        self.assertIn("(1 of 12)", r.stderr)  # progress while it works
+
+    def test_a_first_run_installs_the_tools_then_runs_and_a_failed_install_says_what_failed(self):
+        calls = self.dir / "installs"
+        stub = self.dir / "tools.sh"
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\necho 'goose_tools: the goose setup failed (stub)' >&2\nexit 1\n")
+        stub.chmod(0o755)
+        env = {"LOOP_TOOLS": str(self.dir / "no-tools"), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)}
+        r = self.loop_as_typed("--ecosystem", "goose", env=env)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(calls.read_text().split(), ["x"])  # installed once, no retry loop
+        self.assertIn("The Goose tools are missing, or older than this run's dependencies. Installing them now", r.stderr)
+        self.assertTrue(r.stdout.splitlines()[-1].startswith(
+            "FAILED: the Goose tools could not be installed, so the purchase never started"), r.stdout)
+        out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
+        self.assertIn("setup failed (stub)", (out / "goose-install.log").read_text())  # named for what it is
+        self.assertFalse((out / "goose-rehearsal.log").exists())
+        self.assertIn("goose_tools: the goose setup failed (stub)", r.stdout.splitlines()[-1])
+        # An install that succeeds without making the tools appear runs the rehearsal once more, then says nothing ran.
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\nexit 0\n")
+        r = self.loop_as_typed("--ecosystem", "goose", "--out", str(self.dir / "again"), env=env)
+        self.assertEqual(r.returncode, 4, r.stderr)
+        last = r.stdout.splitlines()[-1]
+        self.assertTrue(last.startswith("NOTHING RAN: the install finished but the Goose tools are still missing"), last)
+        self.assertIn("scripts/goose_tools.sh --check", last)  # not "run the install", which just succeeded
+
+    @unittest.skipIf(subprocess.run(["/bin/bash", "-c", '[ "${BASH_VERSINFO[0]}" -ge 4 ]']).returncode == 0,
+                     "the system bash is 4 or later")
+    def test_a_stock_bash_3_says_nothing_ran_with_the_fix_and_exits_2_and_finds_a_newer_bash_when_there_is_one(self):
+        env = {**os.environ, "LOOP_NEWER_BASH": ""}
+        r = subprocess.run(["/bin/bash", str(LOOP), "--ecosystem", "goose"], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("NOTHING RAN: this needs bash 4 or later", r.stderr)
+        self.assertIn("brew install bash coreutils", r.stderr)
+        newer = shutil.which("bash")
+        if newer and subprocess.run([newer, "-c", '[ "${BASH_VERSINFO[0]}" -ge 4 ]']).returncode == 0:
+            r = subprocess.run(["/bin/bash", str(LOOP), "--ecosystem", "goose", "--no-install"], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL, env={**os.environ, "LOOP_NEWER_BASH": newer,
+                                                                          "LOOP_TOOLS": str(self.dir / "no-tools"),
+                                                                          "LOOP_FINDINGS": str(self.dir / "f")})
+            self.assertEqual(r.returncode, 4, r.stderr)  # ran under the newer bash: the usual NOTHING RAN, not the guard
+
+    def test_a_half_installed_tool_set_is_finished_before_the_purchase(self):
+        # --check fails (one tool missing) although the node itself is there: the install runs, not the old "node missing" test.
+        tools = self.dir / "tools"
+        for f in ("goose/venv/bin/python", "goose/bin/capsulectl-deal"):
+            (tools / f).parent.mkdir(parents=True, exist_ok=True)
+            (tools / f).write_text("")
+        calls = self.dir / "installs"
+        stub = self.dir / "tools.sh"
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\nexit 1\n")
+        stub.chmod(0o755)
+        r = self.loop_as_typed("--ecosystem", "goose", env={"LOOP_TOOLS": str(tools), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(calls.read_text().split(), ["x"])
+
+    def test_goose_tools_check_reports_a_missing_tool_without_installing(self):
+        tools = self.dir / "empty"
+        r = subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], env={**os.environ, "LOOP_TOOLS": str(tools)},
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", ""))
+        self.assertFalse(tools.exists())
+
+    def test_goose_tools_check_wants_every_tool_executable_and_the_preflight_wants_openssl_3(self):
+        tools = self.dir / "t"
+        files = ("goose/venv/bin/python goose/bin/capsulectl-deal goose/bin/capsule-engine 01-seal/bin/cross_language "
+                 "bin/capsulectl bin/capsulectl-book capsule-cli/bin/capsulectl 02-book/bin/loop-step02-book").split()
+        for f in files:
+            (tools / f).parent.mkdir(parents=True, exist_ok=True)
+            (tools / f).write_text("")
+            (tools / f).chmod(0o755)
+        check = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
+                                       env={**{k: v for k, v in os.environ.items() if k != "LOOP_DEPS"}, "LOOP_TOOLS": str(tools)},
+                                       stdin=subprocess.DEVNULL).returncode
+        self.assertEqual(check(), 0)
+        (tools / "bin/capsulectl-book").chmod(0o644)  # present but not runnable
+        self.assertEqual(check(), 1)
+        (tools / "bin/capsulectl-book").unlink()
+        self.assertEqual(check(), 1)
+        # With a snapshot named, tools installed at another one are stale: the check fails until the install records this one.
+        deps = self.dir / "deps.json"
+        deps.write_text(json.dumps({"schema": 1, "dependencies": [{"name": "x", "sha": "1"}]}))
+        run = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
+                                     env={**os.environ, "LOOP_TOOLS": str(tools), "LOOP_DEPS": str(deps)},
+                                     stdin=subprocess.DEVNULL).returncode
+        (tools / "bin/capsulectl-book").write_text("")
+        (tools / "bin/capsulectl-book").chmod(0o755)
+        self.assertEqual(run(), 1)  # no snapshot recorded
+        digest = subprocess.run(["python3", "-c", "import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(open(sys.argv[1]))"
+                                 "['dependencies'], sort_keys=True).encode()).hexdigest())", str(deps)],
+                                capture_output=True, text=True).stdout.strip()
+        (tools / "goose-tools.snapshot").write_text(digest + "\n")
+        self.assertEqual(run(), 0)
+        deps.write_text(json.dumps({"schema": 1, "dependencies": [{"name": "x", "sha": "2"}]}))  # main moved
+        self.assertEqual(run(), 1)
+        # An old OpenSSL stops the install before it starts, with the fix.
+        stubs = self.dir / "stubs"
+        stubs.mkdir()
+        for c in ("git", "go", "cargo", "flock", "python3"):
+            (stubs / c).write_text("#!/bin/sh\nexit 0\n")
+            (stubs / c).chmod(0o755)
+        (stubs / "openssl").write_text("#!/bin/sh\necho 'LibreSSL 3.3.6'\n")
+        (stubs / "openssl").chmod(0o755)
+        r = subprocess.run(["/bin/bash", str(ROOT / "scripts" / "goose_tools.sh")], capture_output=True, text=True,
+                           env={"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(self.dir), "LOOP_TOOLS": str(tools)},
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("needs OpenSSL 3", r.stderr)
+
     def test_a_goose_row_without_an_input_names_the_driver_of_its_population(self):
-        r = self.loop("--ecosystem", "goose", "--steps", "09", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
-        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.loop("--ecosystem", "goose", "--steps", "09", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
+        self.assertEqual(r.returncode, 4, r.stderr)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         nine = self.finding("09-dispute", out)["not_checked"][0]
         self.assertEqual((nine["issue"], nine["why"]), ("evidence-network/loop#315",
@@ -192,8 +317,10 @@ class LoopTest(unittest.TestCase):
         python = tools / "venv" / "bin" / "python"
         python.write_text("#!/bin/sh\necho 'planted: the deal failed' >&2\nexit 1\n")
         python.chmod(0o755)
-        r = self.loop("--ecosystem", "goose", env={"LOOP_TOOLS": str(tools.parent)})
-        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.loop("--ecosystem", "goose", "--no-install", env={"LOOP_TOOLS": str(tools.parent)})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("Purchase: no.", r.stdout)
+        self.assertIn("FAILED: the simulated purchase did not complete, so no purchase was made", r.stdout)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         six = self.finding("06-settle", out)
         self.assertEqual(six["result"], "FAIL")
@@ -214,7 +341,8 @@ class LoopTest(unittest.TestCase):
                                                                "LOOP_TOOLS": str(GOOSE_TOOLS.parent)},
                       timeout=1500)  # the rehearsal waits for the nodes' cadence tick and asks within PT2M
         self.assertEqual(r.returncode, 0, r.stderr)
-        results = dict(line.split()[::2] for line in r.stdout.splitlines())
+        self.assertEqual(r.stdout.splitlines()[-1][:5], "DONE:")
+        results = dict(line.split()[::2] for line in r.stdout.splitlines()[:12])
         # 01 passes on the capsule the Goose node sealed (loop_seal), 03 on the commitments the nodes signed
         # (loop_advertise); 06 reads the nodes' payer and payee legs against the mock rail
         self.assertEqual(results.pop("01"), "PASS")

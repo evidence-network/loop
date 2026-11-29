@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # loop.sh: run one stage of the loop's steps, then check their findings.
 #
-#   ./loop.sh --stage 1|cross [--ecosystem mesh|muse|cross|goose] [--population rehearsal|live] [--out DIR] [--steps 01,02,03,12] [--strict]
+#   ./loop.sh --stage 1|cross [--ecosystem mesh|muse|cross|goose] [--population rehearsal|live] [--out DIR] [--steps 01,02,03,12] [--strict] [--no-install]
+#   ./loop.sh --ecosystem goose        the Goose rehearsal: a simulated purchase, then the status page (see below)
 #
 # Each step runs as `steps/<NN>-<name> --population population/<p> --out DIR/<NN>-<name>`
 # and writes one finding.json there (see steps/README.md). A step that is missing, or
@@ -31,19 +32,34 @@
 # for evidence both ways; on the live population no cross request is exchanged and 13 is NOT_CHECKED, naming its carrier gaps, unless LOOP_CROSS_POPULATION names the
 # population a live cross run wrote (scripts/live_cross_session.py, loop#442).
 #
-# LOOP_STEPS_DIR runs the steps from another directory (tests use it).
+# The Goose rehearsal as a person runs it, `./loop.sh --ecosystem goose` (stage 1 when --stage is not given; loop#470, loop#471): it
+# installs the Goose tools when they are missing (scripts/goose_tools.sh, first run only; --no-install says not to), runs the simulated
+# purchase, checks each step with a "n of N" line as it goes, and ends with scripts/goose_summary.py: whether a purchase happened,
+# the receipt and the seller's history card in DIR/status.html, and one last line, DONE, FAILED or NOTHING RAN, with what to do next.
+# Exit 3 when that line is FAILED (whatever else failed) and 4 when it is NOTHING RAN (the findings are written either way);
+# 2 is a usage error or a missing bash or timeout, before anything ran.
+#
+# LOOP_STEPS_DIR runs the steps from another directory, LOOP_GOOSE_TOOLS_SCRIPT the Goose install from another script (tests use them).
 # LOOP_STEP_TIMEOUT is each step's limit in seconds (default 1800).
 # LOOP_FINDINGS is where the default out directory goes (default findings/).
 #
-# Needs bash 4+ (associative arrays) and `timeout` from GNU coreutils; it stops with exit 2
-# before any step runs when either is missing.
+# Needs bash 4+ (associative arrays) and `timeout` (or `gtimeout`) from GNU coreutils. On a stock Mac (bash 3.2) it runs
+# itself again under a Homebrew bash when one is installed (LOOP_NEWER_BASH lists where to look); when it cannot, it says
+# NOTHING RAN with the fix and exits 2, before any step runs.
 if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "loop.sh: needs bash 4 or later (this is ${BASH_VERSION:-not bash}); run it with a newer bash" >&2
+  for b in ${LOOP_NEWER_BASH-/opt/homebrew/bin/bash /usr/local/bin/bash}; do
+    if [ -x "$b" ] && "$b" -c '[ "${BASH_VERSINFO[0]}" -ge 4 ]' 2>/dev/null; then exec "$b" "$0" "$@"; fi
+  done
+  echo "loop.sh: NOTHING RAN: this needs bash 4 or later and this is bash ${BASH_VERSION:-unknown} (the Mac's own). Next: brew install bash coreutils, then run this command again from a new terminal." >&2
   exit 2
 fi
 if ! command -v timeout >/dev/null 2>&1; then
-  echo "loop.sh: needs timeout from GNU coreutils on PATH (macOS: brew install coreutils, then put its gnubin first)" >&2
-  exit 2
+  if command -v gtimeout >/dev/null 2>&1; then
+    timeout() { gtimeout "$@"; }
+  else
+    echo "loop.sh: NOTHING RAN: this needs timeout from GNU coreutils. Next: brew install coreutils, then run this command again from a new terminal." >&2
+    exit 2
+  fi
 fi
 set -uo pipefail
 
@@ -69,7 +85,7 @@ STAGE_cross="13 08"
 usage() { sed -n '4p' "$0" | sed 's/^#   //' >&2; exit 2; }
 die() { echo "loop.sh: $*" >&2; exit 2; }
 
-stage="" ecosystem=mesh population=rehearsal out="" only="" strict=no
+stage="" ecosystem=mesh population=rehearsal out="" only="" strict=no no_install=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --stage) stage=${2:-}; shift 2 || usage ;;
@@ -78,11 +94,13 @@ while [ $# -gt 0 ]; do
     --out) out=${2:-}; shift 2 || usage ;;
     --steps) only=${2:-}; shift 2 || usage ;;
     --strict) strict=yes; shift ;;
+    --no-install) no_install=yes; shift ;;
     -h|--help) usage ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 
+[ -z "$stage" ] && [ "$ecosystem" = goose ] && stage=1
 case "$stage" in
   1) steps=$STAGE_1; [ "$ecosystem" = goose ] && steps=$GOOSE_STEPS ;;
   cross) steps=$STAGE_cross ;;
@@ -203,19 +221,42 @@ PY
 # a step it lists (population.json "goose".steps) then runs on the population it wrote, the rest are NOT_CHECKED below.
 # The steps with a Goose input are the driver's (--steps). When the tools are not installed (exit 3) such a step is
 # NOT_CHECKED; when they are and the run failed, it is a FAIL with the run's log, never a quiet NOT_CHECKED.
-goose_steps="" goose_driven="" goose_state=none
+goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   goose_driven=$(python3 -B "$ROOT/scripts/goose_rehearsal.py" --steps)
   goose_work=$(mktemp -d) && trap 'rm -rf "$goose_work"' EXIT
   goose_log=$goose_work/goose-rehearsal.log
-  python3 -B "$ROOT/scripts/goose_rehearsal.py" --work "$goose_work/work" >"$goose_log" 2>&1
-  case $? in
+  run_goose() {
+    echo "Running a simulated purchase between a buyer and a seller (2 to 3 minutes; nothing is paid)..." >&2
+    python3 -B "$ROOT/scripts/goose_rehearsal.py" --work "$goose_work/work" 2>&1 | tee "$goose_log" >&2
+    return "${PIPESTATUS[0]}"
+  }
+  goose_tools=${LOOP_GOOSE_TOOLS_SCRIPT:-$ROOT/scripts/goose_tools.sh}
+  # Every tool the steps need, not only the node: a first run that stopped half way installs the rest.
+  if [ "$no_install" = no ] && ! "$goose_tools" --check; then
+    rc=3
+  else
+    run_goose; rc=$?
+  fi
+  if [ "$rc" -eq 3 ] && [ "$no_install" = no ]; then
+    echo "The Goose tools are missing, or older than this run's dependencies. Installing them now (a few minutes)..." >&2
+    "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
+    if [ "${PIPESTATUS[0]}" -eq 0 ]; then
+      goose_installed=yes
+      run_goose; rc=$?
+    else
+      goose_log=$goose_work/install.log rc=1 goose_install_failed=yes
+    fi
+  fi
+  case $rc in
     0) goose_state=ran; pop_dir=$goose_work/work/population; goose_steps=$goose_driven ;;
     3) goose_state=no_tools ;;
     *) goose_state=failed ;;
   esac
-  cat "$goose_log" >&2
-  [ "$goose_state" = ran ] || echo "loop.sh: the Goose rehearsal did not run ($goose_state); the steps it drives are not run" >&2
+  case $goose_state in
+    no_tools) echo "loop.sh: the Goose tools are not installed, so the steps that need them are not run" >&2 ;;
+    failed) echo "loop.sh: the simulated purchase did not complete, so the steps that need it are not run" >&2 ;;
+  esac
 fi
 
 # The cross rehearsal (loop#440): scripts/cross_rehearsal.py runs a mesh node and a Goose node that ask each other for
@@ -253,7 +294,9 @@ if [ "$stage" = cross ] && [ "$population" = live ] && [ -n "${LOOP_CROSS_POPULA
 fi
 
 ran=()
+total=$(wc -w <<<"$steps" | tr -d " "); count=0
 for nn in $steps; do
+  count=$((count + 1))
   found=()
   for f in "$STEPS_DIR/$nn"-*; do
     # A step is a file named exactly <NN>-<name>; its setup.sh, docs and data sit beside it.
@@ -265,7 +308,7 @@ for nn in $steps; do
   rm -rf "$sdir" && mkdir -p "$sdir"
   ran+=("$base")
   started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  echo "== $base" >&2
+  echo "== $base ($count of $total)" >&2
 
   if [ "$goose_state" = failed ] && [[ " $goose_driven " == *" $nn "* ]]; then
     cp "$goose_log" "$sdir/goose-rehearsal.log"
@@ -371,6 +414,20 @@ for base in ran:
 PY
 )
 echo "$summary"
+if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
+  # What a person reads last: built from the rehearsal's files, which the exit trap deletes.
+  printf '%s\n' "$summary" > "$goose_work/results.txt"
+  driven=""
+  for nn in $goose_driven; do [[ " $steps " == *" $nn "* ]] && driven="$driven $nn"; done  # only the steps this run selected
+  logname=goose-rehearsal.log; [ "$goose_install_failed" = yes ] && logname=goose-install.log
+  cp "$goose_log" "$out/$logname"
+  python3 -B "$ROOT/scripts/goose_summary.py" --out "$out" --state "$goose_state" --work "$goose_work/work" \
+    --log "$out/$logname" --results "$goose_work/results.txt" --driven "$driven" \
+    $([ "$no_install" = yes ] && echo --no-install) $([ "$status" -ne 0 ] && echo --checks-failed) \
+    $([ "$goose_install_failed" = yes ] && echo --install-failed) $([ "$goose_installed" = yes ] && echo --installed)
+  src=$?
+  [ "$src" -eq 0 ] || status=$src  # the closing line and the exit status agree: FAILED is always 3, NOTHING RAN 4
+fi
 if [ "$strict" = yes ]; then
   red=$(awk '$3 == "FAIL" || $3 == "MALFORMED"' <<<"$summary")
   if [ "$population" != rehearsal ]; then
