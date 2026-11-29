@@ -45,15 +45,17 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 ```
 
 One command, no other step. The first time, it installs the Goose tools (a few minutes; needs git, go, cargo, openssl 3,
-python3, flock and network). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
+python3, flock and network; on a Mac also bash 4 or later and GNU timeout, `brew install bash coreutils`, which the command
+says when they are missing). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
 simulated payment, no money moves), checks each step, and ends with whether a purchase happened, what was bought and for
 how much, which keys paid and were paid, what the seller's history card says (the seller's own statement, not recounted by
 the run), the page to open (`status.html` in the run's findings folder), and one closing line:
 
 - `DONE` (exit 0): the purchase happened and every step that runs on Goose passed; the other steps are not wired for Goose yet.
 - `FAILED` (exit 3): what failed and what to do next. The purchase may still have happened; the line says so.
-- `NOTHING RAN` (exit 4): only after `--no-install` when the tools are missing. Run `scripts/goose_tools.sh`, then the command
-  again.
+- `NOTHING RAN` (exit 4): only after `--no-install` when the tools are missing, or when an install finished but left a tool
+  missing. Run `scripts/goose_tools.sh` (`--check` says whether anything is missing), then the command again. Exit 2 is a
+  missing bash 4 or GNU timeout, before anything ran, with the same word and the fix.
 
 The twelve steps, in the order `loop.sh` names them. Each asserts one fact and writes one finding. The Mesh and Goose columns say what the step checks in each ecosystem; whether a step passes today is on the status page ([status/README.md](status/README.md)), not here.
 

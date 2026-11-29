@@ -23,6 +23,7 @@ import argparse
 import base64
 import html
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -154,6 +155,7 @@ def main(argv=None):
     ap.add_argument("--results", type=Path)
     ap.add_argument("--driven", default="")
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--installed", action="store_true", help="the install ran and succeeded")
     ap.add_argument("--install-failed", action="store_true", help="the tools could not be installed, so nothing started")
     ap.add_argument("--checks-failed", action="store_true", help="loop.sh's own check of the findings did not pass")
     a = ap.parse_args(argv)
@@ -168,10 +170,15 @@ def main(argv=None):
            if have.get(nn, ("", "MISSING"))[1] != "PASS"]
     out = []
     if a.state == "no_tools":
-        why = "the Goose tools are not installed on this machine" + (
-            " and --no-install was given" if a.no_install else "")
-        closing = (f"NOTHING RAN: {why}, so no purchase was made. Next: run scripts/goose_tools.sh, then this "
-                   "command again.")
+        tools = os.environ.get("LOOP_TOOLS") or "~/.cache/evidence-network-loop"
+        if a.installed:
+            closing = (f"NOTHING RAN: the install finished but the Goose tools are still missing from {tools}, so no purchase "
+                       "was made. Next: run scripts/goose_tools.sh --check to see that nothing is missing (it exits 1 when "
+                       "something is), and check that LOOP_TOOLS is the same folder for the install and this command.")
+        else:
+            why = "the Goose tools are not installed on this machine" + (" and --no-install was given" if a.no_install else "")
+            closing = (f"NOTHING RAN: {why}, so no purchase was made. Next: run scripts/goose_tools.sh, then this "
+                       "command again.")
         headline, code = "Nothing ran: no purchase was made", 4
     elif a.install_failed:
         detail = last_line(a.log)
@@ -186,8 +193,10 @@ def main(argv=None):
                    "then run this command again.")
         headline, code = "Failed: no purchase was made", 3
     elif a.state == "failed":
-        closing = (f"FAILED: the purchase happened (receipt above), but the run stopped after it: {last_line(a.log)}. "
-                   f"Next: read {a.log or 'the rehearsal log'}, then run this command again.")
+        why = last_line(a.log)
+        closing = ("FAILED: the purchase happened (receipt above), but the run stopped after it"
+                   + (f": {why}" if why else " (its log says nothing more)")
+                   + f". Next: read {a.log or 'the rehearsal log'}, then run this command again.")
         headline, code = "Failed after the purchase", 3
     elif not receipt:
         closing = ("FAILED: the run finished but left no receipt, so no purchase is shown. Next: read the step "
@@ -226,7 +235,8 @@ def main(argv=None):
             out += [f"The seller's history card: {card_text(c)}."]
     else:
         out += ["", "Purchase: no."]
-    out += [f"Status page{' (receipt and the seller' + chr(39) + 's history card)' if receipt else ''}: {a.out / 'status.html'}", closing]
+    out += [("Open the status page in a browser (receipt and the seller's history card): " if receipt
+             else "Status page: ") + str(a.out / "status.html"), closing]
     print("\n".join(out))
     return code
 

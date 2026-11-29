@@ -200,7 +200,26 @@ class LoopTest(unittest.TestCase):
         stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\nexit 0\n")
         r = self.loop_as_typed("--ecosystem", "goose", "--out", str(self.dir / "again"), env=env)
         self.assertEqual(r.returncode, 4, r.stderr)
-        self.assertTrue(r.stdout.splitlines()[-1].startswith("NOTHING RAN"), r.stdout)
+        last = r.stdout.splitlines()[-1]
+        self.assertTrue(last.startswith("NOTHING RAN: the install finished but the Goose tools are still missing"), last)
+        self.assertIn("scripts/goose_tools.sh --check", last)  # not "run the install", which just succeeded
+
+    @unittest.skipIf(subprocess.run(["/bin/bash", "-c", '[ "${BASH_VERSINFO[0]}" -ge 4 ]']).returncode == 0,
+                     "the system bash is 4 or later")
+    def test_a_stock_bash_3_says_nothing_ran_with_the_fix_and_exits_2_and_finds_a_newer_bash_when_there_is_one(self):
+        env = {**os.environ, "LOOP_NEWER_BASH": ""}
+        r = subprocess.run(["/bin/bash", str(LOOP), "--ecosystem", "goose"], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("NOTHING RAN: this needs bash 4 or later", r.stderr)
+        self.assertIn("brew install bash coreutils", r.stderr)
+        newer = shutil.which("bash")
+        if newer and subprocess.run([newer, "-c", '[ "${BASH_VERSINFO[0]}" -ge 4 ]']).returncode == 0:
+            r = subprocess.run(["/bin/bash", str(LOOP), "--ecosystem", "goose", "--no-install"], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL, env={**os.environ, "LOOP_NEWER_BASH": newer,
+                                                                          "LOOP_TOOLS": str(self.dir / "no-tools"),
+                                                                          "LOOP_FINDINGS": str(self.dir / "f")})
+            self.assertEqual(r.returncode, 4, r.stderr)  # ran under the newer bash: the usual NOTHING RAN, not the guard
 
     def test_a_half_installed_tool_set_is_finished_before_the_purchase(self):
         # --check fails (one tool missing) although the node itself is there: the install runs, not the old "node missing" test.

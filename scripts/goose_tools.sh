@@ -26,7 +26,9 @@ fi
 missing=()
 for c in git go cargo openssl python3 flock; do command -v "$c" > /dev/null || missing+=("$c"); done
 if [ ${#missing[@]} -gt 0 ]; then
-  echo "goose_tools: needs ${missing[*]} on PATH (macOS: brew install ${missing[*]}); then run this again" >&2
+  brew=("${missing[@]}")  # the Homebrew formulae: cargo comes with rust, and openssl 3 is openssl@3
+  brew=("${brew[@]/cargo/rust}"); brew=("${brew[@]/openssl/openssl@3}")
+  echo "goose_tools: needs ${missing[*]} on PATH (macOS: brew install ${brew[*]}); then run this again" >&2
   exit 1
 fi
 

@@ -167,6 +167,20 @@ class GooseSummaryTest(unittest.TestCase):
         code, text = self.run_summary("no_tools", "--no-install")
         self.assertIn("and --no-install was given", text.splitlines()[-1])
 
+    def test_an_installed_but_still_missing_tool_does_not_say_to_run_the_install_again(self):
+        code, text = self.run_summary("no_tools", "--installed")
+        self.assertEqual(code, 4)
+        last = text.splitlines()[-1]
+        self.assertIn("the install finished but the Goose tools are still missing", last)
+        self.assertNotIn("Next: run scripts/goose_tools.sh, then", last)
+
+    def test_a_failure_after_the_purchase_with_an_empty_log_does_not_print_a_bare_colon(self):
+        work = work_dir(self.root)
+        log = self.root / "empty.log"
+        log.write_text("")
+        code, text = self.run_summary("failed", "--work", str(work), "--log", str(log))
+        self.assertIn("stopped after it (its log says nothing more). Next:", text.splitlines()[-1])
+
     def test_nothing_in_the_page_is_markup_a_node_could_inject(self):
         work = work_dir(self.root, item="<script>alert(1)</script>")
         self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))

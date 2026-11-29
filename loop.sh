@@ -36,21 +36,30 @@
 # installs the Goose tools when they are missing (scripts/goose_tools.sh, first run only; --no-install says not to), runs the simulated
 # purchase, checks each step with a "n of N" line as it goes, and ends with scripts/goose_summary.py: whether a purchase happened,
 # the receipt and the seller's history card in DIR/status.html, and one last line, DONE, FAILED or NOTHING RAN, with what to do next.
-# Exit 3 when that line is FAILED (whatever else failed) and 4 when it is NOTHING RAN (the findings are written either way).
+# Exit 3 when that line is FAILED (whatever else failed) and 4 when it is NOTHING RAN (the findings are written either way);
+# 2 is a usage error or a missing bash or timeout, before anything ran.
 #
 # LOOP_STEPS_DIR runs the steps from another directory, LOOP_GOOSE_TOOLS_SCRIPT the Goose install from another script (tests use them).
 # LOOP_STEP_TIMEOUT is each step's limit in seconds (default 1800).
 # LOOP_FINDINGS is where the default out directory goes (default findings/).
 #
-# Needs bash 4+ (associative arrays) and `timeout` from GNU coreutils; it stops with exit 2
-# before any step runs when either is missing.
+# Needs bash 4+ (associative arrays) and `timeout` (or `gtimeout`) from GNU coreutils. On a stock Mac (bash 3.2) it runs
+# itself again under a Homebrew bash when one is installed (LOOP_NEWER_BASH lists where to look); when it cannot, it says
+# NOTHING RAN with the fix and exits 2, before any step runs.
 if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "loop.sh: needs bash 4 or later (this is ${BASH_VERSION:-not bash}); run it with a newer bash" >&2
+  for b in ${LOOP_NEWER_BASH-/opt/homebrew/bin/bash /usr/local/bin/bash}; do
+    if [ -x "$b" ] && "$b" -c '[ "${BASH_VERSINFO[0]}" -ge 4 ]' 2>/dev/null; then exec "$b" "$0" "$@"; fi
+  done
+  echo "loop.sh: NOTHING RAN: this needs bash 4 or later and this is bash ${BASH_VERSION:-unknown} (the Mac's own). Next: brew install bash coreutils, then run this command again from a new terminal." >&2
   exit 2
 fi
 if ! command -v timeout >/dev/null 2>&1; then
-  echo "loop.sh: needs timeout from GNU coreutils on PATH (macOS: brew install coreutils, then put its gnubin first)" >&2
-  exit 2
+  if command -v gtimeout >/dev/null 2>&1; then
+    timeout() { gtimeout "$@"; }
+  else
+    echo "loop.sh: NOTHING RAN: this needs timeout from GNU coreutils. Next: brew install coreutils, then run this command again from a new terminal." >&2
+    exit 2
+  fi
 fi
 set -uo pipefail
 
@@ -212,7 +221,7 @@ PY
 # a step it lists (population.json "goose".steps) then runs on the population it wrote, the rest are NOT_CHECKED below.
 # The steps with a Goose input are the driver's (--steps). When the tools are not installed (exit 3) such a step is
 # NOT_CHECKED; when they are and the run failed, it is a FAIL with the run's log, never a quiet NOT_CHECKED.
-goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no
+goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   goose_driven=$(python3 -B "$ROOT/scripts/goose_rehearsal.py" --steps)
   goose_work=$(mktemp -d) && trap 'rm -rf "$goose_work"' EXIT
@@ -233,6 +242,7 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
     echo "The Goose tools are not installed. Installing them now (first run only; a few minutes)..." >&2
     "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then
+      goose_installed=yes
       run_goose; rc=$?
     else
       goose_log=$goose_work/install.log rc=1 goose_install_failed=yes
@@ -414,7 +424,7 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   python3 -B "$ROOT/scripts/goose_summary.py" --out "$out" --state "$goose_state" --work "$goose_work/work" \
     --log "$out/$logname" --results "$goose_work/results.txt" --driven "$driven" \
     $([ "$no_install" = yes ] && echo --no-install) $([ "$status" -ne 0 ] && echo --checks-failed) \
-    $([ "$goose_install_failed" = yes ] && echo --install-failed)
+    $([ "$goose_install_failed" = yes ] && echo --install-failed) $([ "$goose_installed" = yes ] && echo --installed)
   src=$?
   [ "$src" -eq 0 ] || status=$src  # the closing line and the exit status agree: FAILED is always 3, NOTHING RAN 4
 fi
