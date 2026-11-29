@@ -81,6 +81,8 @@ python3 .github/dco.py "$(git merge-base origin/main HEAD)" "$(git rev-parse HEA
 step "versions (versions.yml)"
 bare python3 -B -m unittest tests.test_versions_lock -v
 python3 -B scripts/check_versions_lock.py versions.lock
+bare python3 -B -m unittest tests.test_check_rehearsal_pins -v
+python3 -B scripts/check_rehearsal_pins.py
 
 step "gate (ecosystem-gate.yml), against origin/main"
 bare python3 -B -m unittest tests.test_ecosystem_gate -v
