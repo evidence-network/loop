@@ -38,6 +38,19 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
   exchanged yet, so each live cell names the carrier gap that owns it ([loop#442](https://github.com/evidence-network/loop/issues/442),
   [loop#443](https://github.com/evidence-network/loop/issues/443)). Results are on the status page. No other `cross` step exists yet.
 
+### Run the Goose demo
+
+```sh
+./loop.sh --ecosystem goose
+```
+
+One command, no other step. The first time, it installs the Goose tools (a few minutes; needs git, go, python3, flock and
+network). It then runs a simulated purchase between two Goose nodes on a mock rail, so no real money moves, checks each step,
+and ends with whether a purchase happened, what was bought and for how much, who paid whom, the seller's history card, the
+page to open (`status.html` in the run's findings folder), and one closing line: `DONE`, `FAILED` (with why and what to do
+next) or `NOTHING RAN` (the tools are missing: run `scripts/goose_tools.sh`, then the command again). Exit status 0, 3 and 4. `--no-install` skips the
+install and says `NOTHING RAN` when the tools are missing.
+
 The twelve steps, in the order `loop.sh` names them. Each asserts one fact and writes one finding. The Mesh and Goose columns say what the step checks in each ecosystem; whether a step passes today is on the status page ([status/README.md](status/README.md)), not here.
 
 | # | Step | What it proves | Mesh | Goose |

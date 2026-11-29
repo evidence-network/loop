@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Install every tool the Goose rehearsal needs, once: `./loop.sh --ecosystem goose` runs this itself the first time the tools
+# are missing (evidence-network/loop#470), and a person can run it alone. It installs, under ${LOOP_TOOLS:-~/.cache/evidence-network-loop}:
+#   goose        the Goose node and capsule-engine (steps/goose.setup.sh)           steps 01-07 and 12 run them
+#   01-seal      the aac-go verifier (steps/01-seal.setup.sh)                       steps 01, 04, 06
+#   12-join      capsulectl (steps/12-join.setup.sh)                                steps 02, 04, 07, 12
+#   capsule-cli  the capsule-cli that verifies a stapled history card               steps 03, 12
+#   02-book      the step 02 driver (steps/02-book.setup.sh)                        step 02
+# Needs git, go, python3 (3.10 or later), flock and network. The setups read one dependency snapshot (LOOP_DEPS); one that
+# loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
+# Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export LOOP_TOOLS=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}
+
+missing=()
+for c in git go python3 flock; do command -v "$c" > /dev/null || missing+=("$c"); done
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "goose_tools: needs ${missing[*]} on PATH (macOS: brew install ${missing[*]}); then run this again" >&2
+  exit 1
+fi
+
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+if [ -z "${LOOP_DEPS:-}" ]; then
+  python3 -B "$ROOT/scripts/resolve_deps.py" --out "$work/deps.json" > /dev/null 2> "$work/resolve.log" \
+    || { cat "$work/resolve.log" >&2; echo "goose_tools: cannot resolve the dependencies the setups build from (network?)" >&2; exit 1; }
+  export LOOP_DEPS="$work/deps.json"
+fi
+
+n=0
+for s in goose 01-seal 12-join capsule-cli 02-book; do
+  n=$((n + 1))
+  echo "goose_tools: installing $s ($n of 5)" >&2
+  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$work/$s.log" 2>&1; then
+    tail -n 20 "$work/$s.log" >&2
+    echo "goose_tools: the $s setup failed (steps/$s.setup.sh, output above); fix that, then run this again" >&2
+    exit 1
+  fi
+done
+echo "goose_tools: the Goose tools are installed in $LOOP_TOOLS" >&2

@@ -75,6 +75,12 @@ class LoopTest(unittest.TestCase):
         return subprocess.run([str(LOOP), "--stage", "1", *args], capture_output=True, text=True, env=e,
                               timeout=timeout)
 
+    def loop_as_typed(self, *args, env=None, timeout=120):
+        """loop.sh with exactly the arguments a person types (loop() adds --stage 1)."""
+        e = dict(os.environ, LOOP_STEPS_DIR=str(self.steps), LOOP_FINDINGS=str(self.dir / "findings"))
+        e.update(env or {})
+        return subprocess.run([str(LOOP), *args], capture_output=True, text=True, env=e, timeout=timeout)
+
     def finding(self, base, out=None):
         return json.loads(((out or self.out) / base / "finding.json").read_text())
 
@@ -148,10 +154,10 @@ class LoopTest(unittest.TestCase):
                    "07": "ask", "08": "verify", "09": "dispute", "10": "judge", "11": "report", "12": "join"}
 
     def test_goose_without_its_tools_says_not_checked_for_all_twelve_and_cites_what_each_waits_on(self):
-        r = self.loop("--ecosystem", "goose", "--strict", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines(), [f"{n} {self.GOOSE_NAMES[n]} NOT_CHECKED" for n in
-                                                 "01 02 03 04 05 06 07 09 10 11 12 08".split()])
+        r = self.loop("--ecosystem", "goose", "--strict", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
+        self.assertEqual(r.returncode, 4, r.stderr)  # nothing ran: not a pass, not a silent exit 0
+        self.assertEqual(r.stdout.splitlines()[:12], [f"{n} {self.GOOSE_NAMES[n]} NOT_CHECKED" for n in
+                                                      "01 02 03 04 05 06 07 09 10 11 12 08".split()])
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         run = json.loads((out / "run.json").read_text())
         self.assertEqual((run["ecosystem"], len(run["steps"])), ("goose", 12))
@@ -163,9 +169,38 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn("no step", six["not_checked"][0]["why"])
         self.assertEqual(self.loop("--ecosystem", "muse", "--out", str(out)).returncode, 2)
 
+    def test_the_documented_goose_command_without_stage_runs_stage_1_and_a_missing_tool_is_said_plainly(self):
+        # README: `loop.sh --ecosystem goose`; it used to print a usage line and run nothing.
+        r = self.loop_as_typed("--ecosystem", "goose", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertNotIn("usage", (r.stdout + r.stderr).lower())
+        lines = r.stdout.splitlines()
+        self.assertIn("Purchase: no.", lines)
+        self.assertTrue(lines[-1].startswith("NOTHING RAN: the Goose tools are not installed"), lines[-1])
+        self.assertIn("Next: run scripts/goose_tools.sh, then this command again.", lines[-1])
+        self.assertIn("(1 of 12)", r.stderr)  # progress while it works
+
+    def test_a_first_run_installs_the_tools_then_runs_and_a_failed_install_says_what_failed(self):
+        calls = self.dir / "installs"
+        stub = self.dir / "tools.sh"
+        stub.write_text(f"#!/bin/sh\necho x >> {calls}\necho 'goose_tools: the goose setup failed (stub)' >&2\nexit 1\n")
+        stub.chmod(0o755)
+        env = {"LOOP_TOOLS": str(self.dir / "no-tools"), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)}
+        r = self.loop_as_typed("--ecosystem", "goose", env=env)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(calls.read_text().split(), ["x"])  # installed once, no retry loop
+        self.assertIn("Installing them now (first run only", r.stderr)
+        self.assertTrue(r.stdout.splitlines()[-1].startswith("FAILED: the simulated purchase did not complete"), r.stdout)
+        self.assertIn("goose_tools: the goose setup failed (stub)", r.stdout.splitlines()[-1])
+        # An install that succeeds without making the tools appear runs the rehearsal once more, then says nothing ran.
+        stub.write_text(f"#!/bin/sh\necho x >> {calls}\nexit 0\n")
+        r = self.loop_as_typed("--ecosystem", "goose", "--out", str(self.dir / "again"), env=env)
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertTrue(r.stdout.splitlines()[-1].startswith("NOTHING RAN"), r.stdout)
+
     def test_a_goose_row_without_an_input_names_the_driver_of_its_population(self):
-        r = self.loop("--ecosystem", "goose", "--steps", "09", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
-        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.loop("--ecosystem", "goose", "--steps", "09", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
+        self.assertEqual(r.returncode, 4, r.stderr)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         nine = self.finding("09-dispute", out)["not_checked"][0]
         self.assertEqual((nine["issue"], nine["why"]), ("evidence-network/loop#315",
@@ -193,7 +228,9 @@ class LoopTest(unittest.TestCase):
         python.write_text("#!/bin/sh\necho 'planted: the deal failed' >&2\nexit 1\n")
         python.chmod(0o755)
         r = self.loop("--ecosystem", "goose", env={"LOOP_TOOLS": str(tools.parent)})
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("Purchase: no.", r.stdout)
+        self.assertIn("FAILED: the simulated purchase did not complete, so no purchase was made", r.stdout)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         six = self.finding("06-settle", out)
         self.assertEqual(six["result"], "FAIL")
@@ -214,7 +251,8 @@ class LoopTest(unittest.TestCase):
                                                                "LOOP_TOOLS": str(GOOSE_TOOLS.parent)},
                       timeout=1500)  # the rehearsal waits for the nodes' cadence tick and asks within PT2M
         self.assertEqual(r.returncode, 0, r.stderr)
-        results = dict(line.split()[::2] for line in r.stdout.splitlines())
+        self.assertEqual(r.stdout.splitlines()[-1][:5], "DONE:")
+        results = dict(line.split()[::2] for line in r.stdout.splitlines()[:12])
         # 01 passes on the capsule the Goose node sealed (loop_seal), 03 on the commitments the nodes signed
         # (loop_advertise); 06 reads the nodes' payer and payee legs against the mock rail
         self.assertEqual(results.pop("01"), "PASS")
