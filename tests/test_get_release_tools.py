@@ -54,6 +54,24 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(p.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH), 0)
             self.assertTrue(os.access(p, os.X_OK))
 
+    def test_a_source_builds_stamp_is_removed_and_the_default_is_where_join_sh_looks(self):
+        dest = self.tmp / "dest"
+        dest.mkdir()
+        (dest / "capsulectl.built-from").write_text("repo ref commit capsule-cli sha\n")
+        self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertFalse((dest / "capsulectl.built-from").exists())
+        join = (ROOT / "join.sh").read_text()
+        self.assertIn('tools="${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/bin"', join)
+        old = os.environ.pop("LOOP_TOOLS", None)
+        try:
+            self.assertEqual(grt.default_dest(), Path.home() / ".cache" / "evidence-network-loop" / "bin")
+            os.environ["LOOP_TOOLS"] = str(self.tmp / "tools")
+            self.assertEqual(grt.default_dest(), self.tmp / "tools" / "bin")
+        finally:
+            os.environ.pop("LOOP_TOOLS", None)
+            if old is not None:
+                os.environ["LOOP_TOOLS"] = old
+
     def test_drafts_prereleases_and_other_series_are_skipped(self):
         rels = [self.release("capsulectl/v0.2.0", "v0.2.0", draft=True), self.release("capsulectl/v0.1.5", "v0.1.5", pre=True),
                 {"tag_name": "crates/evidencebook-v0.0.30", "draft": False, "prerelease": False, "assets": []},

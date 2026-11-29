@@ -41,7 +41,7 @@ keys; it never says who that is.
 
 ## Joining, with join.sh
 
-`join.sh` is the one command. On the pinned release it:
+`join.sh` is the one command. On the latest published release it:
 
 1. binds your node key to your controller key (a `controller-binding/0`
    record, signed by both, and the controller class);
@@ -116,7 +116,7 @@ steps/12-join --population population/rehearsal --out findings/12-join
 It verifies your commitment with step 03's checker, reads what
 `book doctor --probe` found (both answers verify and match the policy, and the
 binding names your node key), verifies the stranger's kept answers under the
-keys your commitment advertises with the pinned capsulectl-book, and checks
+keys your commitment advertises with the released capsulectl-book, and checks
 that they match the advertised policy. Its `finding.json` says `PASS`, `FAIL`
 or `NOT_CHECKED`; a `PASS` names in `detail` what lies outside its assertion,
 with the issue that owns it.
@@ -130,14 +130,14 @@ These are never shown as checked.
   verdict.
 - Your binding's revocation, and your key's role in it (the verifier takes
   either of the binding's two keys), are not checked.
-- Mesh nodes keep their book in the capsules plugin. The pinned plugin has
+- Mesh nodes keep their book in the capsules plugin. The released plugin has
   its own `join` and `doctor --probe` (capsules-plugin PR #81) and signs and
   serves the commitment (PR #75); step 12 asks the node through the daily
   reporter and, through the node's own console, reads the controller binding
   its `doctor` reports against the one its commitment names. It does not run
-  the plugin's `join` or `doctor --probe` itself. The pinned plugin's
+  the plugin's `join` or `doctor --probe` itself. The released plugin's
   `join` binds the node key to its controller (capsules-plugin PR #121); until
-  a lab node runs it, step 12 reads that node's binding as unbound. The pinned plugin's
+  a lab node runs it, step 12 reads that node's binding as unbound. The released plugin's
   join switch (capsules-plugin PR #85, off by default) sends the reporter node
   a signed join/1; step 12 does not read what the reporter received yet.
 - No witness is registered, so checkpoints are unwitnessed.

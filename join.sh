@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# join.sh: join the evidence network with one command, on the pinned release.
+# join.sh: join the evidence network with one command, on the latest published release.
 #
 #   ./join.sh --name NAME --node-key NODE.pem --controller-key CONTROLLER.pem --out DIR
 #             [--controller-class operator_key] [--policy POLICY.json]

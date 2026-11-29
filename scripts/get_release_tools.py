@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Install the latest released capsulectl and capsulectl-book for join.sh: the published binaries, digest-checked.
 
-Usage: get_release_tools.py [--dest DIR]      (default: ~/.cache/evidence-network-loop-release)
+Usage: get_release_tools.py [--dest DIR]      (default: ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/bin, where join.sh looks)
 
 For a person outside ASG who joins the lab (JOIN-LAB.md): no Go toolchain, no source build, and nothing to re-pin when a
 release is published. It asks GitHub for evidencebook's releases, takes the newest one that is neither a draft nor a
 pre-release and whose tag is `capsulectl/vX.Y.Z`, downloads that release's `capsulectl-<tag>-<os>-<arch>` and
 `capsulectl-book-<tag>-<os>-<arch>` and its SHA256SUMS, refuses a binary whose sha256 is not in SHA256SUMS, and installs them as
-DEST/capsulectl and DEST/capsulectl-book (mode 755, not group-writable: capsulectl refuses a plugin others can write). It prints
+DEST/capsulectl and DEST/capsulectl-book (mode 755, not group-writable: capsulectl refuses a plugin others can write), removing
+the `capsulectl.built-from` stamp a source build of steps/12-join.setup.sh left there, which would name a build these binaries are not. It prints
 the two exports join.sh reads and the release it took. It stops with a message when the API cannot be reached, no release
 qualifies, or the release has no binary for this platform (build from source then: the loop's own steps/12-join.setup.sh with a
 LOOP_DEPS from scripts/resolve_deps.py, which needs Go). The loop's own runs do not use this: they float on main (VERSIONS.md).
@@ -28,6 +29,11 @@ from pathlib import Path
 API = os.environ.get("LOOP_RELEASES_API", "https://api.github.com/repos/action-state-group/evidencebook/releases?per_page=100")
 TAG = re.compile(r"^capsulectl/v\d+\.\d+\.\d+$")
 TOOLS = ("capsulectl", "capsulectl-book")
+
+
+def default_dest():
+    """Where join.sh looks for capsulectl unless CAPSULECTL says otherwise: ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/bin."""
+    return Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache" / "evidence-network-loop") / "bin"
 
 
 def platform_suffix():
@@ -101,12 +107,13 @@ def install(dest, fetch=get, api=API, suffix=None):
         os.chmod(tmp, 0o755)
         os.replace(tmp, dest / tool)
         paths[tool] = dest / tool
+    (dest / "capsulectl.built-from").unlink(missing_ok=True)
     return tag, paths
 
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="get_release_tools.py")
-    ap.add_argument("--dest", default=str(Path.home() / ".cache" / "evidence-network-loop-release"))
+    ap.add_argument("--dest", default=str(default_dest()), help="where join.sh looks by default")
     a = ap.parse_args(argv[1:])
     try:
         tag, paths = install(a.dest)
