@@ -110,7 +110,7 @@ def card_text(c):
     except (TypeError, ValueError):
         since = c["started"] or "an unknown date"
     return (f"{n} checkpoint{'' if n == 1 else 's'} (signed summaries of its log) since {since}, "
-            f"the latest covering {size if size is not None else 'an unknown number of'} {'entry' if size == 1 else 'entries'}, "
+            f"the latest covering {size if size is not None else 'an unknown number of'} log {'entry' if size == 1 else 'entries'}, "
             + ("witnessed by " + ", ".join(c["witnesses"]) if c["witnesses"] else "no witness receipts"))
 
 

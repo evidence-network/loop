@@ -145,8 +145,10 @@ class PlainDetailTest(unittest.TestCase):
         shown = finding.plain(detail)
         for token in ("exchange_late", "recorded_absence", "u137", "loop_join", "history_card", "stranger(s)", "ask backend", "steps 01-06", sha):
             self.assertNotIn(token, shown)
-        self.assertIn("a reply that came too late counted as no answer", shown)
-        self.assertIn("one stranger asked for its history card", shown)
+        self.assertIn("a reply that came too late was recorded as no answer", shown)
+        self.assertIn("A stranger asked for its history card", shown)
+        self.assertNotIn(";\n", shown)
+        self.assertNotIn("..", shown)
         self.assertIn("capsule-cli 7f4c33296188", shown)
         self.assertIn("e77ab85109e2", shown)
 

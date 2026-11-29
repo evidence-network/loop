@@ -75,7 +75,7 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens for 0.50 USD, "
                       "paid by the buyer (key bbbbbbbbbbbb…) to the seller (key 555555555555…).", text)
         self.assertIn("The seller's history card (the seller's own statement): 3 checkpoints (signed summaries of its "
-                      "log) since Nov 29, 2026, the latest covering 6 entries, no witness receipts.", text)
+                      "log) since Nov 29, 2026, the latest covering 6 log entries, no witness receipts.", text)
         self.assertNotIn("deal-cadence", text)  # no stream token in the lines a person reads; it is on the page
         self.assertNotIn("fee", text.lower())
         self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
