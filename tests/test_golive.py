@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -63,7 +64,7 @@ def make_set(root, plan, list_self=True):
     Each step is one slot: "clean"; "skip" (the timer stopped: the next run marks it MISSED);
     "node-absent" (node 1 answers nothing); "self-absent" (the reporter's own node answers
     nothing through the second console); "no-second" (no second console: no self row);
-    "other-lock" (run under another versions.lock).
+    "other-lock" (run with another fixed dependency, the reporter's pin, than versions.lock has).
     """
     nodes, out, reporter = root / "nodes", root / "reports" / "rehearsal", root / "reporter.json"
     nodes.mkdir(parents=True)
@@ -84,7 +85,9 @@ def make_set(root, plan, list_self=True):
                     "--out", str(out), "--reporter", str(reporter), "--timeout", "0.2"]
             if what != "no-second" and list_self:
                 argv += ["--second-console", second.url]
-            lock = unittest.mock.patch.object(daily_report, "versions_lock_sha256", lambda: "0" * 64) \
+            real_deps = daily_report.dependencies
+            other = lambda: [dict(d, sha="0" * 40) if d["name"] == "reporter" else d for d in real_deps()]  # noqa: E731
+            lock = unittest.mock.patch.object(daily_report, "dependencies", other) \
                 if what == "other-lock" else contextlib.nullcontext()
             sink = io.StringIO()
             with lock, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
@@ -193,17 +196,23 @@ class ConfidenceTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith("NOT YET: no MISSED slot before the run"), out)
 
-    def test_a_slot_under_another_versions_lock_is_not_yet(self):
+    def test_a_slot_under_another_fixed_dependency_is_not_yet(self):
         code, out = self.verdict("other_lock")
         self.assertEqual(code, 1)
-        self.assertIn(f"{slot(7)} is not clean: taken under versions.lock 000000000000, not the current "
-                      f"{confidence.lock_sha256(LOCK)[:12]}", out)
-        # The same slots judged against that other lock: every other slot is then the odd one out.
-        other = Path(self.tmp.name) / "versions.lock"
-        other.write_text(LOCK.read_text() + "# another lock\n")
-        code, out = self.verdict("confident", "--lock", str(other))
+        self.assertIn(f"{slot(7)} is not clean: taken under other fixed dependencies than the current versions.lock: reporter", out)
+
+    def test_a_floating_row_moving_does_not_unclean_a_slot_but_a_fixed_one_does(self):
+        # Slots record the commits their floating rows resolved to: a lock that only differs in a comment, or in where a floating row
+        # points today, is still the lock they ran under. Moving a fixed row is not.
+        same = Path(self.tmp.name) / "versions.lock"
+        same.write_text(LOCK.read_text() + "# another lock\n")
+        code, out = self.verdict("confident", "--lock", str(same))
+        self.assertEqual(code, 0, out)
+        moved = Path(self.tmp.name) / "moved.lock"
+        moved.write_text(re.sub(r"(?m)^(reporter \S+) \S+$", r"\1 " + "1" * 40, LOCK.read_text()))
+        code, out = self.verdict("confident", "--lock", str(moved))
         self.assertEqual(code, 1)
-        self.assertIn("taken under versions.lock", out)
+        self.assertIn("taken under other fixed dependencies", out)
 
     def test_the_recovery_after_the_latest_missed_slot_must_be_clean(self):
         code, out = self.verdict("late_failure")

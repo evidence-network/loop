@@ -8,11 +8,16 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import test_deps  # noqa: E402
+
+test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 
 
 def pin(name):
@@ -53,19 +58,32 @@ class JoinRefusedPluginTest(Tmp):
 
 class SetupPermissionsTest(Tmp):
     def test_already_built_tools_are_made_not_group_writable(self):
-        repo, tag = pin("capsulectl-book")
+        sys.path.insert(0, str(ROOT / "steps"))
+        import finding
+        repo, tag = finding.need("capsulectl-book")
         bin_ = self.tmp / "tools" / "bin"
         bin_.mkdir(parents=True)
         for name in ("capsulectl", "capsulectl-book"):
             (bin_ / name).write_text("#!/bin/sh\n")
             (bin_ / name).chmod(0o775)
-        (bin_ / "capsulectl.built-from").write_text(f"{repo} {tag} {'0' * 40} capsule-cli v0.0.0\n")
+        sys.path.insert(0, str(ROOT / "steps"))
+        import finding
+        cli_repo, cli = finding.need("capsule-cli")
+        (bin_ / "capsulectl.built-from").write_text(f"{repo} {tag} {tag} capsule-cli {cli}\n")
+        # steps/12-join.setup.sh runs steps/capsule-cli.setup.sh first; with that tool already built at the run's commit nothing is fetched
+        # (the snapshot's commits are made up in tests, so a fetch would fail and must never be attempted)
+        cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
+        cli_bin.mkdir(parents=True)
+        (cli_bin / "capsulectl").write_text("#!/bin/sh\n")
+        (cli_bin / "capsulectl").chmod(0o755)
+        (cli_bin / "capsule-cli.built-from").write_text(f"{cli_repo} {cli} {cli}\n")
         bin_.chmod(0o775)
         bin_.parent.chmod(0o775)
         r = subprocess.run(["bash", "-c", 'umask 002 && exec bash "$0"', str(ROOT / "steps" / "12-join.setup.sh")],
                            capture_output=True, text=True, env=dict(os.environ, LOOP_TOOLS=str(self.tmp / "tools")))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("already in", r.stderr)
+        self.assertNotIn("fetch_dep", r.stderr)
         for p in (bin_.parent, bin_, bin_ / "capsulectl", bin_ / "capsulectl-book"):
             self.assertEqual(p.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH), 0, p)
 

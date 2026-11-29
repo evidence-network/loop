@@ -78,12 +78,14 @@ def binary():
 
 
 def pinned_version():
-    """The capsule-cli tag versions.lock pins, or None."""
-    for line in (ROOT / "versions.lock").read_text().splitlines():
-        parts = line.split()
-        if len(parts) == 3 and parts[0] == "capsule-cli":
-            return parts[2]
-    return None
+    """The capsule-cli the run resolved (versions.lock's capsule-cli row floats on main: its commit, from the run's snapshot, LOOP_DEPS)
+    or, for a fixed row, its release tag; None when the lock has no such row or the run has no snapshot."""
+    sys.path.insert(0, str(ROOT / "steps"))
+    import finding
+    try:
+        return finding.need("capsule-cli")[1]
+    except (KeyError, finding.Unresolved):
+        return None
 
 
 def unchecked(why, legacy=False):

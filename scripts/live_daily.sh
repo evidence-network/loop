@@ -9,7 +9,7 @@
 #
 #   1. take $LAB_DIR/run/LIVE_RUN (asg-lab-rebuild skips a host that has one); refuse when it exists, or when a
 #      lab.sh or loop.sh process runs; the lock is removed on every exit, a kill included (not SIGKILL)
-#   2. lab/lab.sh tools installs every step's pinned tools for this head into LIVE_TOOLS, then lab/lab.sh check,
+#   2. scripts/resolve_deps.py resolves every floating versions.lock row once (LOOP_DEPS); lab/lab.sh tools installs every step's tools at those commits for this head into LIVE_TOOLS, then lab/lab.sh check,
 #      lab/lab.sh put-src (the second host gets this commit's lab/ and scripts/) and lab/lab.sh running: a setup that fails, pin drift, a node down or on another build, or the lab's test witness down stops the run. tools comes
 #      first because check fails on the last tools record: a day whose tools failed is retried the next day
 #   3. the window: this run's start, at its whole minute (the plugin stamps records to the minute), goes into
@@ -45,7 +45,7 @@
 #
 # Exit: 0 the run finished and its findings are packed; 1 the same, but the gate found a regression against
 # baseline/live.json; 2 usage or setup; 3 another run holds the lab (LIVE_RUN, lab.sh or loop.sh); 4 the clone is
-# not a clean origin/main; 5 lab.sh tools, check or running failed; 6 finding.py check refused the findings;
+# not a clean origin/main; 5 the floating dependencies did not resolve, or lab.sh tools, check or running failed; 6 finding.py check refused the findings;
 # 7 a privacy check hit, findings held; 8 the run finished and is packed, but its one payment was refused, so 06 is
 # NOT_CHECKED and the baseline must not move (no other step regressed; one that did makes it 1). Every refusal
 # prints one line "live_daily: <reason>".
@@ -243,6 +243,24 @@ log "run $NAME at $HEAD, window from $SINCE"
 
 # --- 2. the lab -----------------------------------------------------------------------------------------------------
 mkdir -p "$LAB_DIR/logs" || refuse 2 "cannot make $LAB_DIR/logs"
+# The run's dependency snapshot: every floating versions.lock row (the ASG repositories' main, the newest lab/asg-* build, the
+# plugins' main) resolved ONCE, here, before anything is built. Every setup, check and step below reads this file through
+# LOOP_DEPS and never resolves again, so the whole run uses one set of commits; the findings keep a copy (deps.json) and the
+# run record names it. A repository that cannot be resolved refuses the run, naming it; nothing falls back to an old pin.
+# A caller that staged and rolled the lab at a snapshot of its own (lab/lab.sh stage) exports LOOP_DEPS to that file, so the run is judged at the
+# commits the lab was built from even when a branch moved since; the scheduled run sets none and resolves here.
+if [ -n "${LOOP_DEPS:-}" ]; then
+  [ -r "$LOOP_DEPS" ] || refuse 5 "LOOP_DEPS $LOOP_DEPS is not readable"
+  cp "$LOOP_DEPS" "$LAB_DIR/deps-$NAME.json" || refuse 2 "cannot keep LOOP_DEPS in $LAB_DIR"
+  LOOP_DEPS="$LAB_DIR/deps-$NAME.json"
+  log "dependencies taken from the caller's snapshot, kept as $LOOP_DEPS"
+else
+  LOOP_DEPS="$LAB_DIR/deps-$NAME.json"
+  python3 -B "$ROOT/scripts/resolve_deps.py" --out "$LOOP_DEPS" > /dev/null 2> "$LAB_DIR/logs/live-resolve.log" \
+    || refuse 5 "$(tail -n 1 "$LAB_DIR/logs/live-resolve.log")"
+  log "dependencies resolved into $LOOP_DEPS"
+fi
+export LOOP_DEPS
 bounded "$LAB_SH" tools > "$LAB_DIR/logs/live-tools.log" 2>&1
 rc=$?
 [ "$rc" = 0 ] || refuse 5 "lab.sh tools exited $rc: a step's pinned tool did not install in $LOOP_TOOLS (see $LAB_DIR/logs/live-tools.log)"
@@ -271,6 +289,7 @@ open(path, "w").write(json.dumps(pop, indent=2) + "\n")
 PY
 export LOOP_SEALED_SINCE=$SINCE LAB_OUT=$OUT
 mkdir -p "$OUT"
+cp "$LOOP_DEPS" "$OUT/deps.json" || refuse 2 "cannot keep the dependency snapshot in $OUT"
 
 # --- 4. the one paid exchange ---------------------------------------------------------------------------------------
 rm -f "$LAB_DIR/exchange/lab-2.headers.txt" "$LAB_DIR/exchange/lab-3.headers.txt"
@@ -422,6 +441,8 @@ else
     # Reasons name files by their short names only: the record is published (the lab's paths are not).
     waited timeout -k 30 "$gt" env LAB_DIR="$LAB_DIR" LAB_OUT="$GOUT" GOOSE_IN_LIVE_DAILY=1 "$GOOSE_SH" pay > "$LAB_DIR/logs/live-goose.log" 2>&1
     goose_rc=$?
+    # The Goose findings were made under the same snapshot (LOOP_DEPS, exported above) and keep a copy, as the Mesh run's do.
+    [ -d "$GOUT" ] && cp "$LOOP_DEPS" "$GOUT/deps.json"
     if ! compgen -G "$GOUT/*/finding.json" > /dev/null; then
       goose_skip failed "goose.sh pay exited $goose_rc and wrote no findings (logs/live-goose.log on the lab host)"
     fi
@@ -482,7 +503,10 @@ out, path, name, head, started, since, refused, status, gate_rc, lab3_status, ci
 steps = {}
 for f in sorted(Path(out).glob("*/finding.json")):
     steps[f.parent.name] = json.loads(f.read_text())["result"]
+deps_file = Path(out) / "deps.json"
+deps = json.loads(deps_file.read_text())["dependencies"] if deps_file.is_file() else None
 run = {"name": name, "head": head, "started": started, "window_from": since,
+       "dependencies": deps,
        "exchange": {"paid": not refused, "status": status or None, "refused": refused or None,
                     "askers": {"lab-2": status or None, "lab-3": lab3_status or None}},
        "circulate": json.loads(circulate),

@@ -27,8 +27,8 @@
 # unchecked, unbound and unshared. join.sh checks nothing itself: the loop's
 # step 12 (steps/12-join) verifies DIR.
 #
-# Needs: capsulectl and capsulectl-book at the versions.lock pins (run
-# steps/12-join.setup.sh), openssl 3, python3. CAPSULECTL names the core
+# Needs: capsulectl and capsulectl-book at the releases release.lock names (run
+# steps/12-join.setup.sh under a LOOP_DEPS made from release.lock; JOIN-LAB.md), openssl 3, python3. CAPSULECTL names the core
 # binary and CAPSULECTL_PLUGIN_ROOTS the directory holding capsulectl-book;
 # both default to the setup script's install directory. Keys are Ed25519
 # PKCS#8 PEM. Profiles and the book live under --home (default

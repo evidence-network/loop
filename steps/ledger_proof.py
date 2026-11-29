@@ -19,6 +19,7 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
+import finding
 import live
 
 ISSUE = "Mesh-LLM/capsules-plugin#175"  # node-signed checkpoints and range proofs over a node's ledgers
@@ -44,6 +45,10 @@ def checker():
     """The installed loop-ledger-check (steps/ledger-check.setup.sh), or None."""
     env = os.environ.get("LOOP_LEDGER_CHECK_BIN")
     p = Path(env) if env else tools_dir() / "ledger-check" / "bin" / CHECKER
+    if not env and p.is_file() and not finding.driver_current(p, "checkpointed-local-log"):
+        print(f"{CHECKER}: {p} was not built at this run's checkpointed-local-log commit (steps/ledger-check.setup.sh): not used",
+              file=sys.stderr)
+        return None
     return p if p.is_file() and os.access(p, os.X_OK) else None
 
 

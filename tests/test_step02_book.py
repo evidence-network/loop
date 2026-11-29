@@ -39,12 +39,10 @@ if BIN is None:
 
 
 def pinned_evidencebook_version():
-    """The evidencebook crate version versions.lock pins (crates/evidencebook-v<version>): the drivers name it in verify.json."""
-    for line in (Path(__file__).resolve().parent.parent / "versions.lock").read_text().splitlines():
-        parts = line.split()
-        if parts[:1] == ["evidencebook"]:
-            return parts[2].removeprefix("crates/evidencebook-v")
-    raise AssertionError("versions.lock has no evidencebook pin")
+    """The evidencebook commit the run resolved (versions.lock's evidencebook row floats on main): the drivers name it in verify.json."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "steps"))
+    import finding
+    return finding.need("evidencebook")[1]
 
 
 @unittest.skipIf(BIN is None, NO_DRIVER)
@@ -243,36 +241,45 @@ class Step02WithoutDriverTest(unittest.TestCase):
 
 
 class LiveToolPinsTest(unittest.TestCase):
-    """capsulectl(): the installed core and plugin against their pins, whatever the tag's shape (loop#503)."""
+    """capsulectl(): the installed core and plugin against the commit the run resolved, from the stamp setup writes (loop#503, loop#518)."""
 
-    def tools(self, stamp_tag, plugin_version):
+    def tools(self, stamp_ref, plugin_version=None):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bin_ = tmp / "bin"
         bin_.mkdir()
+        plugin_version = plugin_version or finding.dep_version(finding.need("capsulectl-book")[1])
         (bin_ / "capsulectl").write_text("#!/bin/sh\n")
         (bin_ / "capsulectl-book").write_text(f"#!/bin/sh\necho capsulectl-book {plugin_version} 0000000\n")
         for name in ("capsulectl", "capsulectl-book"):
             (bin_ / name).chmod(0o755)
         (bin_ / "capsulectl.built-from").write_text(
-            f"{finding.pins()['capsulectl'][0]} {stamp_tag} {'0' * 40} capsule-cli v0.1.1\n")
+            f"{finding.need('capsulectl')[0]} {stamp_ref} {stamp_ref} capsule-cli {'0' * 40}\n")
         self.enterContext(unittest.mock.patch.dict(os.environ, {"LOOP_TOOLS": str(tmp), "CAPSULECTL": "",
                                                                 "CAPSULECTL_PLUGIN_ROOTS": ""}))
         return step.capsulectl()[1]
 
-    def test_tools_built_at_the_pinned_tag_are_at_their_pins(self):
-        tag = finding.pins()["capsulectl"][1]  # capsulectl/v0.1.1: the stamp has the full tag, the plugin the version
-        self.assertEqual(self.tools(tag, tag.rsplit("/", 1)[-1]), [])
+    def test_tools_built_at_the_resolved_commit_are_at_their_pins(self):
+        self.assertEqual(self.tools(finding.need("capsulectl")[1]), [])
 
-    def test_a_core_stamped_with_another_tag_is_off_pin(self):
-        tag = finding.pins()["capsulectl"][1]
-        missing = self.tools("other/" + tag.rsplit("/", 1)[-1], tag.rsplit("/", 1)[-1])
-        self.assertEqual([m["what"] for m in missing], ["capsulectl"], missing)
-
-    def test_a_plugin_of_another_version_is_off_pin(self):
-        tag = finding.pins()["capsulectl"][1]
-        missing = self.tools(tag, "v0.0.0")
+    def test_a_plugin_of_another_version_beside_a_correctly_stamped_core_is_off_pin(self):
+        missing = self.tools(finding.need("capsulectl")[1], plugin_version="v0.0.0-main.000000000000")
         self.assertEqual([m["what"] for m in missing], ["capsulectl-book"], missing)
-        self.assertIn("installed v0.0.0", missing[0]["why"])
+        self.assertIn("plugin --version", missing[0]["why"])
+
+    def test_tools_built_at_another_commit_are_both_off_pin(self):
+        missing = self.tools("f" * 40)
+        self.assertEqual([m["what"] for m in missing], ["capsulectl", "capsulectl-book"], missing)
+        self.assertIn("the run resolved", missing[0]["why"])
+
+    def test_tools_with_no_stamp_are_off_pin_not_skipped(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / "bin").mkdir()
+        for name in ("capsulectl", "capsulectl-book"):
+            (tmp / "bin" / name).write_text("#!/bin/sh\n")
+            (tmp / "bin" / name).chmod(0o755)
+        self.enterContext(unittest.mock.patch.dict(os.environ, {"LOOP_TOOLS": str(tmp), "CAPSULECTL": "",
+                                                                "CAPSULECTL_PLUGIN_ROOTS": ""}))
+        self.assertEqual([m["what"] for m in step.capsulectl()[1]], ["capsulectl", "capsulectl-book"])
 
 
 if __name__ == "__main__":

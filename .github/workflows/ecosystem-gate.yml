@@ -20,6 +20,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test dependency snapshot
+        run: |
+          python3 -B scripts/test_deps.py --out "$RUNNER_TEMP/test-deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/test-deps.json" >> "$GITHUB_ENV"
       - name: Gate tests
         run: python3 -B -m unittest tests.test_ecosystem_gate -v
       - name: The baseline matches its committed findings and the current pins

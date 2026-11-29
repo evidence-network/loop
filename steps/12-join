@@ -1584,7 +1584,7 @@ def run_goose(pop, out, tmp):
 def goose_not_checked(pop, out, started):
     """The NOT_CHECKED finding when the run or the host lacks what step 12 reads on the Goose rehearsal, else None."""
     asks = (pop["goose"].get("asks") or {}).get("run")
-    want = finding.pins()["goose-g1"][1]
+    want = finding.need("goose-g1")[1]
     cap = tools()
     if not asks or not Path(asks, "nodes.json").is_file():
         why = "the run wrote no asks session, so no Goose node's join or probe was kept"

@@ -187,14 +187,14 @@ class MappingTest(unittest.TestCase):
         self.path.write_text("not json")
         self.assertEqual(staple_verify.verify(self.path, "ab" * 32, STUB)["state"], "NOT_CHECKED")
 
-    def test_versions_lock_pins_a_capsule_cli_release_tag(self):
-        self.assertRegex(staple_verify.pinned_version(), r"^v\d+\.\d+\.\d+(-rc\d+)?$")
+    def test_the_run_names_the_capsule_cli_commit_it_resolved(self):
+        self.assertRegex(staple_verify.pinned_version(), r"^[0-9a-f]{40}$")
 
 
 @unittest.skipUnless(REAL.is_file() or os.environ.get("LOOP_REQUIRE_TOOLS"),
                      f"capsule-cli not installed at {REAL}: run steps/capsule-cli.setup.sh (CI does)")
 class RealBinaryTest(unittest.TestCase):
-    def test_the_installed_binary_is_the_pinned_release(self):
+    def test_the_installed_binary_is_the_resolved_commit(self):
         built = (REAL.parent / "capsule-cli.built-from").read_text().split()
         self.assertEqual(built[1], staple_verify.pinned_version())
 

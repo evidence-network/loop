@@ -175,7 +175,7 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(set(day), scrub_reports.DAY_KEYS)
         self.assertEqual((day["run"], day["missed_reason"], day["listed"]), ("settled", None, 3))
         self.assertEqual(day["reporter_key_id"], REPORTER["key_id"])
-        self.assertEqual(day["versions_lock_sha256"], daily_report.versions_lock_sha256())
+        self.assertIsNone(day["versions_lock_sha256"])  # RUN.json records `dependencies` now; the public day keeps the field null
         self.assertEqual([n["node_id"] for n in day["nodes"]], sorted((N1, N2, N3)))
         n1 = self.node("2026-10-20", N1)
         self.assertEqual(n1["node_line"], "discloses: checkpoints, history_card/2")

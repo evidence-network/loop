@@ -54,6 +54,14 @@ def main(argv=None):
     for p in (d, m):
         p.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("LOOP_TEST_JOBS") or os.cpu_count() or 1))
     a = ap.parse_args(argv)
+    # The tests never resolve a repository's main: each child gets a made-up dependency snapshot (scripts/test_deps.py) unless the
+    # caller exported LOOP_DEPS (check.sh --full's real one).
+    if not os.environ.get("LOOP_DEPS"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_deps
+        tmp = tempfile.mkdtemp(prefix="loop-test-deps.")
+        os.environ["LOOP_DEPS"] = str(Path(tmp) / "deps.json")
+        test_deps.resolve_deps.write_atomic(os.environ["LOOP_DEPS"], test_deps.snapshot(test_deps.ROOT / "versions.lock"))
     # SIGTERM (a gate or CI stopping the run) is handled as Ctrl-C is: no queued module starts, running ones stop.
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     try:

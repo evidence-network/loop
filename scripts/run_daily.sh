@@ -73,6 +73,15 @@ fi
 [ "$(data_git symbolic-ref --short HEAD 2>/dev/null)" = main ] || { echo "not on main: $data" >&2; exit 1; }
 # --rebase: a report committed but not pushed last time goes out on top.
 data_git pull --rebase --quiet origin main || exit 1
+# The run's dependency snapshot, made once here (scripts/resolve_deps.py): every floating versions.lock row at the commit it resolves
+# to now. The reporter writes it into RUN.json as `dependencies`, the record of what ran. A row that cannot be resolved refuses
+# the run before anyone is asked (exit 1, the day is marked MISSED), and nothing falls back to an older commit.
+if [ -z "${LOOP_DEPS:-}" ]; then
+  LOOP_DEPS=$(mktemp "${TMPDIR:-/tmp}/loop-deps.XXXXXX") || exit 1
+  trap 'rm -f "$LOOP_DEPS"' EXIT
+  python3 -B scripts/resolve_deps.py --out "$LOOP_DEPS" > /dev/null || { echo "cannot resolve the floating dependencies: not starting" >&2; exit 1; }
+  export LOOP_DEPS
+fi
 python3 scripts/daily_report.py run --set "$report_set" --date "$day" --console "$console" --data-dir "$data_dir" \
   --out "$reports"
 status=$?

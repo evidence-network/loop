@@ -46,6 +46,17 @@ class PinsTest(unittest.TestCase):
         self.assertIn("population/rehearsal/s/run/07-ask/finding.json", errs[0])
         self.assertIn("capsulectl/v0.1.2", errs[0])
 
+    def test_a_floating_lock_row_accepts_any_commit_or_release_of_its_repository(self):
+        (self.tmp / "versions.lock").write_text(f"# c\ncapsulectl {REPO} main\n")
+        for ref in ("capsulectl/v0.1.1", "a" * 40):
+            self.finding("08-verify", self.pins(ref))
+            self.assertEqual(check_rehearsal_pins.check(self.tmp), [], ref)
+        for ref in ("main", "lab/asg-*", "a" * 12, ""):
+            self.finding("08-verify", self.pins(ref))
+            self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1, ref)
+        self.finding("08-verify", self.pins("capsulectl/v0.1.3", repo="other/repo"))
+        self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1)
+
     def test_stale_repository(self):
         self.finding("08-verify", self.pins(repo="other/repo"))
         self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1)

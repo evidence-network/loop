@@ -46,6 +46,12 @@ def _has_pack():
         return False
 
 
+def contract_file(pack):
+    """The contract file the fetched pack's compiled.json names (its version moves with evidencebook-skills main)."""
+    name, _, version = load(pack / step.COMPILED)["contract_ref"].partition("@")
+    return pack / "contracts" / name / f"{version}.json"
+
+
 HAS_TOOLS = all(p.is_file() for p in step.tools()) and _has_pack()
 LIVE_CHAIN = ROOT / "tests" / "fixtures" / "step10" / "live-chain"
 
@@ -241,9 +247,18 @@ class PinnedPackTest(Base):
         edit(tools / "packs" / self.pack_dir().name)
         return mock.patch.dict(os.environ, {"LOOP_TOOLS": str(tools)})
 
+    def test_an_evaluator_file_that_is_not_the_recorded_blob_is_not_checked(self):
+        if not HAS_EVALUATOR:
+            self.skipTest(NO_EVALUATOR)
+        def tamper(d):
+            (d / "scripts" / "rollup.py").write_text("# changed after the fetch\n")
+        with self.with_pack(tamper), self.assertRaises(step.NotChecked) as e:
+            step.load_evaluator()
+        self.assertIn("scripts/rollup.py", e.exception.args[1])
+
     def test_a_term_the_binding_does_not_bind_is_not_checked(self):
         def add(d):
-            f = d / "contracts" / "inference-deals" / "0.1.0.json"
+            f = contract_file(d)
             c = load(f)
             c["requirements"].append({**c["requirements"][0], "id": "come_through.new_term"})
             dump(f, c)
@@ -253,7 +268,7 @@ class PinnedPackTest(Base):
 
     def test_a_term_that_is_not_must_have_is_not_checked(self):
         def soften(d):
-            f = d / "contracts" / "inference-deals" / "0.1.0.json"
+            f = contract_file(d)
             c = load(f)
             c["requirements"][0]["tier"] = "informational"
             dump(f, c)
@@ -605,7 +620,8 @@ class JudgeTest(Base):
         self.assertIn("not the pack's weekly period_policy", root["x-evaluator"]["bounds"])
 
     def test_the_evaluator_not_held_to_its_pin_is_not_checked_not_a_crash(self):
-        with mock.patch.dict(step.EVALUATOR, {"scripts/rollup.py": "0" * 40}):
+        real_blobs = step.pack_blobs
+        with mock.patch.object(step, "pack_blobs", lambda where: {f: "0" * 40 for f in real_blobs(where)}):
             _, claims, not_checked = self.october(self.with_chains())
         self.assertTrue(any(x["what"] == "05-deal: the pinned pack's own evaluator" and x["issue"] == step.GAP_ISSUE
                             for x in not_checked), not_checked)
@@ -633,16 +649,19 @@ class JudgeTest(Base):
         self.assertEqual({"rollup", "result_v0", "capsulectl_calls", "inference_deals_pinned"} & (set(sys.modules) - names),
                          set())
 
-    def test_the_evaluator_is_held_to_the_pin_and_its_blobs(self):
-        self.assertEqual(step.EVALUATOR_REF, finding.pins()["inference-deals"][1])
+    def test_the_evaluator_is_held_to_the_commit_the_run_resolved_and_its_blobs(self):
+        self.assertEqual(step.pin("inference-deals"), finding.need("inference-deals"))
         self.assertEqual(step.git_blob(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
         if HAS_EVALUATOR:
-            where = TOOLS_DIR / "packs" / f"inference-deals-{step.EVALUATOR_REF}"
-            for f, blob in step.EVALUATOR.items():
+            where = TOOLS_DIR / "packs" / f"inference-deals-{finding.need('inference-deals')[1]}"
+            blobs = step.pack_blobs(where)
+            self.assertIn(step.EVALUATOR, blobs)
+            self.assertTrue(all(f.startswith("scripts/") and f.endswith(".py") for f in blobs), sorted(blobs))
+            for f, blob in blobs.items():
                 self.assertEqual(step.git_blob((where / f).read_bytes()), blob, f)
         setup = (STEPS / "10-judge.setup.sh").read_text()
-        for f in step.EVALUATOR:
-            self.assertIn(f, setup)
+        self.assertIn(step.EVALUATOR, setup)
+        self.assertIn(".blobs", setup)
 
     def test_a_verdict_comes_from_the_result_08_rederived(self):
         m = self.manifest()

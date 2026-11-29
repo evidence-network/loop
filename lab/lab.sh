@@ -3,8 +3,12 @@
 # what goes back into this repository. LAB-BRINGUP.md is the runbook: run the commands in its
 # order, from a clone of this repository on the lab host.
 #
-#   lab/lab.sh [--dry-run] check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
+#   lab/lab.sh [--dry-run] stage|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
 #
+#   stage     build the commits this run resolved for mesh-llm (the newest lab/asg-* branch) and the capsules plugin (main) from
+#             source and stage them, with their build stamps (BIN.commit) and source trees, under $LAB_STAGE_DIR; prints the
+#             MESH_LLM_BIN, MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC to export. Writes only there: it never stops, starts
+#             or installs into a node (rolling the nodes is the lab roll's job, LAB-BRINGUP.md section 1)
 #   check     confirm the host build and the plugin against versions.lock; writes $LAB_DIR/build.json
 #             on every outcome, and exits 1 naming each failure
 #   put-src   with a second host (LAB_REMOTE_NODES): send this tree's lab/, scripts/ and versions.lock to it, so its copy of
@@ -454,8 +458,104 @@ refresh_mirror() {
   done
 }
 
+# --- stage ------------------------------------------------------------------------------------
+# cmd_stage: build the run's resolved mesh-llm and capsules commits where lab.sh runs, as asg-lab-rebuild builds them for the demo
+# nodes (scheduled-tasks/asg-lab-rebuild step 2.3): release builds, 4 parallel jobs, nice and ionice, from trees fetched at the
+# resolved commits. The staged directory D = $LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex> is immutable and described by its marker
+# (.asg-lab-rebuild: sha256 of every file); one that exists is verified and reused, never written into. It holds mesh-llm and its
+# native-runtimes/, the capsules binary and the plugin archive, and a BIN.commit stamp next to each binary (what `check` reads). The
+# source trees stay beside it ($LAB_STAGE_DIR/src/<name>-<commit>) as MESH_LLM_SRC and CAPSULES_SRC. Nothing here touches a node.
+cmd_stage() {
+  ensure_deps
+  : "${LAB_STAGE_DIR:?set LAB_STAGE_DIR: where the staged builds and their source trees go}"
+  local mesh_line cap_line mesh_repo mesh_sha cap_repo cap_sha d src
+  mesh_line=$(python3 -B "$ROOT/steps/finding.py" pin mesh-llm) || die "stage: mesh-llm does not resolve"
+  cap_line=$(python3 -B "$ROOT/steps/finding.py" pin capsules) || die "stage: capsules does not resolve"
+  mesh_repo=${mesh_line% *} mesh_sha=${mesh_line#* } cap_repo=${cap_line% *} cap_sha=${cap_line#* }
+  d="$LAB_STAGE_DIR/ml-${mesh_sha:0:12}-cap${cap_sha:0:12}" src="$LAB_STAGE_DIR/src"
+  stage_marker() { (cd "$1" && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum); }
+  if [ "$DRY" = 1 ]; then
+    echo "  stage mesh-llm $mesh_repo $mesh_sha and capsules $cap_repo $cap_sha into $d"
+    say git -C "$src/mesh-llm-$mesh_sha" fetch --depth 1 "https://github.com/$mesh_repo" "$mesh_sha"
+    say git -C "$src/capsules-$cap_sha" fetch --depth 1 "https://github.com/$cap_repo" "$cap_sha"
+    echo "  (in the mesh-llm tree) CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just release-build && just runtime release cpu"
+    echo "  (in the capsules tree) CARGO_BUILD_JOBS=4 nice -n 19 ionice -c3 cargo build --locked --release --manifest-path crates/evidence-plugin/Cargo.toml;"
+    echo "    (cd web-ui && pnpm install --frozen-lockfile && pnpm build); scripts/package.sh <version>-main.<commit 7> x86_64-unknown-linux-gnu <binary> <dir>"
+    echo "  > $d/{mesh-llm,native-runtimes/,capsules,mesh-llm.commit,capsules.commit,.asg-lab-rebuild}"
+    return 0
+  fi
+  if [ -e "$d" ]; then
+    [ -f "$d/.asg-lab-rebuild" ] || die "stage: $d exists without its marker: not writing into it"
+    [ "$(stage_marker "$d")" = "$(cat "$d/.asg-lab-rebuild")" ] || die "stage: $d does not match its marker: not writing into it"
+    echo "stage: $d verified, reusing it" >&2
+  else
+    command -v just > /dev/null && command -v cargo > /dev/null && command -v pnpm > /dev/null || die "stage: needs just, cargo and pnpm"
+    mkdir -p "$src" || die "stage: cannot make $src"
+    local free; free=$(df -Pk "$LAB_STAGE_DIR" | awk 'NR == 2 { print int($4 / 1048576) }')
+    [ "${free:-0}" -ge 30 ] || die "stage: ${free:-0} GB free in $LAB_STAGE_DIR, need 30"
+    ( ROOT="$ROOT"; . "$ROOT/steps/deps.sh"
+      fetch_dep "$mesh_repo" "$mesh_sha" "$src/mesh-llm-$mesh_sha" && fetch_dep "$cap_repo" "$cap_sha" "$src/capsules-$cap_sha" ) \
+      || die "stage: cannot fetch the resolved commits"
+    local part="$d.partial-$$" capver
+    rm -rf "$part"; mkdir -p "$part" || die "stage: cannot make $part"
+    # `just release-build` builds only the host: the Skippy runtime is its own recipe (just/build.just: "Download or build only the Skippy
+    # runtime, into target/<profile>/native-runtimes"), run here for the cpu backend the lab nodes use.
+    (cd "$src/mesh-llm-$mesh_sha" && CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just release-build \
+       && CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just runtime release cpu) \
+      || { rm -rf "$part"; die "stage: the mesh-llm release build or its runtime failed (commit $mesh_sha)"; }
+    local runtime="$src/mesh-llm-$mesh_sha/target/release/native-runtimes"
+    [ -d "$runtime" ] || runtime="$src/mesh-llm-$mesh_sha/dist/native-runtimes"
+    [ -d "$runtime" ] || { rm -rf "$part"; die "stage: the mesh-llm build left no native-runtimes (target/release or dist) in $src/mesh-llm-$mesh_sha"; }
+    capver="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$src/capsules-$cap_sha/plugin.toml" | head -n 1)-main.${cap_sha:0:7}"
+    (cd "$src/capsules-$cap_sha" && CARGO_BUILD_JOBS=4 nice -n 19 ionice -c3 cargo build --locked --release --manifest-path crates/evidence-plugin/Cargo.toml \
+       && (cd web-ui && pnpm install --frozen-lockfile && pnpm build) \
+       && scripts/package.sh "$capver" x86_64-unknown-linux-gnu crates/evidence-plugin/target/release/capsules "$part") \
+      || { rm -rf "$part"; die "stage: the capsules plugin build failed (commit $cap_sha)"; }
+    install -m 0755 "$src/mesh-llm-$mesh_sha/target/release/mesh-llm" "$part/mesh-llm" \
+      && cp -R "$runtime" "$part/native-runtimes" \
+      && install -m 0755 "$src/capsules-$cap_sha/crates/evidence-plugin/target/release/capsules" "$part/capsules" \
+      || { rm -rf "$part"; die "stage: cannot stage the build outputs"; }
+    # The stamps `check` reads: the full commit each binary was built from (the trees were fetched at exactly these commits).
+    printf '%s\n' "$mesh_sha" > "$part/mesh-llm.commit"; printf '%s\n' "$cap_sha" > "$part/capsules.commit"
+    # The snapshot the build was resolved at stays beside it: `eval "$(lab.sh stage)"` then check and the run use these commits, not a fresh resolve.
+    cp "$LOOP_DEPS" "$part/deps.json" || { rm -rf "$part"; die "stage: cannot keep the dependency snapshot"; }
+    "$part/mesh-llm" --version > /dev/null || { rm -rf "$part"; die "stage: the staged mesh-llm does not run"; }
+    stage_marker "$part" > "$part/.asg-lab-rebuild"
+    mv "$part" "$d" || die "stage: cannot move $part to $d"
+    echo "stage: built and staged $d" >&2
+  fi
+  # The current run's snapshot, never the one a reused staged dir was built under: the dir is keyed by the mesh-llm and capsules commits only,
+  # and the other dependencies of this run may have moved since (the dir keeps its own deps.json as the record of its build).
+  printf 'export %s\n' "LOOP_DEPS=$LOOP_DEPS"
+  printf 'export %s\n' "MESH_LLM_BIN=$d/mesh-llm" "MESH_LLM_SRC=$src/mesh-llm-$mesh_sha" "MESH_LLM_RUNTIME=$d/native-runtimes" \
+    "CAPSULES_BIN=$d/capsules" "CAPSULES_SRC=$src/capsules-$cap_sha"
+}
+
 # --- check ------------------------------------------------------------------------------------
-pin() { awk -v n="$1" '$1 == n { print $3 }' "$ROOT/versions.lock"; }
+# pin NAME: the ref of a versions.lock row; a floating row (main, or lab/asg-*) is the commit the run's dependency snapshot
+# ($LOOP_DEPS, see ensure_deps) resolved it to. Empty for a row the lock lacks.
+pin() { local line; line=$(python3 -B "$ROOT/steps/finding.py" pin "$1" 2> /dev/null) || line=""; echo "${line#* }" | grep -v '^$' || true; }
+# floating NAME: the lock's row for NAME floats (its ref is main or a branch prefix and *).
+floating() { awk -v n="$1" '$1 == n && ($3 == "main" || $3 ~ /\*$/) { f = 1 } END { exit !f }' "$ROOT/versions.lock"; }
+# ensure_deps: every command that reads a floating pin runs under ONE dependency snapshot. The run entry (scripts/live_daily.sh,
+# scripts/run_daily.sh, loop.sh, CI) makes it and exports LOOP_DEPS; with none, this command resolves its own, once, into
+# $LAB_DIR/deps.json. A floating row that cannot be resolved stops the command naming it; it never falls back to an old pin.
+ensure_deps() {
+  if [ "$DRY" = 1 ]; then return 0; fi  # a dry run resolves nothing: a floating row prints as its ref, a fixed one as its pin
+  if [ -n "${LOOP_DEPS:-}" ]; then [ -f "$LOOP_DEPS" ] || die "LOOP_DEPS $LOOP_DEPS is not a file"; return 0; fi
+  mkdir -p "$LAB_DIR" && python3 -B "$ROOT/scripts/resolve_deps.py" --out "$LAB_DIR/deps.json" > /dev/null \
+    || die "cannot resolve the floating versions.lock rows (scripts/resolve_deps.py)"
+  LOOP_DEPS="$LAB_DIR/deps.json"; export LOOP_DEPS
+}
+# check_stamp NAME BIN WANT: a floating row's binary must say which commit it was built from. The roll procedure writes
+# BIN.commit (the full commit of the tree it built BIN from) next to each binary it stages; without it the binary cannot
+# be tied to the resolved build, so a stale node would pass.
+check_stamp() {
+  local f="$2.commit" got
+  [ -r "$f" ] || { fails+=("$1: $f is missing: the build of $2 names no commit, so it cannot be tied to the resolved ${3:0:12}"); return; }
+  got=$(tr -d '[:space:]' < "$f")
+  [ "$got" = "$3" ] || fails+=("$1: $2 was built from ${got:0:12}, the resolved build is ${3:0:12}")
+}
 is_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
 # resolve_pin TREE PIN: the commit PIN names in TREE. A full SHA is itself; a tag is resolved
 # to its commit, after fetching the tree's tags if the tag is not there yet.
@@ -477,6 +577,7 @@ record() { mkdir -p "$LAB_DIR" && python3 -B "$ROOT/lab/pack.py" record "$1" --l
 
 cmd_check() {
   local mesh_pin cap_pin
+  ensure_deps
   mesh_pin=$(pin mesh-llm) cap_pin=$(pin capsules)
   # The host tree is the main base plus each mesh-llm-pr-<N> pin: merged as is (the head is then an ancestor) or squashed into
   # one commit whose message carries the head ("lab: ... @ <head>", as the daily lab branch does).
@@ -524,6 +625,10 @@ cmd_check() {
         *) fails+=("the $name pin $p is not in the mesh-llm source (git merge-base exited $rc)") ;;
       esac
     done
+    if floating mesh-llm; then
+      [ "$mesh_head" = "$mesh_pin" ] || fails+=("mesh-llm source is at $mesh_head, the newest lab build ($(python3 -B -c 'import json,sys; print(next((d["branch"] for d in json.load(open(sys.argv[1]))["dependencies"] if d["name"] == "mesh-llm"), "?"))' "$LOOP_DEPS")) is $mesh_pin")
+      [ -z "${MESH_LLM_BIN:-}" ] || check_stamp mesh-llm "$MESH_LLM_BIN" "$mesh_pin"
+    fi
     [ -z "$(git -C "$MESH_LLM_SRC" status --porcelain --untracked-files=no)" ] || fails+=("mesh-llm source has uncommitted changes")
   else
     mesh_head=""; [ -z "${MESH_LLM_SRC:-}" ] || fails+=("mesh-llm source $MESH_LLM_SRC is not a git tree")
@@ -536,6 +641,7 @@ cmd_check() {
     elif [ "$cap_head" != "$cap_commit" ]; then
       fails+=("capsules source is at $cap_head, the capsules pin $cap_pin is $cap_commit")
     fi
+    if floating capsules && [ -n "$cap_commit" ] && [ -n "${CAPSULES_BIN:-}" ]; then check_stamp capsules "$CAPSULES_BIN" "$cap_commit"; fi
     [ -z "$(git -C "$CAPSULES_SRC" status --porcelain --untracked-files=no)" ] || fails+=("capsules source has uncommitted changes")
   else
     cap_head=""; [ -z "${CAPSULES_SRC:-}" ] || fails+=("capsules source $CAPSULES_SRC is not a git tree")
@@ -578,6 +684,13 @@ cmd_check() {
         if [ "$rc" != 0 ] && [ "$name" != pay-lightning ] && in_messages "$PAY_LIGHTNING_SRC" "$(pin pay-lightning)" "$p"; then rc=0; fi
         [ "$rc" = 0 ] || fails+=("pay-lightning source $pay_head does not contain the $name pin $p")
       done
+      if floating pay-lightning && [ -n "${PAY_LIGHTNING_BIN:-}" ]; then
+        # The lab tree is the resolved main plus the merged PRs: it contains it (above); the binary says what it was built from.
+        c=$(git -C "$PAY_LIGHTNING_SRC" rev-parse -q --verify "$pay_base^{commit}" 2> /dev/null) || c=""
+        [ -n "$c" ] || fails+=("pay-lightning source does not have the resolved main $pay_base")
+        # The lab tree is the resolved main plus the unmerged PRs squashed on it, so the binary's stamp names the tree's HEAD it was built from.
+        check_stamp pay-lightning "$PAY_LIGHTNING_BIN" "$pay_head"
+      fi
       [ -z "$(git -C "$PAY_LIGHTNING_SRC" status --porcelain --untracked-files=no)" ] || fails+=("pay-lightning source has uncommitted changes")
     fi
     if [ -f "${PAY_LIGHTNING_BIN:-}" ]; then pay_sha=$(sha256sum < "$PAY_LIGHTNING_BIN" | cut -d' ' -f1); else fails+=("PAY_LIGHTNING_BIN is not a readable file"); fi
@@ -620,6 +733,7 @@ PY
 # Each setup runs, pass or fail; the failures (setup and exit code) go into build.json, which
 # then reads ok:false until a later `tools` run installs every step's tools.
 cmd_tools() {
+  ensure_deps
   local s rc results=() failed=0
   # Every steps/*.setup.sh: each step's own (<NN>-<name>.setup.sh) and the shared ones steps call, ledger-check's.
   for s in "$ROOT"/steps/*.setup.sh; do
@@ -632,12 +746,13 @@ cmd_tools() {
   done
   if [ "$DRY" = 1 ]; then echo "  > $LAB_DIR/build.json (each setup's exit code; a failed setup makes it ok:false)"; return 0; fi
   python3 -B - "${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}" "${results[@]+"${results[@]}"}" << 'PY' | record tools || die "cannot write $LAB_DIR/build.json"
-import datetime as dt, json, sys
+import datetime as dt, json, os, sys
 tools_dir, *args = sys.argv[1:]
 setups = [{"name": n, "exit": int(rc)} for n, rc in zip(args[::2], args[1::2])]
 print(json.dumps({
     "checked_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "loop_tools": tools_dir,
+    "deps": os.environ.get("LOOP_DEPS"),
     "setups": setups,
     "failures": [f"tools: steps/{s['name']} exited {s['exit']}" for s in setups if s["exit"]],
 }))
@@ -1614,7 +1729,7 @@ case "$cmd" in
   node-start | node-id | mirror | config-digest) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" ;;
   refresh-mirror) refresh_mirror "${2:-}" ;;
   guard-moved) is_remote "${2:-}" || die "guard-moved: ${2:-} is not in LAB_REMOTE_NODES"; guard_moved "$2"; echo "guard-moved: $2 may start on $REMOTE_SSH" ;;
-  check | running | tools | start | status | exchange | join | witness | relay | bind | entries | commitments | loop | admit | deal | bundles | settle | twins | dispute | ask | pack | stop | all) "cmd_$cmd" ;;
+  stage | check | running | tools | start | status | exchange | join | witness | relay | bind | entries | commitments | loop | admit | deal | bundles | settle | twins | dispute | ask | pack | stop | all) "cmd_$cmd" ;;
   judge-key) cmd_judge_key ;;
   put-src) cmd_put_src ;;
   *) sed -n '6p' "$0" | sed 's/^#   //' >&2; exit 2 ;;

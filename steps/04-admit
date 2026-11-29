@@ -1252,7 +1252,7 @@ def main_goose(pop, out, started):
     for f in ("finding.json", "checks.json", "counts.json", "offer.json", "offer.verify.json", "deal-refused.json"):
         (out / f).unlink(missing_ok=True)
     shutil.rmtree(out / "scenarios", ignore_errors=True)
-    want = finding.pins()["goose-g1"][1]
+    want = finding.need("goose-g1")[1]
     if admit is None or not bin_.is_file() or not verifier.is_file() or pop["goose"]["rev"] != want:
         why = ("the run wrote no admission bundles" if admit is None else f"{bin_} is not installed" if not bin_.is_file()
                else f"{verifier} (aac-go) is not installed" if not verifier.is_file()

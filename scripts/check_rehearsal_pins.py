@@ -6,13 +6,16 @@ Usage: check_rehearsal_pins.py [--root DIR]   (default: the repository root)
 Each `population/rehearsal/*/run/*/finding.json` has a `pinned` object, {name: {repository, ref}}. A name that
 versions.lock also pins must carry the lock's repository and ref: a lock bump that leaves the fixture on the old
 ref makes step 10 refuse the 08 finding ("pinned capsulectl is not the versions.lock entry") and turns the loop job
-red on main, which pull requests do not run (loop#504, loop#519, loop#520). Names the lock does not pin are ignored.
+red on main, which pull requests do not run (loop#504, loop#519, loop#520). A row that FLOATS in the lock (main, lab/asg-*: resolved at each run's start) has no fixed ref to compare: its fixture must still name the lock's repository, at a commit or a release (not a branch name). Names the lock does not pin are ignored.
 Prints each file and pin to refresh. Reads JSON and the lock only; standard library only.
 Exit 0 = in step, 1 = stale pins or an unreadable file.
 """
 import json
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_versions_lock as cvl  # noqa: E402
 
 
 def read_lock(path):
@@ -44,7 +47,11 @@ def check(root):
                 continue
             want = lock[name]
             got = (rec.get("repository"), rec.get("ref")) if isinstance(rec, dict) else (None, None)
-            if got != want:
+            if cvl.is_floating(want[1]):
+                if got[0] != want[0] or not isinstance(got[1], str) or cvl.is_floating(got[1]) or cvl.check_ref(got[1]):
+                    errs.append(f"{rel}: pinned {name} is {got[0]} {got[1]}, versions.lock floats {want[0]} {want[1]}: "
+                                "a fixture names that repository at a commit or a release")
+            elif got != want:
                 errs.append(f"{rel}: pinned {name} is {got[0]} {got[1]}, versions.lock has {want[0]} {want[1]}")
     return errs
 

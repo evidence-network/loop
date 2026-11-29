@@ -20,6 +20,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pgrep_scope  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "scripts"))
+import test_deps  # noqa: E402
+
+test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
+
 # The script under test refuses while any lab.sh or loop.sh runs on the host; count only the ones these tests start.
 pgrep_scope.scope()
 # What the script and the checks it runs read: everything but the findings and the lab.
@@ -92,7 +97,10 @@ python3 -B "$STUB_ROOT/write_finding.py" "$out" PASS
 
 
 def git(*args, cwd):
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:  # say why: a bare CalledProcessError hides git's message
+        raise AssertionError(f"git {' '.join(args[:4])} exited {r.returncode} in {cwd}: {r.stderr.strip()[:400]}")
+    return r.stdout.strip()
 
 
 class LiveDailyTest(unittest.TestCase):

@@ -10,10 +10,13 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/goose"
-read -r REPO REF < <(awk '$1 == "goose-g1" { print $2, $3 }' "$ROOT/versions.lock")
+# shellcheck source=steps/deps.sh
+. "$ROOT/steps/deps.sh"
+read -r REPO REF < <(dep goose-g1) || exit 1
 [ -n "${REF:-}" ] || { echo "versions.lock lacks goose-g1" >&2; exit 1; }
-read -r CE_REPO CE_REF < <(awk '$1 == "capsule-engine" { print $2, $3 }' "$ROOT/versions.lock")
+read -r CE_REPO CE_REF < <(dep capsule-engine) || exit 1
 [ -n "${CE_REF:-}" ] || { echo "versions.lock lacks capsule-engine" >&2; exit 1; }
+read -r CLI_REPO CLI_SHA < <(dep capsule-cli) || exit 1
 command -v go >/dev/null || { echo "goose.setup: go is not installed" >&2; exit 1; }
 
 # fetch REPO REF DIR: a checkout of exactly REF, kept when already there. REF is a full commit SHA or a release tag; a
@@ -35,11 +38,17 @@ fetch() {
 }
 fetch "$REPO" "$REF" "$DEST/src"
 fetch "$CE_REPO" "$CE_REF" "$DEST/capsule-engine"
+fetch "$CLI_REPO" "$CLI_SHA" "$DEST/capsule-cli"
 mkdir -p "$DEST/bin"
-# As evidencebook's own CI builds them for the Goose node (.github/workflows/ci.yml, the goose job).
-go -C "$DEST/src/capsulectl" build -o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal
+# As evidencebook's own CI builds them for the Goose node (.github/workflows/ci.yml, the goose job), with capsule-cli at the
+# run's commit in place of the release evidencebook's go.mod names: a run-local go.mod copy, the checkout's own untouched.
+CORE=github.com/action-state-group/capsule-cli
+MODFILE="$DEST/capsulectl-deal.go.mod"
+cp "$DEST/src/capsulectl/go.mod" "$MODFILE"; cp "$DEST/src/capsulectl/go.sum" "${MODFILE%.mod}.sum"
+(cd "$DEST/src/capsulectl" && go mod edit -modfile="$MODFILE" -replace "$CORE=$DEST/capsule-cli")
+(cd "$DEST/src/capsulectl" && GOFLAGS=-mod=mod go build -modfile="$MODFILE" -o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal)
 GOWORK=off go -C "$DEST/capsule-engine/go" build -o "$DEST/bin/capsule-engine" ./cmd/capsule-engine
-echo "$REPO $REF capsule-engine $CE_REPO $CE_REF" >"$DEST/bin/built-from"
+echo "$REPO $REF capsule-engine $CE_REPO $CE_REF capsule-cli $CLI_REPO $CLI_SHA" >"$DEST/bin/built-from"
 python3 -m venv "$DEST/venv"
 "$DEST/venv/bin/python" -m pip install --quiet --disable-pip-version-check cryptography "mcp==2.3.0" "websockets==17.4"
 echo "goose: $REPO@$REF and $CE_REPO@$CE_REF in $DEST"

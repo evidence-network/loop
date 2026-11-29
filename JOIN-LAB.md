@@ -80,9 +80,11 @@ own word: what is self-attested, unwitnessed, unchecked, unbound or unshared.
 ```sh
 git clone https://github.com/evidence-network/loop && cd loop
 
-# 1. Build capsulectl and capsulectl-book from source at the versions.lock
-#    pin (an evidencebook tag; it has no release binaries).
-steps/12-join.setup.sh
+# 1. Build capsulectl and capsulectl-book from source at the releases release.lock
+#    names (evidencebook tags; they have no release binaries). versions.lock is the
+#    loop's own: its rows float on main, which is not what you install.
+python3 scripts/resolve_deps.py --lock release.lock --out deps.json
+LOOP_DEPS=$PWD/deps.json steps/12-join.setup.sh
 
 # 2. Join.
 ./join.sh --name my-node --node-key node-key.pem \

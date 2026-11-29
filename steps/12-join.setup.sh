@@ -23,16 +23,18 @@ tighten
 # The capsule-cli whose `verify --history` checks the stapled history_card/1 (its own pin, built by its own script).
 "$root/steps/capsule-cli.setup.sh"
 
-pin() { awk -v n="$1" '$1 == n { print $2, $3 }' "$root/versions.lock"; }
-read -r core_repo core_tag <<<"$(pin capsulectl)"
-read -r book_repo book_tag <<<"$(pin capsulectl-book)"
+# shellcheck source=steps/deps.sh
+ROOT="$root"; . "$root/steps/deps.sh"
+read -r core_repo core_tag < <(dep capsulectl)
+read -r book_repo book_tag < <(dep capsulectl-book)
+read -r cli_repo cli_sha < <(dep capsule-cli)
 [ -n "${core_tag:-}" ] && [ -n "${book_tag:-}" ] || { echo "12-join.setup: capsulectl or capsulectl-book is not pinned" >&2; exit 1; }
-# Both come from one evidencebook tag: the plugin embeds the core it is built against.
+# Both come from one evidencebook commit: the plugin embeds the core it is built against.
 [ "$core_repo $core_tag" = "$book_repo $book_tag" ] || {
-  echo "12-join.setup: capsulectl ($core_repo $core_tag) and capsulectl-book ($book_repo $book_tag) must be pinned to the same tag" >&2; exit 1; }
-# Built already at this pin (steps/02-book.setup.sh runs this script too): nothing to do.
+  echo "12-join.setup: capsulectl ($core_repo $core_tag) and capsulectl-book ($book_repo $book_tag) must resolve to the same commit" >&2; exit 1; }
+# Built already at this commit and capsule-cli commit (steps/02-book.setup.sh runs this script too): nothing to do.
 if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
-   [ "$(cut -d' ' -f1,2 "$bin/capsulectl.built-from" 2>/dev/null)" = "$book_repo $book_tag" ]; then
+   [ "$(cut -d' ' -f1,2,4,5 "$bin/capsulectl.built-from" 2>/dev/null)" = "$book_repo $book_tag capsule-cli $cli_sha" ]; then
   echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag already in $bin" >&2
   exit 0
 fi
@@ -40,25 +42,30 @@ command -v go >/dev/null || { echo "12-join.setup: go is not installed" >&2; exi
 
 src="$(mktemp -d)"
 trap 'rm -rf "$src"' EXIT
-git -c advice.detachedHead=false clone -q --depth 1 --branch "$book_tag" "https://github.com/$book_repo" "$src/repo"
+fetch_dep "$book_repo" "$book_tag" "$src/repo" || exit 1
 commit="$(git -C "$src/repo" rev-parse HEAD)"
-cd "$src/repo/capsulectl"
-
-# As the tag's own release build (capsulectl/scripts/release-build.sh): CGO off,
-# -trimpath, no VCS stamp, and the core's and the plugin's versions injected. The plugin's
-# version is the tag without its capsulectl/ prefix (v0.1.1 for capsulectl/v0.1.1), as the release's.
-book_version="${book_tag##*/}"
+# capsule-cli at the run's commit governs the build: the module graph of evidencebook main names a capsule-cli release,
+# and this run's capsule-cli commit replaces it (a run-local go.mod copy; the checkout's own is untouched).
+fetch_dep "$cli_repo" "$cli_sha" "$src/cli" || exit 1
 CORE=github.com/action-state-group/capsule-cli
-core_version="$(go list -m -f '{{.Version}}' "$CORE")"
-core_commit="$(go mod download -json "$CORE@$core_version" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Origin"]["Hash"])')"
+cd "$src/repo/capsulectl"
+cp go.mod "$src/go.mod"; cp go.sum "$src/go.sum"
+go mod edit -modfile="$src/go.mod" -replace "$CORE=$src/cli"
+# Build with the run-local modfile; -mod=mod lets go.sum grow for the replaced module's own dependencies.
+build() { CGO_ENABLED=0 GOFLAGS=-mod=mod go build -modfile="$src/go.mod" -trimpath -buildvcs=false "$@"; }
+
+# As the tag's own release build (capsulectl/scripts/release-build.sh): CGO off, -trimpath, no VCS stamp, and the core's and the
+# plugin's versions injected. A main build has no release: both versions read v0.0.0-main.<12 hex of the commit>.
+book_version="$(dep_version "$book_tag")"
+core_version="$(dep_version "$cli_sha")"
+core_commit="$(git -C "$src/cli" rev-parse HEAD)"
 core_ld="-s -w -buildid= -X $CORE/cli.CLIVersion=$core_version -X $CORE/cli.CLICommit=$core_commit"
-build() { CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false "$@"; }
 build -ldflags "$core_ld -X $CORE/cli.PluginVersion=$book_version -X $CORE/cli.PluginCommit=$commit" \
   -o "$bin/capsulectl-book" ./cmd/capsulectl-book
 build -ldflags "$core_ld" -o "$bin/capsulectl" "$CORE/cmd/capsulectl"
-echo "$book_repo $book_tag $commit capsule-cli $core_version" >"$bin/capsulectl.built-from"
+echo "$book_repo $book_tag $commit capsule-cli $cli_sha" >"$bin/capsulectl.built-from"
 tighten
 
 "$bin/capsulectl" --version >&2
 "$bin/capsulectl-book" --version >&2
-echo "12-join.setup: capsulectl ($CORE $core_version) and capsulectl-book $book_tag, built from $book_repo $book_tag ($commit), in $bin" >&2
+echo "12-join.setup: capsulectl ($CORE $cli_sha) and capsulectl-book, built from $book_repo $book_tag in $bin" >&2

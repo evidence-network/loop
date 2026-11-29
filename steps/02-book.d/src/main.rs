@@ -517,7 +517,7 @@ fn verify(f: &Flags) -> Result<u8, String> {
 
     let all = c.0.iter().all(|v| v["ok"] == json!(true));
     let out = json!({
-        "verifier": "evidencebook (Rust) crates.io 0.0.21 (the crates/evidencebook-v0.0.21 pin in versions.lock): canonical::json_digest, Checkpoint::verify_signature_offline, substrate::verify_inclusion, served_summary (AAC's witness receipt verifier)",
+        "verifier": format!("evidencebook (Rust) at commit {} (versions.lock's evidencebook, main as the run resolved it): canonical::json_digest, Checkpoint::verify_signature_offline, substrate::verify_inclusion, served_summary (AAC's witness receipt verifier)", option_env!("LOOP_EVIDENCEBOOK_COMMIT").unwrap_or("unknown")),
         "book_id": book_id,
         "position": position,
         "record_id": id_hex,

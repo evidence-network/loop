@@ -108,32 +108,27 @@ def run(cmd, stdin=None, env=None):
     return p.returncode, p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
 
 
-def lock_version(name):
-    return finding.pins()[name][1].rsplit("/", 1)[-1].lstrip("v")
-
-
 def installed_pins(python, verifier):
-    """The installed versions, or {what, why, issue} entries for each that is missing or not the pin."""
+    """The installed commits ({name: commit}), and {what, why, issue} entries for each tool that is missing or not the commit
+    the run resolved (versions.lock's capsule-emit and aac-go rows float on main; steps/01-seal.setup.sh builds both from the
+    snapshot's commits and writes built-from beside them). aac-go's commit is also read from the binary itself."""
     seen, missing = {}, []
+    stamp = finding.read_stamp(python.parents[2] / "built-from")
     if not python.is_file():
         missing.append({"what": "capsule-emit", "why": f"{python} is not installed", "issue": SETUP})
     else:
-        rc, out, err = run([str(python), "-B", "-I", "-c",
-                            "import importlib.metadata as m; print(m.version('capsule-emit'))"])
-        seen["capsule-emit"] = out.strip() if rc == 0 else f"unreadable: {err.strip()}"
+        seen["capsule-emit"] = stamp.get("capsule-emit", ("", "unstamped"))[1]
     if not verifier.is_file():
         missing.append({"what": "aac-go", "why": f"{verifier} is not installed", "issue": SETUP})
     elif shutil.which("go"):
-        rc, out, _ = run(["go", "version", "-m", str(verifier)])
-        mods = [ln.split() for ln in out.splitlines() if ln.strip().startswith("mod")]
-        seen["aac-go"] = next((m[2].lstrip("v") for m in mods if len(m) > 2 and m[1] == GO_MODULE), "unreadable")
+        seen["aac-go"] = finding.installed_aac_go(verifier)
     else:
         missing.append({"what": "aac-go", "why": "go is not on PATH to read the verifier's module version",
                         "issue": SETUP})
-    for name, version in seen.items():
-        if version != lock_version(name):
-            missing.append({"what": name, "why": f"installed {version}, versions.lock pins {lock_version(name)}",
-                            "issue": SETUP})
+    for name, got in seen.items():
+        want = finding.need(name)[1]
+        if got != want:
+            missing.append({"what": name, "why": f"installed commit {got}, the run resolved {want}", "issue": SETUP})
     return seen, missing
 
 
@@ -451,9 +446,9 @@ def main(argv=None):
     if goose:  # the capsule is the Goose node's: say which node, tool and revision, and keep the key it verified under
         seen.pop("capsule-emit", None)  # the capsule-emit pin seals nothing here: the node's capsulectl-deal sealed it
         seen["goose-g1"] = goose["rev"]
-        if goose["rev"] != finding.pins()["goose-g1"][1]:  # the full ref: a tag pin's rev is the tag (finding.checkout_ref)
-            not_checked.append({"what": "goose-g1", "why": f"installed {goose['rev']}, versions.lock pins "
-                                f"{finding.pins()['goose-g1'][1]}",
+        if goose["rev"] != finding.need("goose-g1")[1]:  # the full commit the run resolved (finding.checkout_ref)
+            not_checked.append({"what": "goose-g1", "why": f"installed {goose['rev']}, the run resolved "
+                                f"{finding.need('goose-g1')[1]}",
                                 "issue": "none: steps/goose.setup.sh has not installed the pin"})
         sealed_by = f"the Goose node {node}, tool loop_seal, goose-g1 {goose['rev']}"
         shutil.copyfile(key_dir / "node-key.pub.pem", out / "node-key.pub.pem")

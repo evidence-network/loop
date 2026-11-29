@@ -153,6 +153,26 @@ finding.write(step_dir, result="FAIL", population=population,
 PY
 }
 
+# The run's dependency snapshot (scripts/resolve_deps.py): every floating versions.lock row at the commit it resolved to, made once
+# per run. A caller that already resolved (scripts/live_daily.sh, CI's setup job, check.sh --full) exports LOOP_DEPS and this run
+# uses it; with none this is the run entry and resolves here. Either way the findings directory keeps the snapshot (deps.json),
+# which steps/finding.py checks each finding's pinned entries against. A row that cannot be resolved stops the run.
+mkdir -p "$out" || die "cannot make $out"
+if [ -z "${LOOP_DEPS:-}" ] && [ -e "$out/deps.json" ]; then
+  # A rerun into a directory that already holds this run's findings continues under the snapshot they were made under.
+  export LOOP_DEPS="$out/deps.json"
+elif [ -z "${LOOP_DEPS:-}" ]; then
+  python3 -B "$ROOT/scripts/resolve_deps.py" --out "$out/deps.json" > /dev/null || die "cannot resolve the floating versions.lock rows"
+  export LOOP_DEPS="$out/deps.json"
+elif [ "$LOOP_DEPS" != "$out/deps.json" ]; then
+  # A directory that already holds findings keeps the snapshot they were made under: another one here would re-attribute them.
+  if [ -e "$out/deps.json" ]; then
+    cmp -s "$LOOP_DEPS" "$out/deps.json" || die "$out already holds a different dependency snapshot: use a new --out for a new run"
+  else
+    cp "$LOOP_DEPS" "$out/deps.json" || die "cannot keep the dependency snapshot in $out"
+  fi
+fi
+
 # The run's start, before the first step: what the status page measures its minutes from. A directory that
 # already holds this day's steps (lab.sh admit, deal, settle, dispute or ask write into it before or after loop.sh) keeps the
 # earliest start: of a run.json already there and of each finding there (evidence-network/loop#65).

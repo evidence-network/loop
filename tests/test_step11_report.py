@@ -219,8 +219,8 @@ class ReportTest(Base):
         self.assertIn("Settlements judged: 1 of 1", s["count:settlement"])
         self.assertIn("Asks judged: 6 of 6", s["count:ask"])
         self.assertIn("Disputes counted as found: 1 of 1", s["count:dispute"])
-        self.assertIn("come_through.served_as_agreed (Served as agreed): met in 1 of 1",
-                      s["term:come_through.served_as_agreed"])
+        # The term's label is the pack's own (evidencebook-skills main renames it), so only its id and counts are held here.
+        self.assertRegex(s["term:come_through.served_as_agreed"], r"come_through\.served_as_agreed \(.+\): met in 1 of 1")
         self.assertIn("not evaluable in 1 of 1", s["term:come_through.served_named_model"])
         self.assertIn("provider states", s["term:come_through.served_named_model"])
         self.assertIn("The roll-up cites 4 of 4 finer Results", s["decisions:rollup"])
