@@ -1,0 +1,43 @@
+{
+  "asserts": "a capsule sealed by the Goose node (evidencebook's python/examples/goose, loop_seal, sealed by its capsulectl-deal profile) with the node's key verifies Class 1 in the AAC Go verifier, its capsule_id recomputes, its key_id is the node's key, its producer signature verifies in the AAC Go verifier under that key (on a live node, the key its nodes/<node_id>.json publishes), its effect reads effect_attestation runtime_claimed (sealed in the producer's own process) and it carries model_attestation",
+  "detail": "node goose-2: Class 1 ok in Go, capsule_id recomputed, effect_attestation runtime_claimed, model_attestation present, key_id is the node's key; producer signature authored under 33711789812249a6e93d0edcadfa8899796ef9769b484cc920d0c8c4c0287d8e, the key the node publishes; the sealed call is the step's placeholder model (rehearsal/rehearsal-model), not a real inference",
+  "finished": "2026-11-28T23:15:47Z",
+  "name": "seal",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "go/v0.21.0",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "goose-g1": {
+      "ref": "capsulectl/v0.1.1",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "capsule.json",
+      "sha256": "47674c916e3ef70a1c816a21fc2625da55de2144e214659825899d622b48269e"
+    },
+    {
+      "path": "verifier.json",
+      "sha256": "31d35278eec6287eea3fe97c5ee5a2eba196e8789654f4fa53bce204116cb024"
+    },
+    {
+      "path": "checks.json",
+      "sha256": "fe294cca2be62bface484683b92672a53ccef23313ee09b05c3aabe26b60f578"
+    },
+    {
+      "path": "node-key.pub.pem",
+      "sha256": "5024f88e638df6802b612c70c49b6439740fceed8e2ddb2d1103187c8ca010a0"
+    },
+    {
+      "path": "goose-run.log",
+      "sha256": "45d3db2419889eedc69a09c565fc3f3c8ccee40db5ee9228cfb1cfde0e08451c"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-11-28T23:15:47Z",
+  "step": "01"
+}
