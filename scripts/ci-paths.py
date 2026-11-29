@@ -63,9 +63,20 @@ SKIP_COMMON = ("docs/*", "*.md", "LICENSE", ".gitignore", ".asg-local-check", ".
 SKIP = {
     "reports": SKIP_COMMON,
     # The site job runs only the test modules its workflow names; every other module, and the workflows of other
-    # jobs, never reach it.
-    "site": SKIP_COMMON + ("tests/*", ".github/workflows/*.yml"),
+    # jobs, never reach it. Test helpers and fixtures are not listed: a module may open them by a path the reading
+    # cannot see.
+    "site": SKIP_COMMON + ("tests/test_*.py", ".github/workflows/*.yml"),
 }
+
+
+class Repo(ti.Repo):
+    """test_impact's reading, except that the gate and its test name no input: their path strings are patterns and samples,
+    and following them would make every document, workflow and data root they mention an input of both jobs."""
+
+    NO_REFS = ("scripts/ci-paths.py", "tests/test_ci_paths.py")
+
+    def _read_refs(self, rel):
+        return set() if rel in self.NO_REFS else super()._read_refs(rel)
 
 
 def modules_of(job, repo):
@@ -109,8 +120,10 @@ def decide(job, paths, repo, deps=None):
 def changed_paths(base):
     """Paths changed between the base commit and HEAD (the pull request's merge commit), or None when unreadable."""
     try:
-        subprocess.run(["git", "-C", str(ROOT), "fetch", "-q", "--no-tags", "--depth=1", "origin", base],
-                       check=True, capture_output=True, text=True)
+        # A checkout with full history already holds the base; fetching it shallowly would cut that history short.
+        if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{base}^{{commit}}"], capture_output=True).returncode:
+            subprocess.run(["git", "-C", str(ROOT), "fetch", "-q", "--no-tags", "--depth=1", "origin", base],
+                           check=True, capture_output=True, text=True)
         out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", base, "HEAD"],
                              check=True, capture_output=True, text=True).stdout
         return [p for p in out.split("\n") if p], base
@@ -131,7 +144,7 @@ def main(argv=None):
 
     files = set(ti.git("ls-files").split())
     if a.inputs:
-        repo = ti.Repo(files)
+        repo = Repo(files)
         print("\n".join(sorted(closure(a.job, repo))))
         return 0
 
@@ -148,7 +161,7 @@ def main(argv=None):
         else:
             if base:
                 files |= set(ti.git("ls-tree", "-r", "--name-only", base).split())
-            repo = ti.Repo(files)
+            repo = Repo(files)
             run, why = decide(a.job, paths, repo) if paths else (False, "no changed paths")
     out = f"run={'true' if run else 'false'}"
     print(out)

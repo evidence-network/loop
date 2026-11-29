@@ -18,6 +18,7 @@ Every other event runs both jobs in full: a push to main, the nightly schedule (
   Python and shell for path strings, pathlib chains and imports. `ci-paths.py JOB --inputs` prints the resulting list.
 - The job's own workflow steps are read the same way, plus the inputs the steps use without writing them as a path the
   reading can see (a bare `--findings findings`, `f"reports/{set}"`): the `EXTRA` table in `ci-paths.py`.
+- `scripts/ci-paths.py` and its test name patterns and samples, not inputs, so they are read for nothing.
 - A file is **skipped only if it is both outside that list and matches a skip pattern** below. The reading is heuristic
   (a path built with `os.path.join` is invisible to it), so the patterns are the second key: data and code that no
   pattern names always run the job, whether or not the reading placed them.
@@ -56,8 +57,8 @@ the headless render; `.github/leak_lint.py` over the built site.
 | `scripts/test_deps.py`, `resolve_deps.py`, `hydrate_findings.py`, `check_personal_data.py`, `.github/leak_lint.py`, `.github/scripts/**` | the steps | yes |
 | `versions.lock` | the dependency steps | yes (always) |
 | `.github/workflows/stats.yml`, `scripts/ci-paths.py`, `scripts/test_impact.py`, `scripts/unittest_parallel.py` | the job's own definition | yes (always) |
-| any other tracked path not named by a skip pattern (for example another `scripts/` file) | unknown | yes |
-| `tests/**` that none of the seven modules names, `.github/workflows/*.yml` other than `stats.yml` | nothing | **no** |
+| any other tracked path not named by a skip pattern (for example another `scripts/` file, a test helper or a fixture) | unknown | yes |
+| `tests/test_*.py` that none of the seven modules names, `.github/workflows/*.yml` other than `stats.yml` | nothing | **no** |
 | `docs/**`, `*.md`, `LICENSE`, `.gitignore`, `.asg-local-check`, `.github/CODEOWNERS` that no module names | nothing | **no** |
 
 The skip patterns are `SKIP` in `scripts/ci-paths.py`; `tests/test_ci_paths.py` decides sample change sets for each job

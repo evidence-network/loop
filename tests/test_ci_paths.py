@@ -23,7 +23,7 @@ import test_impact as ti  # noqa: E402
 GATE = "steps.paths.outputs.run == 'true'"
 
 
-REPO = ti.Repo(set(ti.git("ls-files").split()))
+REPO = ci.Repo(set(ti.git("ls-files").split()))
 DEPS = {}  # the dependency reading is the slow part: once per job
 
 
@@ -79,6 +79,8 @@ class DecisionTest(unittest.TestCase):
         for job in ("reports", "site"):
             self.assertTrue(decide(job, "findings/never/named/anywhere.json"), job)
         self.assertTrue(decide("reports", "tests/fixtures/never/named/anywhere.json"))
+        self.assertTrue(decide("site", "tests/fixtures/never/named/anywhere.json"))
+        self.assertTrue(decide("site", "tests/local_http.py"))
 
     def test_the_skip_patterns_name_no_dependency_of_the_job(self):
         """A pattern-matched file that the dependency reading places is an input (it needs the run), not a skip."""
@@ -88,6 +90,26 @@ class DecisionTest(unittest.TestCase):
             for f in repo.files:
                 if ti.covers(deps, f) and any(ci.fnmatch.fnmatch(f, pat) for pat in ci.SKIP[job]):
                     self.assertTrue(decide(job, f), f"{job}: {f}")
+
+
+class ClosureTest(unittest.TestCase):
+    def test_the_gate_and_its_test_name_no_input(self):
+        self.assertEqual(REPO.refs("scripts/ci-paths.py"), set())
+        self.assertEqual(REPO.refs("tests/test_ci_paths.py"), set())
+
+    def test_site_modules_are_the_workflows_unittest_steps(self):
+        text = (ROOT / ".github/workflows/stats.yml").read_text()
+        steps = re.findall(r"(?m)^\s+run: python3 -B -m unittest discover .* -p (test_\w+)\.py", text)
+        self.assertGreaterEqual(len(steps), 7)
+        self.assertEqual(sorted(Path(m).stem for m in ci.modules_of("site", REPO)), sorted(steps))
+
+    def test_an_unrelated_workflow_is_outside_the_site_closure(self):
+        self.assertFalse(ti.covers(DEPS.setdefault("site", ci.closure("site", REPO)), ".github/workflows/reports.yml"))
+        self.assertFalse(ti.covers(DEPS.setdefault("reports", ci.closure("reports", REPO)), "docs/design/next-step-definitions.md"))
+
+    def test_a_base_already_in_the_checkout_is_not_fetched_shallowly(self):
+        head = ti.git("rev-parse", "HEAD").strip()
+        self.assertEqual(ci.changed_paths(head)[0], [])
 
 
 class EventTest(unittest.TestCase):
