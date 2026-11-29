@@ -6,7 +6,9 @@
 #   12-join      capsulectl (steps/12-join.setup.sh)                                steps 02, 04, 07, 12
 #   capsule-cli  the capsule-cli that verifies a stapled history card               steps 03, 12
 #   02-book      the step 02 driver (steps/02-book.setup.sh)                        step 02
-# `--check` installs nothing: exit 0 when every one of those tools is there, 1 when one is missing.
+# `--check` installs nothing: exit 0 when every one of those tools is there and, when LOOP_DEPS names this run's dependency
+# snapshot, was installed at that snapshot (the steps refuse tools built at older commits, and a dependency's main moves daily);
+# exit 1 when one is missing or older. A finished install records its snapshot in $LOOP_TOOLS/goose-tools.snapshot.
 # Needs git, go, cargo (the step 02 driver), openssl 3, python3 (3.10 or later), flock and network. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
 # Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
@@ -14,8 +16,14 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export LOOP_TOOLS=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}
 
+# The digest of a dependency snapshot: what the tools were installed at.
+snapshot() { python3 -B -c 'import hashlib, json, sys; print(hashlib.sha256(json.dumps(json.load(open(sys.argv[1]))["dependencies"], sort_keys=True).encode()).hexdigest())' "$1"; }
+
 if [ "${1:-}" = --check ]; then
   T=$LOOP_TOOLS
+  if [ -n "${LOOP_DEPS:-}" ]; then
+    [ "$(cat "$T/goose-tools.snapshot" 2> /dev/null)" = "$(snapshot "$LOOP_DEPS" 2> /dev/null)" ] || exit 1
+  fi
   for f in goose/venv/bin/python goose/bin/capsulectl-deal goose/bin/capsule-engine 01-seal/bin/cross_language bin/capsulectl \
            bin/capsulectl-book capsule-cli/bin/capsulectl 02-book/bin/loop-step02-book; do
     [ -x "$T/$f" ] || exit 1
@@ -55,4 +63,5 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
     exit 1
   fi
 done
+snapshot "$LOOP_DEPS" > "$LOOP_TOOLS/goose-tools.snapshot" || exit 1
 echo "goose_tools: the Goose tools are installed in $LOOP_TOOLS" >&2

@@ -239,7 +239,7 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
     run_goose; rc=$?
   fi
   if [ "$rc" -eq 3 ] && [ "$no_install" = no ]; then
-    echo "The Goose tools are not installed. Installing them now (first run only; a few minutes)..." >&2
+    echo "The Goose tools are missing, or older than this run's dependencies. Installing them now (a few minutes)..." >&2
     "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then
       goose_installed=yes

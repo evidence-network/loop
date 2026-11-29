@@ -44,7 +44,7 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 ./loop.sh --ecosystem goose
 ```
 
-One command, no other step. The first time, it installs the Goose tools (a few minutes; needs git, go, cargo, openssl 3,
+One command, no other step. The first time, and whenever a dependency's `main` has moved since, it installs the Goose tools (a few minutes; needs git, go, cargo, openssl 3,
 python3, flock and network; on a Mac also bash 4 or later and GNU timeout, `brew install bash coreutils`, which the command
 says when they are missing). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
 simulated payment, no money moves), checks each step, and ends with whether a purchase happened, what was bought and for

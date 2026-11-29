@@ -189,7 +189,7 @@ class LoopTest(unittest.TestCase):
         r = self.loop_as_typed("--ecosystem", "goose", env=env)
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertEqual(calls.read_text().split(), ["x"])  # installed once, no retry loop
-        self.assertIn("Installing them now (first run only", r.stderr)
+        self.assertIn("The Goose tools are missing, or older than this run's dependencies. Installing them now", r.stderr)
         self.assertTrue(r.stdout.splitlines()[-1].startswith(
             "FAILED: the Goose tools could not be installed, so the purchase never started"), r.stdout)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
@@ -251,12 +251,29 @@ class LoopTest(unittest.TestCase):
             (tools / f).write_text("")
             (tools / f).chmod(0o755)
         check = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
-                                       env={**os.environ, "LOOP_TOOLS": str(tools)}, stdin=subprocess.DEVNULL).returncode
+                                       env={**{k: v for k, v in os.environ.items() if k != "LOOP_DEPS"}, "LOOP_TOOLS": str(tools)},
+                                       stdin=subprocess.DEVNULL).returncode
         self.assertEqual(check(), 0)
         (tools / "bin/capsulectl-book").chmod(0o644)  # present but not runnable
         self.assertEqual(check(), 1)
         (tools / "bin/capsulectl-book").unlink()
         self.assertEqual(check(), 1)
+        # With a snapshot named, tools installed at another one are stale: the check fails until the install records this one.
+        deps = self.dir / "deps.json"
+        deps.write_text(json.dumps({"schema": 1, "dependencies": [{"name": "x", "sha": "1"}]}))
+        run = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
+                                     env={**os.environ, "LOOP_TOOLS": str(tools), "LOOP_DEPS": str(deps)},
+                                     stdin=subprocess.DEVNULL).returncode
+        (tools / "bin/capsulectl-book").write_text("")
+        (tools / "bin/capsulectl-book").chmod(0o755)
+        self.assertEqual(run(), 1)  # no snapshot recorded
+        digest = subprocess.run(["python3", "-c", "import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(open(sys.argv[1]))"
+                                 "['dependencies'], sort_keys=True).encode()).hexdigest())", str(deps)],
+                                capture_output=True, text=True).stdout.strip()
+        (tools / "goose-tools.snapshot").write_text(digest + "\n")
+        self.assertEqual(run(), 0)
+        deps.write_text(json.dumps({"schema": 1, "dependencies": [{"name": "x", "sha": "2"}]}))  # main moved
+        self.assertEqual(run(), 1)
         # An old OpenSSL stops the install before it starts, with the fix.
         stubs = self.dir / "stubs"
         stubs.mkdir()
