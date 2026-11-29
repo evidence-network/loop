@@ -152,9 +152,14 @@ case "$verb" in
     else
       [ "${#argv[@]}" = 2 ] && kit_ok "${argv[1]}" || { echo "loop-lab-remote: roll-restore takes one kit id" >&2; exit 2; }
     fi
-    "$LOOP_LAB_SH" "$verb" "${argv[@]:1}"
-    if [ "$verb" = roll-save ]; then cp -p "$ENV_FILE" "$LAB_DIR/roll/${argv[1]}/remote.env"
-    else [ -f "$LAB_DIR/roll/${argv[1]}/remote.env" ] && cp -p "$LAB_DIR/roll/${argv[1]}/remote.env" "$ENV_FILE.roll.tmp" && mv "$ENV_FILE.roll.tmp" "$ENV_FILE"; fi
+    # roll-restore puts the environment file back even when a node's files could not be restored; the exit status carries the failure.
+    rc=0; "$LOOP_LAB_SH" "$verb" "${argv[@]:1}" || rc=$?
+    if [ "$verb" = roll-save ]; then
+      [ "$rc" != 0 ] || cp -p "$ENV_FILE" "$LAB_DIR/roll/${argv[1]}/remote.env"
+    elif [ -f "$LAB_DIR/roll/${argv[1]}/remote.env" ]; then
+      cp -p "$LAB_DIR/roll/${argv[1]}/remote.env" "$ENV_FILE.roll.tmp" && mv "$ENV_FILE.roll.tmp" "$ENV_FILE" || rc=1
+    else rc=1; fi
+    exit "$rc"
     ;;
   roll-apply)
     [ "${#argv[@]}" = 3 ] && kit_ok "${argv[1]}" && [[ ${argv[2]} =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "loop-lab-remote: roll-apply takes a kit id and a plain staged dir path" >&2; exit 2; }

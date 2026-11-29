@@ -225,6 +225,16 @@ class RollVerbsTest(RemoteBase):
         self.assertIn("lab-4 has no saved launcher", r.stderr)
         self.assertEqual(self.env_file.read_text(), self.old_env)
 
+    def test_a_restore_that_cannot_restore_one_node_still_restores_the_other_and_the_environment_file(self):
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
+        self.assertEqual(self.wrapper(f"roll-apply {self.KID} /stage/ml-new").returncode, 0)
+        (self.rlab / "roll" / self.KID / "lab-2.sh").unlink()
+        r = self.wrapper(f"roll-restore {self.KID}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot restore lab-2's launcher", r.stderr)
+        self.assertEqual(self.env_file.read_text(), self.old_env)
+        self.assertNotIn("/stage/ml-new", (self.rlab / "run" / "lab-4.sh").read_text())  # lab-4 is back on its old build
+
     def test_roll_save_refuses_a_staged_dir_that_is_missing_or_is_not_the_drivers(self):
         for args, text in ((f"{self.tmp}/stage/none {self.marker}", "missing here or does not match its marker"),
                            (f"{self.d} {'0' * 64}", "not the driver's build")):

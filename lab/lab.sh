@@ -1916,7 +1916,8 @@ roll_exit() {
   roll_restore_files "$ROLL_KIT" || bad=1
   if [ "${#REMOTE[@]}" -gt 0 ]; then
     rcmd stop || { echo "lab.sh: ROLLBACK: cannot stop ${REMOTE[*]} on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
-    [ "$remote_ok" = 0 ] || rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
+    # A restore that failed for one node still lets the others start (the wrapper restores every node it can); `running` names the one that is wrong.
+    [ "$remote_ok" = 0 ] || rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }
   fi
   STARTED=()
   for n in "${NODES[@]}"; do
@@ -1931,10 +1932,10 @@ roll_exit() {
   done
   for n in "${NODES[@]}"; do node_up "$n" || { echo "lab.sh: ROLLBACK: $n's console does not answer" >&2; bad=1; }; done
   for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do pay_policy_restore "$n" "$ROLL_KIT/policy.$n.json" || { echo "lab.sh: ROLLBACK: $n's policy" >&2; bad=1; }; done
-  # The old bytes, on both hosts: `running` against the recorded old mesh-llm and capsules binaries (the same bytes on both hosts, as
-  # `running` already assumes), so a node whose plugin did not come back is named.
+  # The old bytes, on both hosts: `running` against the sha256 values recorded in the kit before the stop (the same bytes on both hosts, as
+  # `running` already assumes; a binary replaced since then is not certified), so a node whose plugin did not come back is named.
   local om oc; om=$(sed -n 1p "$ROLL_KIT/lab-1.old.paths") oc=$(sed -n 3p "$ROLL_KIT/lab-1.old.paths")
-  (MESH_LLM_BIN=$om CAPSULES_BIN=$oc cmd_running) || { echo "lab.sh: ROLLBACK: not every node runs its recorded build" >&2; bad=1; }
+  (MESH_LLM_BIN=$om CAPSULES_BIN=$oc LAB_EXPECT_MESH_SHA256=$(sed -n 1p "$ROLL_KIT/lab-1.old.sha") LAB_EXPECT_CAPSULES_SHA256=$(sed -n 2p "$ROLL_KIT/lab-1.old.sha") cmd_running) || { echo "lab.sh: ROLLBACK: not every node runs its recorded build" >&2; bad=1; }
   echo "$ROLL_STATE: failed at '$ROLL_STEP': $why" > "$ROLL_KIT/state"
   if [ "$ROLL_ENV_TOUCHED" = 1 ]; then
     echo "lab.sh: the live env file WAS repointed and is NOT restored; repoint printed its rollback line in $ROLL_REPOINT_OUT. Restore it by hand." >&2

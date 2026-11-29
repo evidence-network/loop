@@ -69,6 +69,7 @@ case "${REPOINT_MODE:-ok}" in
   fail) echo "refused: LIVE_RUN exists"; exit 3 ;;
   touched-fail) echo "LIVE_ENV /home/looplab/env now abc123 (was backed up to /home/looplab/env.pre-1; rollback: mv /home/looplab/env.pre-1 /home/looplab/env)"; echo "check failed"; exit 1 ;;
   break-old) rm -f "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
+  replace-old) printf x >> "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
   break-kit) rm -f $REPOINT_BREAK/lab-2.sh; echo "refused"; exit 3 ;;
 esac
 '''
@@ -369,6 +370,11 @@ class RollTest(LabRoot):
 
     def test_a_rollback_whose_old_capsules_plugin_is_gone_is_not_called_a_success(self):
         r = self.roll(REPOINT_MODE="break-old", REPOINT_BREAK=str(self.old / "capsules"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("not every node runs its recorded build", r.stderr)
+
+    def test_a_replaced_old_binary_is_not_certified_as_the_recorded_build(self):
+        r = self.roll(REPOINT_MODE="replace-old", REPOINT_BREAK=str(self.old / "mesh-llm"))
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("not every node runs its recorded build", r.stderr)
 
