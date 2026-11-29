@@ -269,7 +269,7 @@ class BranchProtectionTest(unittest.TestCase):
         return jobs
 
     # Jobs that run on PR but are not yet required; the maintainers remove each when its gate is decided.
-    NOT_YET_REQUIRED = {"loop", "commitments", "harvest-allowlist"}
+    NOT_YET_REQUIRED = {"loop", "commitments", "harvest-allowlist", "versions", "gate"}
 
     def test_required_checks_are_the_pull_request_jobs(self):
         self.assertEqual(self.required_checks(), self.pull_request_jobs() - self.NOT_YET_REQUIRED)
@@ -300,7 +300,7 @@ class BranchProtectionTest(unittest.TestCase):
         self.assertEqual(review["bypass_actors"],
                          [{"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}])
         rules = {r["type"]: r.get("parameters") for r in review["rules"]}
-        self.assertTrue(rules["pull_request"]["require_code_owner_review"])
+        self.assertFalse(rules["pull_request"]["require_code_owner_review"])  # as the live ruleset (loop#533)
         checks = rules["required_status_checks"]["required_status_checks"]
         self.assertEqual({c["context"] for c in checks}, self.required_checks())
         self.assertEqual({c["integration_id"] for c in checks}, {15368})

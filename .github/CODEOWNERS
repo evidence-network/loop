@@ -1,4 +1,5 @@
-# Code owners: a pull request needs a review from one of these before it merges.
+# Code owners: GitHub requests a review from one of these on a pull request. The live ruleset on main does not
+# require it (no approving review, no code-owner review; scripts/apply_branch_protection.sh, loop#533).
 #
 # PLACEHOLDER: `@evidence-network/loop-maintainers` is a placeholder team. It must exist in the
 # evidence-network organization, with write access to this repository, before
