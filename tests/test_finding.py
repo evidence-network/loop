@@ -151,6 +151,9 @@ class PlainDetailTest(unittest.TestCase):
         self.assertNotIn("..", shown)
         self.assertIn("capsule-cli 7f4c33296188", shown)
         self.assertIn("e77ab85109e2", shown)
+        two = finding.plain("a: joined as x1 (loop_join's commitment and its join record verify), the commitment it is asked "
+                            "through names no controller binding (optional, u137), history_card/2 probed by 2 stranger(s)")
+        self.assertIn("2 strangers asked for its history card", two)
 
 
 class CheckoutRefTest(unittest.TestCase):

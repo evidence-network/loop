@@ -13,6 +13,8 @@ import datetime as dt
 import hashlib
 import importlib.machinery
 import importlib.util
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -109,7 +111,13 @@ class BookBackendTest(Tmp):
     @needs_capsulectl
     def test_rehearsal_population_asks_and_passes(self):
         pop = ROOT / "population" / "rehearsal"
-        self.assertEqual(step.main(["--population", str(pop), "--out", str(self.out)]), 0)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(step.main(["--population", str(pop), "--out", str(self.out)]), 0)
+        # the line a person reads says it in plain words; finding.json keeps the recorded detail (loop#536)
+        for token in ("exchange_late", "recorded_absence", "history_card artifact", "exchange refusal"):
+            self.assertNotIn(token, err.getvalue())
+        self.assertIn("alice asked bob through bob's mailbox", err.getvalue())
         self.assertEqual(finding.check(self.out.parent), [])
         r = json.loads((self.out / "finding.json").read_text())
         self.assertEqual(r["result"], "PASS", r["detail"])
