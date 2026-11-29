@@ -31,11 +31,11 @@
       "repository": "action-state-group/agent-action-capsule"
     },
     "capsulectl": {
-      "ref": "capsulectl/v0.1.1",
+      "ref": "capsulectl/v0.1.3",
       "repository": "action-state-group/evidencebook"
     },
     "capsulectl-book": {
-      "ref": "capsulectl/v0.1.1",
+      "ref": "capsulectl/v0.1.3",
       "repository": "action-state-group/evidencebook"
     },
     "checkpointed-local-log": {
@@ -51,7 +51,7 @@
   "proof": [
     {
       "path": "verified.json",
-      "sha256": "dace36cfcb3425ea2bf4235cf76dcfbabab55353218c42c7503f8984b46256ff"
+      "sha256": "d5158d14a8ea25595dc6ab545b076061b07379e6f67f7e13451b0bd489f6e67e"
     }
   ],
   "result": "NOT_CHECKED",
