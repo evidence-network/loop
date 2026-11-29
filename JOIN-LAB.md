@@ -62,8 +62,9 @@ own word: what is self-attested, unwitnessed, unchecked, unbound or unshared.
 
 ### What you need
 
-- Linux or macOS, `openssl` 3, `python3`, `git`, and Go (the version
-  evidencebook's `capsulectl/go.mod` names, or newer) to build capsulectl.
+- Linux or macOS, `openssl` 3, `python3`, `git`, `flock` (macOS: `brew install flock`; the setups lock a
+  shared checkout while they fetch it), and Go (the version evidencebook's `capsulectl/go.mod` names, or
+  newer) to build capsulectl.
 - Two Ed25519 private keys in PKCS#8 PEM: your node key and your controller
   key. They must differ. To make them:
 

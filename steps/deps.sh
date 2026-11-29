@@ -14,6 +14,7 @@ dep() { python3 -B "$ROOT/steps/finding.py" pin "$1"; }
 dep_ref() { local line; line=$(dep "$1") || return 1; echo "${line#* }"; }
 fetch_dep() {
   local repo=$1 ref=$2 dir=$3
+  command -v flock > /dev/null || { echo "fetch_dep: flock is not installed (macOS: brew install flock); the setups lock a shared checkout while they fetch it" >&2; return 1; }
   mkdir -p "$(dirname "$dir")" || return 1
   # One creation per destination at a time (builds of different drivers share these checkouts); the lock file sits beside the directory.
   (

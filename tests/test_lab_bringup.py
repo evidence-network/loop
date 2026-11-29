@@ -42,6 +42,9 @@ os.environ.pop("TMUX_PANE", None)
 os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
 sys.path.insert(0, str(ROOT / "lab"))
 sys.path.insert(0, str(ROOT / "scripts"))
+import test_deps  # noqa: E402
+
+test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 import check_nodes  # noqa: E402
 import pack  # noqa: E402
 
