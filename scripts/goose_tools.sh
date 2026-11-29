@@ -9,7 +9,9 @@
 # `--check` installs nothing: exit 0 when every one of those tools is there and, when LOOP_DEPS names this run's dependency
 # snapshot, was installed at that snapshot (the steps refuse tools built at older commits, and a dependency's main moves daily);
 # exit 1 when one is missing or older. A finished install records its snapshot in $LOOP_TOOLS/goose-tools.snapshot.
-# Needs git, go, cargo (the step 02 driver), openssl 3, python3 (3.10 or later), flock and network. The setups read one dependency snapshot (LOOP_DEPS); one that
+# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock and network; it checks them first and
+# names the one install command for this system. Go (1.27 or later) and Rust (1.88 or later, cargo and rustc) it installs itself
+# when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
 # Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
 set -uo pipefail
@@ -31,12 +33,39 @@ if [ "${1:-}" = --check ]; then
   exit 0
 fi
 
+# System packages a person installs themselves (they need root, so this script only names them). Go and Rust are not
+# here: scripts/goose_toolchain.sh installs those under $LOOP_TOOLS when the host has none new enough.
+# shellcheck source=scripts/goose_toolchain.sh
+. "$ROOT/scripts/goose_toolchain.sh"
 missing=()
-for c in git go cargo openssl python3 flock; do command -v "$c" > /dev/null || missing+=("$c"); done
+for c in git curl openssl flock; do command -v "$c" > /dev/null || missing+=("$c"); done
+if [ "$(uname -s)" = Darwin ]; then
+  xcode-select -p > /dev/null 2>&1 || missing+=(cc)  # the C compiler rustc links with
+else
+  command -v cc > /dev/null || command -v gcc > /dev/null || missing+=(cc)
+fi
+# python3 3.10 or later, with the venv module working (Debian splits it into python3-venv, and `import venv` alone passes without it).
+venvdir=$(mktemp -d)
+{ command -v python3 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' && python3 -m venv "$venvdir/v"; } > /dev/null 2>&1 || missing+=(python3)
+rm -rf "$venvdir"
 if [ ${#missing[@]} -gt 0 ]; then
-  brew=("${missing[@]}")  # the Homebrew formulae: cargo comes with rust, and openssl 3 is openssl@3
-  brew=("${brew[@]/cargo/rust}"); brew=("${brew[@]/openssl/openssl@3}")
-  echo "goose_tools: needs ${missing[*]} on PATH (macOS: brew install ${brew[*]}); then run this again" >&2
+  # shellcheck disable=SC1090
+  osid=$(. "${LOOP_OS_RELEASE:-/etc/os-release}" 2> /dev/null; echo "${ID:-} ${ID_LIKE:-}")
+  case $(uname -s)/$osid in
+    Darwin/*)
+      brew=()  # the Homebrew formulae: openssl 3 is openssl@3, and the C compiler comes with the Command Line Tools
+      for m in "${missing[@]}"; do case $m in cc) ;; openssl) brew+=(openssl@3) ;; *) brew+=("$m") ;; esac; done
+      fix="brew install ${brew[*]}"
+      [[ " ${missing[*]} " == *" cc "* ]] && fix="xcode-select --install${brew[*]:+, then $fix}" ;;
+    */*debian* | */*ubuntu*)
+      apt=("ca-certificates")
+      for m in "${missing[@]}"; do
+        case $m in cc) apt+=(build-essential) ;; flock) apt+=(util-linux) ;; python3) apt+=(python3 python3-venv) ;; *) apt+=("$m") ;; esac
+      done
+      fix="apt-get install -y ${apt[*]} (as root; with sudo in front otherwise)" ;;
+    *) fix="install ${missing[*]} with your system's package manager (the C compiler is cc or gcc; python3 needs 3.10 or later with its venv module)" ;;
+  esac
+  echo "goose_tools: this machine lacks ${missing[*]}. Install with: $fix; then run this again" >&2
   exit 1
 fi
 
@@ -44,6 +73,11 @@ if ! openssl version 2> /dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; th
   echo "goose_tools: needs OpenSSL 3 as openssl on PATH (found: $(openssl version 2> /dev/null)); macOS: brew install openssl@3 and put its bin first on PATH, then run this again" >&2
   exit 1
 fi
+
+# A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
+# from fetching a toolchain of its own, which would bypass the pinned and checksum-verified one.
+export GOTOOLCHAIN=local
+goose_toolchain_ensure || exit 1
 
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT

@@ -40,13 +40,19 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 
 ### Run the Goose demo
 
+What it needs, before you run it:
+
+- **On the machine, which the command checks first and, if one is missing, answers with the one install line for your system:** git, curl, openssl 3 (as `openssl`), flock, a C compiler, python3 3.10 or later with its venv module, and network. On Debian or Ubuntu, as root:
+  `apt-get install -y ca-certificates git curl openssl util-linux build-essential python3 python3-venv` (with `sudo` in front when you are not root). On a Mac: `xcode-select --install`, then `brew install git openssl@3 python3 flock bash coreutils` (bash 4 or later and GNU timeout are also needed).
+- **Go 1.27 or later and Rust 1.88 or later (cargo and rustc):** the command installs them itself when your machine has none that new (Debian and Ubuntu packages are older). It downloads the pinned releases (`steps/toolchain.lock`: exact versions, each file's sha256 checked before it is unpacked or run) from go.dev and static.rust-lang.org, says so before it does, and puts them only under `~/.cache/evidence-network-loop/toolchain` (`$LOOP_TOOLS/toolchain`): no system path, no shell profile, and a Go or Rust you already have that is new enough is used as it is. If a download is blocked, install Go and Rust by hand from https://go.dev/dl/ and https://rustup.rs and run the command again.
+
+Then:
+
 ```sh
 ./loop.sh --ecosystem goose
 ```
 
-One command, no other step. The first time, and whenever a dependency's `main` has moved since, it installs the Goose tools (a few minutes; needs git, go, cargo, openssl 3,
-python3, flock and network; on a Mac also bash 4 or later and GNU timeout, `brew install bash coreutils`, which the command
-says when they are missing). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
+One command, no other step. The first time, and whenever a dependency's `main` has moved since, it installs the Goose tools (a few minutes, longer when it has to download Go and Rust; `scripts/goose_tools.sh` does the same on its own, and `--check` says whether anything is missing). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
 simulated payment, no money moves), checks each step, and ends with whether a purchase happened, what was bought and for
 how much, which keys paid and were paid, what the seller's history card says (the seller's own statement, not recounted by
 the run), the page to open (`status.html` in the run's findings folder), and one closing line:

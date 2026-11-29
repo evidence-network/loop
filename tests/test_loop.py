@@ -277,7 +277,7 @@ class LoopTest(unittest.TestCase):
         # An old OpenSSL stops the install before it starts, with the fix.
         stubs = self.dir / "stubs"
         stubs.mkdir()
-        for c in ("git", "go", "cargo", "flock", "python3"):
+        for c in ("git", "curl", "cc", "flock", "python3"):
             (stubs / c).write_text("#!/bin/sh\nexit 0\n")
             (stubs / c).chmod(0o755)
         (stubs / "openssl").write_text("#!/bin/sh\necho 'LibreSSL 3.3.6'\n")
