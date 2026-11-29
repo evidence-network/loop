@@ -225,7 +225,8 @@ PY
 # The steps with a Goose input are the driver's (--steps). When the tools are not installed (exit 3) such a step is
 # NOT_CHECKED; when they are and the run failed, it is a FAIL with the run's log, never a quiet NOT_CHECKED.
 # shellcheck source=scripts/goose_toolchain.sh
-ROOT=$ROOT . "$ROOT/scripts/goose_toolchain.sh"
+. "$ROOT/scripts/goose_toolchain.sh"
+{ [ "$ecosystem" = goose ] || [ "$stage" = cross ]; } && goose_toolchain_use  # live runs too: step 01 reads the installed Go
 goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   goose_driven=$(python3 -B "$ROOT/scripts/goose_rehearsal.py" --steps)
@@ -272,7 +273,6 @@ cross_state=none
 if [ "$stage" = cross ] && [ "$population" = rehearsal ]; then
   cross_work=$(mktemp -d) && trap 'rm -rf "${goose_work:-}" "$cross_work"' EXIT
   cross_log=$cross_work/cross-rehearsal.log
-  goose_toolchain_use
   python3 -B "$ROOT/scripts/cross_rehearsal.py" --work "$cross_work/work" >"$cross_log" 2>&1
   case $? in
     0) cross_state=ran; pop_dir=$cross_work/work/population ;;

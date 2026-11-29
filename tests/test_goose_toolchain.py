@@ -188,8 +188,8 @@ class PreflightTest(unittest.TestCase):
         r = self.run_tools("Linux", "ID=debian\n", {"python3": "exit 1"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("this machine lacks git curl openssl flock cc python3. Install with: apt-get install -y ca-certificates "
-                      "git curl openssl util-linux build-essential python3 python3-venv (as root; with sudo in front otherwise); "
-                      "then run this again", r.stderr)
+                      "git curl openssl util-linux build-essential python3 python3-venv (as root; with sudo in front otherwise; "
+                      "python3 must be 3.10 or later, so on an older release install a newer python3 first); then run this again", r.stderr)
         self.assertNotIn("go cargo", r.stderr)
 
     def test_ubuntu_is_found_by_id_like_and_a_mac_gets_brew_and_the_command_line_tools(self):
@@ -197,6 +197,10 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("apt-get install -y", r.stderr)
         r = self.run_tools("Darwin", "", {"xcode-select": "exit 1", "python3": "exit 1"})
         self.assertIn("xcode-select --install, then brew install git curl openssl@3 flock python3", r.stderr)
+        # Only the compiler missing: no brew line, and no unset-array expansion (stock bash 3.2).
+        ok = {c: "exit 0" for c in ("git", "curl", "openssl", "flock", "python3")}
+        r = self.run_tools("Darwin", "", {**ok, "xcode-select": "exit 1"})
+        self.assertIn("Install with: xcode-select --install; then run this again", r.stderr)
 
     def test_an_old_python_or_one_without_venv_counts_as_missing(self):
         ok = {c: "exit 0" for c in ("git", "curl", "openssl", "flock", "cc")}

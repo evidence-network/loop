@@ -55,14 +55,17 @@ if [ ${#missing[@]} -gt 0 ]; then
     Darwin/*)
       brew=()  # the Homebrew formulae: openssl 3 is openssl@3, and the C compiler comes with the Command Line Tools
       for m in "${missing[@]}"; do case $m in cc) ;; openssl) brew+=(openssl@3) ;; *) brew+=("$m") ;; esac; done
-      fix="brew install ${brew[*]}"
-      [[ " ${missing[*]} " == *" cc "* ]] && fix="xcode-select --install${brew[*]:+, then $fix}" ;;
+      fix=""
+      [[ " ${missing[*]} " == *" cc "* ]] && fix="xcode-select --install"
+      if [ ${#brew[@]} -gt 0 ]; then fix="${fix:+$fix, then }brew install ${brew[*]}"; fi ;;
     */*debian* | */*ubuntu*)
       apt=("ca-certificates")
       for m in "${missing[@]}"; do
         case $m in cc) apt+=(build-essential) ;; flock) apt+=(util-linux) ;; python3) apt+=(python3 python3-venv) ;; *) apt+=("$m") ;; esac
       done
-      fix="apt-get install -y ${apt[*]} (as root; with sudo in front otherwise)" ;;
+      fix="apt-get install -y ${apt[*]} (as root; with sudo in front otherwise"
+      [[ " ${missing[*]} " == *" python3 "* ]] && fix="$fix; python3 must be 3.10 or later, so on an older release install a newer python3 first"
+      fix="$fix)" ;;
     *) fix="install ${missing[*]} with your system's package manager (the C compiler is cc or gcc; python3 needs 3.10 or later with its venv module)" ;;
   esac
   echo "goose_tools: this machine lacks ${missing[*]}. Install with: $fix; then run this again" >&2
