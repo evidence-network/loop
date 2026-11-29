@@ -6,11 +6,11 @@
   "not_checked": [],
   "pinned": {
     "capsulectl": {
-      "ref": "capsulectl/v0.1.1",
+      "ref": "capsulectl/v0.1.3",
       "repository": "action-state-group/evidencebook"
     },
     "capsulectl-book": {
-      "ref": "capsulectl/v0.1.1",
+      "ref": "capsulectl/v0.1.3",
       "repository": "action-state-group/evidencebook"
     }
   },
