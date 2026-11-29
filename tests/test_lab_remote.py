@@ -4,6 +4,7 @@ Run: python3 -B -m unittest tests.test_lab_remote -v
 Nothing here touches a network: ssh is a stand-in script that runs the verb on this machine, as the forced command would.
 """
 import atexit
+import hashlib
 import io
 import os
 import shutil
@@ -171,9 +172,21 @@ class RollVerbsTest(RemoteBase):
     """The lab roll's verbs on the second host (loop#535): save the nodes' files, point them at a staged dir, put them back."""
     KID = "20261129T120000Z-ml-aaaaaaaaaaaa-capbbbbbbbbbbbb"
 
+    def stage(self, tail=""):
+        d = self.tmp / "stage" / "ml-new"
+        d.mkdir(parents=True, exist_ok=True)
+        for name in ("mesh-llm", "capsules"):
+            shutil.copy(TRUE, d / name)
+            (d / name).write_bytes((d / name).read_bytes() + tail.encode())
+        (d / "native-runtimes").mkdir(exist_ok=True)
+        lines = [f"{hashlib.sha256((d / p).read_bytes()).hexdigest()}  {p}" for p in ("./capsules", "./mesh-llm")]
+        (d / ".asg-lab-rebuild").write_text("\n".join(lines) + "\n")
+        return d, hashlib.sha256((d / ".asg-lab-rebuild").read_bytes()).hexdigest()
+
     def setUp(self):
         super().setUp()
         self.old_env = self.env_file.read_text()
+        self.d, self.marker = self.stage()
         (self.tmp / "rt").mkdir()
         for n in ("lab-2", "lab-4"):
             (self.rlab / "run").mkdir(parents=True, exist_ok=True)
@@ -184,7 +197,7 @@ class RollVerbsTest(RemoteBase):
 
     def test_a_roll_saves_points_and_restores_the_second_hosts_nodes_and_its_environment_file(self):
         before = {n: ((self.rlab / "run" / f"{n}.sh").read_text(), (self.rlab / "nodes" / n / "config.toml").read_text()) for n in ("lab-2", "lab-4")}
-        self.assertEqual(self.wrapper(f"roll-save {self.KID}").returncode, 0)
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
         (self.rlab / "run" / "lab-2.sh").chmod(0o700)
         kit = self.rlab / "roll" / self.KID
         self.assertEqual(stat.S_IMODE(kit.stat().st_mode), 0o700)
@@ -207,13 +220,23 @@ class RollVerbsTest(RemoteBase):
 
     def test_a_node_without_a_launcher_or_a_build_that_is_gone_is_refused_and_nothing_is_written_to_the_env_file(self):
         (self.rlab / "run" / "lab-4.sh").unlink()
-        r = self.wrapper(f"roll-save {self.KID}")
+        r = self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("lab-4 has no saved launcher", r.stderr)
         self.assertEqual(self.env_file.read_text(), self.old_env)
 
+    def test_roll_save_refuses_a_staged_dir_that_is_missing_or_is_not_the_drivers(self):
+        for args, text in ((f"{self.tmp}/stage/none {self.marker}", "missing here or does not match its marker"),
+                           (f"{self.d} {'0' * 64}", "not the driver's build")):
+            r = self.wrapper(f"roll-save {self.KID} {args}")
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertIn(text, r.stderr)
+        self.assertFalse((self.rlab / "roll" / self.KID / "lab-2.sh").exists())
+        (self.d / "mesh-llm").write_bytes(b"changed")  # a file differing from its marker
+        self.assertIn("does not match its marker", self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").stderr)
+
     def test_bad_kit_ids_and_paths_are_refused(self):
-        self.assertEqual(self.wrapper(f"roll-save {self.KID}").returncode, 0)
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
         for cmd in ("roll-save ../x", "roll-save", f"roll-save {self.KID} extra", "roll-apply ../x /stage/a", f"roll-apply {self.KID}",
                     f"roll-apply {self.KID} relative", f"roll-apply {self.KID} /stage/a;id", f"roll-apply {self.KID} /stage/a b",
                     "roll-restore nonsense", "node-launch lab-1", "node-launch lab-2;id"):

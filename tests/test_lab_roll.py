@@ -69,6 +69,7 @@ case "${REPOINT_MODE:-ok}" in
   fail) echo "refused: LIVE_RUN exists"; exit 3 ;;
   touched-fail) echo "LIVE_ENV /home/looplab/env now abc123 (was backed up to /home/looplab/env.pre-1; rollback: mv /home/looplab/env.pre-1 /home/looplab/env)"; echo "check failed"; exit 1 ;;
   break-old) rm -f "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
+  break-kit) rm -f $REPOINT_BREAK/lab-2.sh; echo "refused"; exit 3 ;;
 esac
 '''
 
@@ -364,6 +365,20 @@ class RollTest(LabRoot):
         r = self.roll(REPOINT_MODE="break-old", REPOINT_BREAK=str(self.old / "mesh-llm"))
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("ROLL ROLLBACK INCOMPLETE: a person must look", r.stderr)
+        self.assertIsNone(self.witness.poll())
+
+    def test_a_rollback_whose_old_capsules_plugin_is_gone_is_not_called_a_success(self):
+        r = self.roll(REPOINT_MODE="break-old", REPOINT_BREAK=str(self.old / "capsules"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("not every node runs its recorded build", r.stderr)
+
+    def test_one_node_whose_kit_file_is_lost_does_not_stop_the_others_from_coming_back(self):
+        r = self.roll(REPOINT_MODE="break-kit", REPOINT_BREAK=str(self.lab / "roll" / "*"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("cannot restore lab-2's launcher and config", r.stderr)
+        s = self.state()
+        self.assertEqual((s["sha"]["lab-1"], s["sha"]["lab-3"]), (self.before["sha"]["lab-1"], self.before["sha"]["lab-3"]))
+        self.assertEqual(s["policy"]["lab-1"], self.before["policy"]["lab-1"])
         self.assertIsNone(self.witness.poll())
 
 

@@ -9,7 +9,7 @@
 #   node-start NODE      lab.sh node-start NODE
 #   node-id NODE         print NODE's node id
 #   node-launch NODE    start NODE from its saved launcher (the lab roll, loop#535), as node-start would
-#   roll-save KID       the lab roll's kit KID: this host's nodes' launchers, configs and build marks and a copy of the environment file
+#   roll-save KID DIR MARKER   the lab roll's kit KID (DIR must be the driver's staged build: its marker's sha256 is MARKER): this host's nodes' launchers, configs and build marks and a copy of the environment file
 #   roll-apply KID DIR  point those nodes (and MESH_LLM_BIN, MESH_LLM_RUNTIME and CAPSULES_BIN in the environment file) at the staged dir DIR
 #   roll-restore KID    put the kit's files and the environment file back
 #   mirror NODE          a tar of NODE's ledger, self-peer-id, binding, sharing report and build mark on stdout (no key, no payments)
@@ -147,8 +147,12 @@ case "$verb" in
     exec "$LOOP_LAB_SH" "$verb" "${argv[1]}"
     ;;
   roll-save | roll-restore)
-    [ "${#argv[@]}" = 2 ] && kit_ok "${argv[1]}" || { echo "loop-lab-remote: $verb takes one kit id" >&2; exit 2; }
-    "$LOOP_LAB_SH" "$verb" "${argv[1]}"
+    if [ "$verb" = roll-save ]; then
+      [ "${#argv[@]}" = 4 ] && kit_ok "${argv[1]}" && [[ ${argv[2]} =~ ^/[A-Za-z0-9._/-]+$ ]] && sha_ok "${argv[3]}" || { echo "loop-lab-remote: roll-save takes a kit id, a plain staged dir path and the marker's sha256" >&2; exit 2; }
+    else
+      [ "${#argv[@]}" = 2 ] && kit_ok "${argv[1]}" || { echo "loop-lab-remote: roll-restore takes one kit id" >&2; exit 2; }
+    fi
+    "$LOOP_LAB_SH" "$verb" "${argv[@]:1}"
     if [ "$verb" = roll-save ]; then cp -p "$ENV_FILE" "$LAB_DIR/roll/${argv[1]}/remote.env"
     else [ -f "$LAB_DIR/roll/${argv[1]}/remote.env" ] && cp -p "$LAB_DIR/roll/${argv[1]}/remote.env" "$ENV_FILE.roll.tmp" && mv "$ENV_FILE.roll.tmp" "$ENV_FILE"; fi
     ;;

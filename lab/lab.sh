@@ -1798,16 +1798,17 @@ roll_save_files() { # KIT
     sha256sum < "$(token_file)" | cut -d' ' -f1 > "$kit/token.sha256"
   fi
 }
-roll_restore_files() { # KIT
-  local kit=$1 n
+roll_restore_files() { # KIT: every node is tried; fails when any copy failed
+  local kit=$1 n rc=0
   for n in "${MINE[@]}"; do
-    cp -p "$kit/$n.sh" "$LAB_DIR/run/$n.sh" && cp -p "$kit/$n.config.toml" "$(home_of "$n")/config.toml" || return 1
-    if [ -f "$kit/$n.build.json" ]; then cp -p "$kit/$n.build.json" "$LAB_DIR/run/$n.build.json"; fi
+    { cp -p "$kit/$n.sh" "$LAB_DIR/run/$n.sh" && cp -p "$kit/$n.config.toml" "$(home_of "$n")/config.toml"; } || { echo "lab.sh: cannot restore $n's launcher and config from $kit" >&2; rc=1; continue; }
+    if [ -f "$kit/$n.build.json" ]; then cp -p "$kit/$n.build.json" "$LAB_DIR/run/$n.build.json" || rc=1; fi
   done
   if [ "${#ONLY[@]}" = 0 ]; then
-    if [ -f "$kit/build.json" ]; then cp -p "$kit/build.json" "$LAB_DIR/build.json"; else rm -f "$LAB_DIR/build.json"; fi
-    if [ -f "$kit/model-name" ]; then cp -p "$kit/model-name" "$LAB_DIR/run/model-name"; fi
+    if [ -f "$kit/build.json" ]; then cp -p "$kit/build.json" "$LAB_DIR/build.json" || rc=1; else rm -f "$LAB_DIR/build.json"; fi
+    if [ -f "$kit/model-name" ]; then cp -p "$kit/model-name" "$LAB_DIR/run/model-name" || rc=1; fi
   fi
+  return "$rc"
 }
 roll_apply_files() { # STAGED_DIR
   local n
@@ -1819,7 +1820,16 @@ roll_apply_files() { # STAGED_DIR
 # The second host's verbs (loop-lab-remote): save its nodes' files, point them at the staged dir, put the saved files back, start one saved launcher.
 roll_kit_id() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]] || die "roll: not a kit id: ${1:-}"; }
 roll_only() { [ "${#ONLY[@]}" -gt 0 ] || die "$1 runs on the second host (LAB_ONLY)"; }
-cmd_roll_save() { roll_only roll-save; roll_kit_id "${1:-}"; roll_save_files "$(roll_dir)/$1"; echo "roll-save: ${MINE[*]} saved in $(roll_dir)/$1"; }
+# roll-save KIT DIR MARKER_SHA256: also the second host's staged dir must be the driver's, byte for byte (its marker is the sha256 of every file), before anything is stopped.
+cmd_roll_save() {
+  roll_only roll-save; roll_kit_id "${1:-}"
+  local d=${2:-}
+  [[ $d =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ ${3:-} =~ ^[0-9a-f]{64}$ ]] || die "roll-save: needs a plain staged dir path and the marker's sha256"
+  [ -f "$d/.asg-lab-rebuild" ] && [ "$(stage_marker "$d")" = "$(cat "$d/.asg-lab-rebuild")" ] || die "roll-save: $d is missing here or does not match its marker: run lab.sh stage here first"
+  [ "$(sha256sum < "$d/.asg-lab-rebuild" | cut -d' ' -f1)" = "$3" ] || die "roll-save: $d here is not the driver's build (its marker differs)"
+  [ -x "$d/mesh-llm" ] && [ -x "$d/capsules" ] && [ -d "$d/native-runtimes" ] || die "roll-save: $d lacks mesh-llm, capsules or native-runtimes"
+  roll_save_files "$(roll_dir)/$1"; echo "roll-save: ${MINE[*]} saved in $(roll_dir)/$1"
+}
 cmd_roll_apply() {
   roll_only roll-apply; roll_kit_id "${1:-}"; [ -f "$(roll_dir)/$1/${MINE[0]}.sh" ] || die "roll-apply: no kit $1 here"
   CAPSULES_BIN="${2:-}/capsules"; roll_apply_files "${2:-}" || die "roll-apply: cannot point ${MINE[*]} at ${2:-}"; echo "roll-apply: ${MINE[*]} point at ${2:-}"
@@ -1900,32 +1910,31 @@ roll_exit() {
   echo "lab.sh: roll FAILED at '$ROLL_STEP': $why" >&2
   echo "lab.sh: rolling every node back to the build and policy recorded in $ROLL_KIT" >&2
   ROLL_STATE=rolling-back
+  # Each host and each node is recovered on its own: one failure marks the rollback incomplete but never stops the others.
+  local remote_ok=1
   stop_nodes
-  [ "$ROLL_REMOTE_TOUCHED" = 0 ] || { rcmd stop || { echo "lab.sh: ROLLBACK: cannot stop ${REMOTE[*]} on $REMOTE_SSH" >&2; bad=1; }; }
-  roll_restore_files "$ROLL_KIT" || { echo "lab.sh: ROLLBACK: cannot restore the saved files" >&2; bad=1; }
-  [ "$ROLL_REMOTE_TOUCHED" = 0 ] || { rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }; }
-  if [ "$bad" = 0 ]; then
-    STARTED=()
-    for n in "${NODES[@]}"; do
-      if is_remote "$n"; then
-        [ "$ROLL_REMOTE_TOUCHED" = 0 ] || rcmd node-launch "$n" || bad=1
-      else
-        local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n"); CAPSULES_BIN=$c
-        launch_saved "$n" || bad=1
-      fi
-      [ "$n" != lab-1 ] || wait_for 600 "lab-1 (old build) has loaded the model" model_ready || bad=1
-      roll_wait_node "$n" || bad=1
-    done
-    for n in "${NODES[@]}"; do node_up "$n" || { echo "lab.sh: ROLLBACK: $n's console does not answer" >&2; bad=1; }; done
-    for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do pay_policy_restore "$n" "$ROLL_KIT/policy.$n.json" || { echo "lab.sh: ROLLBACK: $n's policy" >&2; bad=1; }; done
-    # The old bytes: on Linux each local node's process must be the recorded binary.
-    if [ -d /proc/self ] && [ "$bad" = 0 ]; then
-      for n in "${MINE[@]}"; do
-        local want got; want=$(sed -n 1p "$ROLL_KIT/$n.old.sha"); got=$(sha256sum < "/proc/$(pid_of "$n")/exe" 2> /dev/null | cut -d' ' -f1)
-        [ "$want" = "$got" ] || { echo "lab.sh: ROLLBACK: $n does not run its recorded binary" >&2; bad=1; }
-      done
-    fi
+  roll_restore_files "$ROLL_KIT" || bad=1
+  if [ "${#REMOTE[@]}" -gt 0 ]; then
+    rcmd stop || { echo "lab.sh: ROLLBACK: cannot stop ${REMOTE[*]} on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
+    [ "$remote_ok" = 0 ] || rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
   fi
+  STARTED=()
+  for n in "${NODES[@]}"; do
+    if is_remote "$n"; then
+      [ "$remote_ok" = 0 ] || rcmd node-launch "$n" || bad=1
+    else
+      local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n"); CAPSULES_BIN=$c
+      launch_saved "$n" || bad=1
+    fi
+    [ "$n" != lab-1 ] || wait_for 600 "lab-1 (old build) has loaded the model" model_ready || bad=1
+    roll_wait_node "$n" || bad=1
+  done
+  for n in "${NODES[@]}"; do node_up "$n" || { echo "lab.sh: ROLLBACK: $n's console does not answer" >&2; bad=1; }; done
+  for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do pay_policy_restore "$n" "$ROLL_KIT/policy.$n.json" || { echo "lab.sh: ROLLBACK: $n's policy" >&2; bad=1; }; done
+  # The old bytes, on both hosts: `running` against the recorded old mesh-llm and capsules binaries (the same bytes on both hosts, as
+  # `running` already assumes), so a node whose plugin did not come back is named.
+  local om oc; om=$(sed -n 1p "$ROLL_KIT/lab-1.old.paths") oc=$(sed -n 3p "$ROLL_KIT/lab-1.old.paths")
+  (MESH_LLM_BIN=$om CAPSULES_BIN=$oc cmd_running) || { echo "lab.sh: ROLLBACK: not every node runs its recorded build" >&2; bad=1; }
   echo "$ROLL_STATE: failed at '$ROLL_STEP': $why" > "$ROLL_KIT/state"
   if [ "$ROLL_ENV_TOUCHED" = 1 ]; then
     echo "lab.sh: the live env file WAS repointed and is NOT restored; repoint printed its rollback line in $ROLL_REPOINT_OUT. Restore it by hand." >&2
@@ -1956,7 +1965,7 @@ cmd_roll() {
     for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do say curl -fsS -X POST "$(console "$n")/api/plugins/pay-lightning/tools/control" -d '{"command":"policy"}'; done
     echo "  lab.sh check (the candidate gate; $LAB_DIR/build.json is saved first and put back on a failure)"
     echo "  kit $ROLL_KIT (launchers, configs, build marks, build.json, model-name, token sha256, policies; mode 700)"
-    [ "${#REMOTE[@]}" = 0 ] || { cmd_put_src; rcmd roll-save "$kitid"; }
+    [ "${#REMOTE[@]}" = 0 ] || { cmd_put_src; rcmd roll-save "$kitid" "$D" "<marker sha256>"; }
     for n in "${MINE[@]}"; do say kill -TERM "<pid in $(pidfile "$n")>"; done
     [ "${#REMOTE[@]}" = 0 ] || rcmd stop
     echo "  (the witness, the relay and the tunnel are not touched)"
@@ -1998,7 +2007,7 @@ cmd_roll() {
   roll_save_files "$ROLL_KIT"
   if [ "${#REMOTE[@]}" -gt 0 ]; then
     cmd_put_src  # the second host runs this tree's lab.sh for the roll verbs, and `running` compares it with this one
-    rcmd roll-save "$kitid" || die "roll: cannot save ${REMOTE[*]}'s files on $REMOTE_SSH"
+    rcmd roll-save "$kitid" "$D" "$(sha256sum < "$D/.asg-lab-rebuild" | cut -d' ' -f1)" || die "roll: cannot save ${REMOTE[*]}'s files on $REMOTE_SSH"
   fi
   for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do
     pay_policy_read "$n" > "$ROLL_KIT/policy.$n.json" || die "roll: cannot read $n's pay-lightning policy: not rolling"
@@ -2045,7 +2054,7 @@ case "$cmd" in
 esac
 case "$cmd" in
   node-start | node-id | mirror | config-digest | node-launch) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" ;;
-  roll-save | roll-apply | roll-restore) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" "${3:-}" ;;
+  roll-save | roll-apply | roll-restore) "cmd_$(printf %s "$cmd" | tr - _)" "${2:-}" "${3:-}" "${4:-}" ;;
   roll) cmd_roll "${2:-}" "${3:-}" ;;
   refresh-mirror) refresh_mirror "${2:-}" ;;
   guard-moved) is_remote "${2:-}" || die "guard-moved: ${2:-} is not in LAB_REMOTE_NODES"; guard_moved "$2"; echo "guard-moved: $2 may start on $REMOTE_SSH" ;;
