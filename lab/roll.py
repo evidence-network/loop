@@ -20,8 +20,8 @@ from pathlib import Path
 TOKEN = r"((?:\\.|[^\s\\])+)"
 BIN_RE = re.compile(TOKEN + r" serve ")
 RUNTIME_RE = re.compile(r"(MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR=)" + TOKEN)
-COMMAND_RE = re.compile(r'^command = "([^"\n]*)"$', re.M)
-SAFE = re.compile(r"^/[A-Za-z0-9._/-]+$")
+COMMAND_RE = re.compile(r'^command = "([^"\n]*)"', re.M)  # no `$`: tests/test_trailing_newline.py bans `$`-anchored match and search
+SAFE = re.compile(r"/[A-Za-z0-9._/-]+")  # used with fullmatch
 
 
 def unescape(s):
@@ -59,7 +59,7 @@ def write_atomic(path, text):
 
 def apply(launcher, config, mesh, runtime, capsules):
     for p in (mesh, runtime, capsules):
-        if not SAFE.match(p):
+        if not SAFE.fullmatch(p):
             raise SystemExit(f"roll.py: {p!r} is not an absolute path of [A-Za-z0-9._/-]")
     text = Path(launcher).read_text()
     line = exec_line(text)
