@@ -36,6 +36,7 @@ TOOLS = Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache" / "evidence-
 SEAL_TOOLS = (TOOLS / "01-seal" / "venv" / "bin" / "python", TOOLS / "01-seal" / "bin" / "cross_language")
 CAPSULECTL = TOOLS / "bin" / "capsulectl"
 DRIVER = Path(os.environ.get("LOOP_STEP02_BOOK_BIN") or TOOLS / "02-book" / "bin" / "loop-step02-book")
+JSONL_PLUGIN_ROOTS = os.environ.get("LOOP_JSONL_PLUGIN_ROOTS", "")
 UNSET_LAB_DIR = ("book_dir names $LAB_DIR, which this step's environment does not set "
                  "(export it, or run the loop through lab/lab.sh loop)")
 
@@ -315,6 +316,10 @@ class JoinedLab(LiveCase):
         need(CAPSULECTL, "steps/12-join.setup.sh")
         if shutil.which("openssl") is None:
             self.skipTest("SKIPPED LOUDLY: openssl is not installed; join.sh needs it")
+        plugin = self.join_env.get("CAPSULECTL_PLUGIN_ROOTS")
+        if plugin is not None:
+            need(Path(plugin or "/nonexistent") / "capsulectl-book", "LOOP_JSONL_PLUGIN_ROOTS=<dir with a capsulectl-book built "
+                 "before evidencebook#805, e.g. evidencebook d4515d78~1: go build ./cmd/capsulectl-book in capsulectl/>")
         self.pop, self.lab_dir, self.env = self.lab()
         for name in NODE_KEYS:
             home = self.lab_dir / "nodes" / name
@@ -393,9 +398,10 @@ class Step02LiveTest(JoinedLab):
 
 
 class Step02LiveJsonlBookTest(Step02LiveTest):
-    """The same assertions on a JSONL book, the store lab-1..4 were created with: a reproduced scratch book
-    (SOURCE_DATE_EPOCH) is not windowed."""
-    join_env = {"SOURCE_DATE_EPOCH": "1700000000"}
+    """The same assertions on a JSONL book, the store lab-1..4 were created with. A current capsulectl-book writes a
+    live book only as a windowed shelf (a SOURCE_DATE_EPOCH book is JSONL but refuses live writes), so the join runs
+    with a capsulectl-book built before evidencebook#805, in LOOP_JSONL_PLUGIN_ROOTS; the test skips without it."""
+    join_env = {"CAPSULECTL_PLUGIN_ROOTS": JSONL_PLUGIN_ROOTS}
     store = "records"
 
     def test_the_book_is_a_jsonl_store(self):
@@ -1036,6 +1042,20 @@ class WitnessChecksTest(unittest.TestCase):
         self.step.LISTING.write_text(json.dumps({"witnesses": [
             {"name": "lab-test-witness", "key_id": self.NODE, "not_before": "2026-01-01T00:00:00Z"}]}))
         self.assertEqual(self.failed(self.checks(kid=self.NODE, profile_key=self.NODE)), {"witness_not_node"})
+
+
+
+# The JSONL store the first lab nodes have, under the tests that PASS on a witness receipt and the ones that step 08
+# re-derives from the proof: the same assertions as on the default windowed shelf (loop#521).
+class Step02LiveVerifyJsonlBookTest(Step02LiveVerifyTest):
+    join_env = {"CAPSULECTL_PLUGIN_ROOTS": JSONL_PLUGIN_ROOTS}
+    store = "records"
+
+
+class Step02LiveWitnessJsonlBookTest(Step02LiveWitnessTest):
+    join_env = {"CAPSULECTL_PLUGIN_ROOTS": JSONL_PLUGIN_ROOTS}
+    store = "records"
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -428,10 +428,10 @@ def live_book(cap, name, data_dir, book_dir, profile, node_keys, out, work, time
         cp_pub = json.loads(cap_run("key", "key", "show-public", book_dir / "checkpoint.seed").stdout)["public_key"]
         if (book_dir / "book" / "book" / SHELF).is_file():
             # A windowed shelf: the book is named by its profile's log id and checkpoint key (what join.sh's
-            # commitment names), and the record and window are read through capsulectl below.
-            if not profile["log_id"] or len(profile["checkpoint_keys"]) != 1:
-                raise ValueError("the book's profile names no log_id, or not exactly one trusted checkpoint key")
-            book_id, book_key = profile["log_id"], profile["checkpoint_keys"][0]
+            # commitment names; the key is the one the profile trusts and the book signs with), and the record and window are read through capsulectl below.
+            if not profile["log_id"] or cp_pub not in profile["checkpoint_keys"]:
+                raise ValueError("the book's profile names no log_id, or does not trust the checkpoint key it signs with")
+            book_id, book_key = profile["log_id"], cp_pub
         else:
             records = book_dir / "book" / "book" / "records"
             first = json.loads((records / "checkpoints.jsonl").read_text().splitlines()[0])
