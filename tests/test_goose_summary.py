@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,16 +68,30 @@ class GooseSummaryTest(unittest.TestCase):
 
     def test_a_completed_purchase_shows_the_receipt_and_the_sellers_card_and_ends_done(self):
         work = work_dir(self.root)
-        code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
+        cps = [{"issued_at": "2026-11-29T14:32:39Z", "log_size": n} for n in (3, 4, 6)]
+        with mock.patch.object(goose_summary.history_cards, "card_checkpoints", return_value=cps):
+            code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
         self.assertEqual(code, 0, text)
-        self.assertIn("Purchase: yes (simulated, mock rail, no real money). Bought inference: 1k tokens for 0.50 USD, "
-                      "paid by buyer bbbbbbbbbbbb… to seller 555555555555….", text)
-        self.assertIn("Seller's history card: history_card/2, 3 checkpoint(s), stream deal-cadence/abc.", text)
-        self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and all 8 checks"))
+        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens for 0.50 USD, "
+                      "paid by the buyer (key bbbbbbbbbbbb…) to the seller (key 555555555555…).", text)
+        self.assertIn("The seller's history card: the seller's own statement, not recounted here: 3 checkpoint(s) from "
+                      "2026-11-29, the latest covering a log of 6 entries (it holds records), no witness receipts.", text)
+        self.assertNotIn("deal-cadence", text)  # no stream token in the lines a person reads; it is on the page
+        self.assertNotIn("fee", text.lower())
+        self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
         page = (self.out / "status.html").read_text()
         for want in ("inference: 1k tokens", "0.50 USD", BUYER, SELLER, "history_card/2", "deal-cadence/abc",
-                     "no real money moved"):
+                     "simulated payment, no money moved", "the seller&#x27;s own statement, not recounted here"):
             self.assertIn(want, page)
+
+    def test_a_failed_install_says_the_purchase_never_started(self):
+        log = self.root / "install.log"
+        log.write_text("goose_tools: the goose setup failed (steps/goose.setup.sh, output above); fix that\n")
+        code, text = self.run_summary("failed", "--log", str(log), "--install-failed")
+        self.assertEqual(code, 3)
+        last = text.splitlines()[-1]
+        self.assertTrue(last.startswith("FAILED: the Goose tools could not be installed, so the purchase never started"), last)
+        self.assertIn("goose setup failed", last)
 
     def test_the_run_that_stopped_before_the_end_made_no_purchase_even_with_a_ledger_row(self):
         # The ledger is written before the buyer's call that records the payment, so it alone proves nothing.
@@ -111,7 +126,7 @@ class GooseSummaryTest(unittest.TestCase):
         res.write_text("01 seal PASS\n08 verify NOT_CHECKED\n")
         code, text = self.run_summary("ran", "--work", str(work), "--results", str(res), "--driven", "01")
         self.assertEqual(code, 0)
-        self.assertIn("all 1 checks that run on Goose passed", text.splitlines()[-1])
+        self.assertIn("all 1 selected steps passed", text.splitlines()[-1])
         code, text = self.run_summary("ran", "--work", str(work), "--results", str(res))  # eight driven, one result
         self.assertEqual(code, 3)
         self.assertIn("02  MISSING", text.splitlines()[-1])

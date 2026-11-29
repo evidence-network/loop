@@ -190,7 +190,11 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertEqual(calls.read_text().split(), ["x"])  # installed once, no retry loop
         self.assertIn("Installing them now (first run only", r.stderr)
-        self.assertTrue(r.stdout.splitlines()[-1].startswith("FAILED: the simulated purchase did not complete"), r.stdout)
+        self.assertTrue(r.stdout.splitlines()[-1].startswith(
+            "FAILED: the Goose tools could not be installed, so the purchase never started"), r.stdout)
+        out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
+        self.assertIn("setup failed (stub)", (out / "goose-install.log").read_text())  # named for what it is
+        self.assertFalse((out / "goose-rehearsal.log").exists())
         self.assertIn("goose_tools: the goose setup failed (stub)", r.stdout.splitlines()[-1])
         # An install that succeeds without making the tools appear runs the rehearsal once more, then says nothing ran.
         stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\necho x >> {calls}\nexit 0\n")

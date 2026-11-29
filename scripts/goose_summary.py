@@ -26,6 +26,9 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import history_cards  # noqa: E402
+
 
 def read_json(path):
     try:
@@ -72,7 +75,6 @@ def purchase(work):
         decimals = int(ledger["decimals"])
         r = {"deal_id": ledger["exchange_id"], "item": item,
              "amount": money(int(ledger["amount_atomic"]), ledger["currency"], decimals),
-             "fee": money(int(ledger["fee_atomic"]), ledger["currency"], decimals),
              "buyer": ledger["payer"], "seller": ledger["payee"], "rail": ledger["rail"],
              "settlement_id": ledger["settlement_id"]}
     except (KeyError, TypeError, ValueError):
@@ -86,10 +88,24 @@ def card(path):
     try:
         reply = d["reply"]
         art = json.loads(base64.urlsafe_b64decode(reply["artifact"] + "=" * (-len(reply["artifact"]) % 4)))
-        return {"derivation": art["derivation"], "stream": art["evidence_stream"],
-                "checkpoints": len(art["history"]), "responder": reply.get("responder")}
+        sizes = [p.get("log_size") for p in history_cards.card_checkpoints(reply) if p]
+        sizes = [x for x in sizes if isinstance(x, int) and not isinstance(x, bool)]
+        return {"derivation": art["derivation"], "stream": art["evidence_stream"], "checkpoints": len(art["history"]),
+                "started": history_cards.card_started(reply), "log_size": max(sizes) if sizes else None,
+                "has_history": history_cards.card_has_history(reply),
+                "witnesses": history_cards.card_witnesses(reply)}
     except (TypeError, KeyError, ValueError):
         return None
+
+
+def card_text(c):
+    """What the card says, in words, as the seller's own statement: this run recounts none of it, and the card carries no
+    count of deals (only its checkpoints and the log size they cover)."""
+    seen = (f"the seller's own statement, not recounted here: {c['checkpoints']} checkpoint(s) from {c['started'] or 'an unknown date'}, "
+            f"the latest covering a log of {c['log_size'] if c['log_size'] is not None else 'unknown'} entries "
+            f"({'it holds records' if c['has_history'] else 'no record yet'}), "
+            + ("witnessed by " + ", ".join(c["witnesses"]) if c["witnesses"] else "no witness receipts"))
+    return seen
 
 
 def table(rows):
@@ -102,17 +118,17 @@ def page(headline, closing, receipt, cards, results):
     if receipt:
         parts += ["<h2>Receipt</h2>", table([
             ("Bought", e(receipt["item"])), ("Amount paid", e(receipt["amount"])),
-            ("Rail fee", e(receipt["fee"])), ("Paid by (buyer)", f"<code>{e(receipt['buyer'])}</code>"),
-            ("Paid to (seller)", f"<code>{e(receipt['seller'])}</code>"),
-            ("Rail", e(receipt["rail"]) + " (simulated: no real money moved)"),
+            ("Paid by the buyer (key)", f"<code>{e(receipt['buyer'])}</code>"),
+            ("Paid to the seller (key)", f"<code>{e(receipt['seller'])}</code>"),
+            ("Payment", "simulated payment, no money moved"),
             ("Settlement", f"<code>{e(receipt['settlement_id'])}</code>"), ("Deal", f"<code>{e(receipt['deal_id'])}</code>")])]
     if cards.get("seller"):
         c = cards["seller"]
         parts += ["<h2>The seller's history card</h2>",
                   "<p>What the buyer's counterparty answered when asked for its history card.</p>",
-                  table([("Seller", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
-                         ("Card", e(c["derivation"])), ("Evidence stream", f"<code>{e(c['stream'])}</code>"),
-                         ("Checkpoints held", str(c["checkpoints"]))])]
+                  table([("Seller (key)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
+                         ("What it says", e(card_text(c))), ("Card", e(c["derivation"])),
+                         ("Evidence stream", f"<code>{e(c['stream'])}</code>")])]
     if results:
         parts += ["<h2>Steps</h2>", "<table>" + "".join(
             f"<tr><th>{e(nn)} {e(name)}</th><td>{e(res)}</td></tr>" for nn, name, res in results) + "</table>"]
@@ -138,6 +154,7 @@ def main(argv=None):
     ap.add_argument("--results", type=Path)
     ap.add_argument("--driven", default="")
     ap.add_argument("--no-install", action="store_true")
+    ap.add_argument("--install-failed", action="store_true", help="the tools could not be installed, so nothing started")
     ap.add_argument("--checks-failed", action="store_true", help="loop.sh's own check of the findings did not pass")
     a = ap.parse_args(argv)
     results = []
@@ -156,6 +173,12 @@ def main(argv=None):
         closing = (f"NOTHING RAN: {why}, so no purchase was made. Next: run scripts/goose_tools.sh, then this "
                    "command again.")
         headline, code = "Nothing ran: no purchase was made", 4
+    elif a.install_failed:
+        detail = last_line(a.log)
+        closing = ("FAILED: the Goose tools could not be installed, so the purchase never started and no purchase was made"
+                   + (f" ({detail})" if detail else "") + f". Next: read {a.log or 'the install log'}, fix what it names, "
+                   "then run this command again.")
+        headline, code = "Failed: the Goose tools could not be installed", 3
     elif a.state == "failed" and not receipt:
         detail = last_line(a.log)
         closing = ("FAILED: the simulated purchase did not complete, so no purchase was made"
@@ -185,21 +208,25 @@ def main(argv=None):
                    "(scripts/goose_tools.sh installs them).")
         headline, code = "The purchase happened, but a check did not pass", 3
     else:
-        what = (f"all {len(driven)} checks that run on Goose passed (the other steps are not wired for Goose yet)"
-                if driven else "no check was selected (--steps)")
+        if not driven:
+            what = "no check was selected (--steps)"
+        elif len(results) == 12:
+            what = (f"{len(driven)} of the 12 steps passed; the other {12 - len(driven)} are not wired for Goose yet")
+        else:
+            what = f"all {len(driven)} selected steps passed"
         closing = f"DONE: a simulated purchase happened and {what}."
         headline, code = "The purchase happened", 0
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results))
     if receipt:
-        out += ["", f"Purchase: yes (simulated, mock rail, no real money). Bought {receipt['item']} for {receipt['amount']}, "
-                    f"paid by buyer {short(receipt['buyer'])} to seller {short(receipt['seller'])}."]
+        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought {receipt['item']} for {receipt['amount']}, "
+                    f"paid by the buyer (key {short(receipt['buyer'])}) to the seller (key {short(receipt['seller'])})."]
         c = cards["seller"]
         if c:
-            out += [f"Seller's history card: {c['derivation']}, {c['checkpoints']} checkpoint(s), stream {c['stream']}."]
+            out += [f"The seller's history card: {card_text(c)}."]
     else:
         out += ["", "Purchase: no."]
-    out += [f"Status page (receipt and the seller's history card): {a.out / 'status.html'}", closing]
+    out += [f"Status page{' (receipt and the seller' + chr(39) + 's history card)' if receipt else ''}: {a.out / 'status.html'}", closing]
     print("\n".join(out))
     return code
 
