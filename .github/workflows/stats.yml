@@ -23,25 +23,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The required check keeps its name and always reports; only the steps below are skipped, and only on a pull
+      # request that changes no path this job reads (scripts/ci-paths.py, the table in .github/workflows/README.md).
+      - name: Do this pull request's changes reach the job?
+        id: paths
+        run: python3 -B scripts/ci-paths.py site --base "${{ github.event.pull_request.base.sha }}"
       # The tests run on made-up dependency commits (scripts/test_deps.py), never on what a repository's main is today.
       - name: Test dependency snapshot
+        if: steps.paths.outputs.run == 'true'
         run: |
           python3 -B scripts/test_deps.py --out "$RUNNER_TEMP/test-deps.json"
           echo "LOOP_DEPS=$RUNNER_TEMP/test-deps.json" >> "$GITHUB_ENV"
       - name: Stats site tests
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_site.py -v
       - name: Status page tests
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_status_page.py -v
       # The page's acceptance checks: the expected page, the negative fixture,
       # each <details> table against its SVG, titles, no scripts or external URLs.
       - name: Stats page checks
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_stats_redesign.py -v
       # Contrast (4.5:1 in both colour schemes) and 12px labels, computed from
       # site/template.html's tokens; no network.
       - name: Stats page contrast check
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_stats_contrast.py -v
       # The reporter rehearsal's TEST page and its MISSED slots, kept apart from the daily rows.
       - name: Rehearsal page tests
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_rehearsal.py -v
       # The watch page (site/watch.py): each day's graph against its day file, a node joining and leaving,
       # three distinct ask outcomes, pairs dotted unless a finding shows an exchange, on-demand runs as their own
@@ -50,14 +61,17 @@ jobs:
       # d3's pinned sha256, no external URL and data.json the only read, no amount or band, "not measured yet"
       # without a finding, contrast in both schemes and on the dark canvas, and /stats/ unchanged by its build.
       - name: Watch page tests
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_watch.py -v
       # The growth report (site/growth.py): weeks judged at their own end, volume equal to the cards, a failing
       # commitment kept in the denominator, no per-node volume, wording, and no read of stats/ or findings.
       - name: Growth report tests
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B -m unittest discover -s tests -p test_growth.py -v
       # The page built from the committed fixtures, byte for byte against the
       # committed expected page. It is built outside _site and never deployed.
       - name: Stats page against the committed expected page
+        if: steps.paths.outputs.run == 'true'
         run: |
           python3 -B site/build.py tests/fixtures/stats/daily --findings tests/fixtures/stats/findings --lock versions.lock --out "$RUNNER_TEMP/fixture-site"
           diff -u tests/fixtures/stats/expected/index.html "$RUNNER_TEMP/fixture-site/stats/index.html"
@@ -68,21 +82,25 @@ jobs:
       # loop.sh's exit code does not stop the site. For M1 the job runs stage 1
       # itself; later it can read loop.yml's findings artifact.
       - name: Resolve the floating dependencies
+        if: steps.paths.outputs.run == 'true'
         run: |
           python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
           echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
       - name: Build each step's tools at the resolved commits
+        if: steps.paths.outputs.run == 'true'
         run: |
           for s in steps/*.setup.sh; do
             [ -e "$s" ] || continue
             bash "$s" || echo "::warning::$s exited $?"
           done
       - name: Run stage 1 on the rehearsal population
+        if: steps.paths.outputs.run == 'true'
         run: ./loop.sh --stage 1 --population rehearsal --out "findings/$(date -u +%F)-rehearsal" || echo "::warning::loop.sh exited $?"
       # A live run harvested into main keeps only its findings and proof digests (loop#309); the proof bytes the
       # status page and the watch page read are its release asset. Fetch the newest live run's archive, check its
       # sha256 against proof-archive.json and unpack it over the run before building (loop#336). A mismatch fails the job.
       - name: Hydrate the newest live run from its release archive
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B scripts/hydrate_findings.py findings
       # The site from the scrubbed day files (stats/data/daily/) and the
       # findings only, into _site/stats/: the Pages URL ends /loop/stats/. A day
@@ -90,28 +108,34 @@ jobs:
       # The reporter rehearsal's slots (stats/data/rehearsal/, a test), while
       # there are any, get their own page under a TEST label: _site/stats/rehearsal/.
       - name: Build the stats site
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B site/build.py stats/data/daily --findings findings --lock versions.lock --out _site --rehearsal stats/data/rehearsal
       # The watch page, into _site/watch/ (Pages URL /loop/watch/), from the same committed files plus nodes/,
       # population/, the nodes' committed commitments (lab/runs/), the on-demand set and the binding verdicts
       # (bindings/), if there are any yet; a binding groups nodes only when its verifier is pinned in versions.lock.
       # It runs after build.py, which empties _site. Its scripts (and the vendored d3) run on this page only.
       - name: Build the watch page
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B site/watch.py --daily stats/data/daily --rehearsal stats/data/rehearsal --ondemand stats/data/ondemand --findings findings --nodes nodes --population population --commitments lab/runs --bindings bindings --lock versions.lock --out _site
       # The growth report, into _site/growth/ (Pages URL /loop/growth/): its own report, from nodes/ and
       # nodes/commitments/ in git history only. It reads nothing under stats/ and findings/, and /stats/ reads nothing from it.
       - name: Build the growth report
+        if: steps.paths.outputs.run == 'true'
         run: python3 -B site/growth.py --out _site
       - name: No personal data in the growth report
+        if: steps.paths.outputs.run == 'true'
         run: python3 scripts/check_personal_data.py _site/growth/data.json _site/growth/index.html
       # What the page publishes holds no personal data: scanned after the build, since the page decodes the
       # stapled history cards, so text inside their bytes reaches data.json without being in a committed file as text.
       - name: No personal data in the watch page
+        if: steps.paths.outputs.run == 'true'
         run: python3 scripts/check_personal_data.py _site/watch/data.json _site/watch/index.html
       # The page rendered headless in the Chrome that ubuntu-latest carries, one screenshot per view and
       # scheme, kept as a workflow artifact. The page carries its data inline, so a file:// load draws it (its
       # minute re-read of data.json just fails there). A missing or near-empty image fails the step; whether
       # the graph is right is for a reader of the screenshot.
       - name: Render the watch page headless
+        if: steps.paths.outputs.run == 'true'
         run: |
           shots="$RUNNER_TEMP/watch-screenshots"
           mkdir -p "$shots"
@@ -125,6 +149,7 @@ jobs:
             done
           done
       - uses: actions/upload-artifact@v4
+        if: steps.paths.outputs.run == 'true'
         with:
           name: watch-screenshots
           path: ${{ runner.temp }}/watch-screenshots
@@ -134,6 +159,7 @@ jobs:
       # like leak-lint.yml: with the LEAK_LINT_TERMS secret unset (a fork's pull
       # request gets no secrets), the scan exits 2 and the site is not uploaded.
       - name: Internal-leak scan of the built site (term list from secret)
+        if: steps.paths.outputs.run == 'true'
         env:
           LEAK_LINT_TERMS: ${{ secrets.LEAK_LINT_TERMS }}
           LEAK_LINT_REVEAL: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -144,6 +170,7 @@ jobs:
           git -C "$scan" add -A
           python3 -B .github/leak_lint.py "$scan"
       - uses: actions/upload-pages-artifact@v3
+        if: steps.paths.outputs.run == 'true'
         with:
           path: _site
 

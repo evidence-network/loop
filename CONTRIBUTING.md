@@ -12,6 +12,9 @@ before it merges:
   request from a fork sees only pass or fail; a maintainer can tell you what matched.
 - `dco`: every commit is signed off.
 
+`reports` and `site` always report, but a pull request that changes none of the paths they read (for example only
+`docs/`) skips their heavy steps and passes in seconds; the paths are in `.github/workflows/README.md`.
+
 A code owner (`.github/CODEOWNERS`) reviews each pull request.
 
 ## Check locally before you push

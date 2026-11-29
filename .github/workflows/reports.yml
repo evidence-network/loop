@@ -26,9 +26,16 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+      # The required check keeps its name and always reports; only the steps below are skipped, and only on a pull
+      # request that changes no path this job reads (scripts/ci-paths.py, the table in .github/workflows/README.md).
+      - name: Do this pull request's changes reach the job?
+        id: paths
+        run: python3 -B scripts/ci-paths.py reports --base "${{ github.event.pull_request.base.sha }}"
       - name: Reporter tests
+        if: steps.paths.outputs.run == 'true'
         run: python3 scripts/unittest_parallel.py discover -s tests
       - name: Check the reports
+        if: steps.paths.outputs.run == 'true'
         run: python3 scripts/check_reports.py reports/daily
       - name: Report a failed run on main
         if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
