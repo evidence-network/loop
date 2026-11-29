@@ -1,0 +1,79 @@
+"""A stand-in for one mesh-llm node's two HTTP listeners, for tests/test_lab_roll.py (loop#535).
+
+  python3 lab_roll_fake_node.py <console port> <api port> <node name> <home> <behave file>
+
+Console: GET /api/status (llama_ready, publication_state, lab-1's invite token = a hash of its mesh key, so the same key
+means the same mesh), GET /api/plugin-keys, POST /api/plugins/pay-lightning/tools/control (the buyer policy: it resets to
+free_only at every start, as the real plugin does; {"command": "policy"} reads it, with a "value" sets it). API: GET /v1/models.
+A behave file line "<node>: <word>" changes one node: badtoken (lab-1 reports another token), nopolicy (a set is accepted and
+ignored), garbage (the policy read answers something with no policy in it).
+"""
+import hashlib
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from local_http import LocalHTTPServer  # noqa: E402
+
+console_port, api_port, name, home, behave_file = sys.argv[1:]
+behave = set()
+if os.path.exists(behave_file):
+    for line in open(behave_file):
+        n, _, w = line.strip().partition(": ")
+        if n == name:
+            behave.add(w)
+policy = {"mode": "free_only", "daily_budget_msat": None}
+key = open(os.path.join(home, ".mesh-llm", "key")).read()
+token = "tok-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+if "badtoken" in behave:
+    token = "tok-another-mesh"
+
+
+class Console(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send(self, doc, code=200):
+        body = json.dumps(doc).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/api/status":
+            doc = {"llama_ready": True, "publication_state": "private", "peers": []}
+            if name == "lab-1":
+                doc["token"] = token
+            self.send(doc)
+        elif self.path == "/api/plugin-keys":
+            self.send({"peers": {f"p{i}": {"capsules": "ab" * 32} for i in range(2)}})
+        else:
+            self.send({}, 404)
+
+    def do_POST(self):
+        if self.path != "/api/plugins/pay-lightning/tools/control":
+            return self.send({}, 404)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if isinstance(body.get("value"), dict):
+            if "nopolicy" not in behave:
+                policy.update(body["value"])
+            return self.send({"ok": True})
+        if "garbage" in behave:
+            return self.send({"ok": True, "result": {"note": "no policy here"}})
+        self.send({"ok": True, "result": dict(policy)})
+
+
+class Api(Console):
+    def do_GET(self):
+        self.send({"data": [{"id": "lab-model"}]} if self.path == "/v1/models" else {}, 200 if self.path == "/v1/models" else 404)
+
+
+servers = [LocalHTTPServer(("127.0.0.1", int(console_port)), Console), LocalHTTPServer(("127.0.0.1", int(api_port)), Api)]
+for s in servers[1:]:
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+servers[0].serve_forever()

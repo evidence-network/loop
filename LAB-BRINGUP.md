@@ -85,8 +85,27 @@ the plugin archive into `$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>` w
 staged dir that exists is verified against its marker and reused, never written into. It starts, stops and installs into no node. The payment
 plugin has no stage command yet: whoever builds that tree writes `PAY_LIGHTNING_BIN.commit` the same way.
 
-Rolling the nodes onto the staged build is the lab roll: stop the nodes, point `MESH_LLM_BIN` and the rest at the staged files, start them, restore each
-node's pay-lightning policy, and finish with `bin/asg-live-env repoint` (asg-agent-team-ethan). `check` and `running` then prove it.
+Rolling the nodes onto the staged build is one command, the lab roll, run on the driver host with the lab's environment (the same `LAB_*` settings
+`start` used, so a lab with `LAB_TWINS`, two hosts or paying nodes names them again):
+
+```sh
+lab/lab.sh roll "$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>" <live env file>   # --dry-run prints the plan and changes nothing
+```
+
+It verifies the staged dir against its marker and `check`s it, refuses unless every node is up and each paying node's pay-lightning policy reads, and records
+the pre-roll state and a rollback kit under `$LAB_DIR/roll/<UTC time>-<dir name>/` (each node's launcher, config, build mark, `build.json`, the policy, the
+invite token's sha256 and the old binaries' sha256; mode 700). It stops the nodes (never the witness or the relay), points each node's saved launcher and
+`config.toml` at the staged dir's `mesh-llm`, `native-runtimes/` and `capsules` and nothing else, and starts them again from those files: no new mesh and no new
+invite token, each node keeping its HOME, mesh key, plugin key and book. It restores each recorded pay-lightning policy (`mode` and `daily_budget_msat` only, since the restart resets it to
+`free_only`) and reads it back, runs `check` and `running`, and ends with `bin/asg-live-env repoint <live env file>` (asg-agent-team-ethan; `ASG_LIVE_ENV` names
+another path), whose done check is the last proof, then `check` and `running` again. With a second host the staged dir must exist there at the same path
+(`lab.sh stage` there with the same `LAB_STAGE_DIR`); the roll sends this tree to it first (`put-src`).
+
+Any failure after the first change rolls every node back to the kit's files and recorded policies and exits non-zero, naming the step. Exit 0: rolled. 2: refused
+before anything changed (nothing to undo). 1: failed and rolled back, every node runs its old build with its old policy. 3: the rollback itself failed, or `repoint`
+had already replaced the live env file (it prints its own `rollback: mv ...` line, kept in the kit's `repoint.out`; the lab cannot reach that file to restore it):
+a person looks. A rollback restarts the old binaries from their old paths, so keep the previous staged dir until the new build has run; if the new build migrated
+a node's stored data in a way the old one cannot read, the old node will not start and the exit is 3. A roll on the live lab-1..4 needs a named need and the coordinator's order.
 
 Tell `lab.sh` where they are:
 
@@ -962,7 +981,8 @@ unpacks it beside the tree, swaps it in and keeps the tree it replaced as `<root
 next daily run with exit 5 (loop#473, loop#513). Run it by hand after any change to `lab/` before a run that is not `live_daily.sh`.
 The `loop-lab-remote` installed on the second host must be one that has the verb: copy `lab/remote/loop-lab-remote` there once
 (a `put-src` against an older one fails, `lab.sh` says so, and `live_daily.sh` stops at exit 5); later changes to the wrapper itself
-still need that copy by hand, as `put-src` does not replace the file that answers it.
+still need that copy by hand, as `put-src` does not replace the file that answers it. The lab roll's verbs (`roll-save`, `roll-apply`, `roll-restore`, `node-launch`) are in that file too: copy it before the first roll
+on a two-host lab (`lab.sh roll` says so if the second host's copy lacks them, and rolls nothing back it has not changed).
 
 **One user on both hosts.** The lab runs as the unix user `looplab` on both VMs (no sudo; `LAB_DIR=/home/looplab/loop-lab`,
 the lab binaries under `/home/looplab/lab-bin` (`mesh-llm`, `runtime/`, `capsules-<commit>/capsules`, `lexe-wallet`: the build `lab.sh check` accepts, and the files the wallet scripts default to), the env file `/home/looplab/labenv.sh`). The demo nodes stay under `intangible`.

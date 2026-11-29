@@ -1159,6 +1159,13 @@ class RunbookTest(unittest.TestCase):
             self.assertEqual(len(steps), 1, steps)
             self.assertIn(f"`{steps[0].replace('-', ' ', 1)}`", self.section)
 
+    def test_section_1_names_the_roll_command_with_its_exit_codes_and_the_repoint_as_the_last_step(self):
+        text = (ROOT / "LAB-BRINGUP.md").read_text()
+        sec = text[text.index("Rolling the nodes onto the staged build"):text.index("Tell `lab.sh` where they are")]
+        for needle in ("lab/lab.sh roll", "bin/asg-live-env repoint", "rollback kit", "no new mesh", "Exit 0: rolled", "`running`"):
+            self.assertIn(needle, sec)
+        self.assertIn("roll STAGED_DIR LIVE_ENV_FILE", LAB.read_text())
+
     def test_section_5_names_the_live_inputs_not_the_old_failures(self):
         for text in ("data_dir", "book_dir", "population/live/population.json", "LAB_DIR"):
             self.assertIn(text, self.section)

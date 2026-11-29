@@ -8,6 +8,10 @@
 #                        ($LOOP_LAB_SH's checkout root): the old tree is kept as <root>.prev (loop#513). See put_src_py below.
 #   node-start NODE      lab.sh node-start NODE
 #   node-id NODE         print NODE's node id
+#   node-launch NODE    start NODE from its saved launcher (the lab roll, loop#535), as node-start would
+#   roll-save KID       the lab roll's kit KID: this host's nodes' launchers, configs and build marks and a copy of the environment file
+#   roll-apply KID DIR  point those nodes (and MESH_LLM_BIN, MESH_LLM_RUNTIME and CAPSULES_BIN in the environment file) at the staged dir DIR
+#   roll-restore KID    put the kit's files and the environment file back
 #   mirror NODE          a tar of NODE's ledger, self-peer-id, binding, sharing report and build mark on stdout (no key, no payments)
 #   running MESH CAPS LABSH DIGEST [PAY WALLET]   lab.sh running, against the driver's checked sha256 of mesh-llm and the capsules plugin, of lab/lab.sh,
 #                        and its digest of the roles and settings both hosts must share; with a paying lab also the pay-lightning and wallet plugin sha256
@@ -99,6 +103,27 @@ finally:
     shutil.rmtree(new, ignore_errors=True)
     shutil.rmtree(lock, ignore_errors=True)
 '
+kit_ok() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]]; }
+# roll-apply: the environment file's build variables point at the staged dir; every other line stays, and the file is replaced atomically.
+set_build_py='
+import os, re, shlex, sys
+path, d = sys.argv[1:]
+want = {"MESH_LLM_BIN": d + "/mesh-llm", "MESH_LLM_RUNTIME": d + "/native-runtimes", "CAPSULES_BIN": d + "/capsules"}
+lines, seen = open(path).read().split("\n"), set()
+for i, l in enumerate(lines):
+    m = re.match(r"^(export\s+)?([A-Z_]+)=", l)
+    if m and m.group(2) in want:
+        lines[i] = (m.group(1) or "") + m.group(2) + "=" + shlex.quote(want[m.group(2)]); seen.add(m.group(2))
+text = "\n".join(lines)
+for k in want:
+    if k not in seen:
+        text = text.rstrip("\n") + "\n" + k + "=" + shlex.quote(want[k]) + "\n"
+mode = os.stat(path).st_mode & 0o777
+tmp = path + ".roll.tmp"
+open(tmp, "w").write(text)
+os.chmod(tmp, mode)
+os.replace(tmp, path)
+'
 node_ok() { [[ ${1:-} =~ ^lab-[1-4]$ ]] && [[ " $LAB_ONLY " == *" $1 "* ]]; }
 sha_ok() { [[ ${1:-} =~ ^[0-9a-f]{64}$ ]]; }
 case "$verb" in
@@ -116,10 +141,21 @@ case "$verb" in
     lab_dir=${LOOP_LAB_SH%/lab/lab.sh}
     exec python3 -I -c "$put_src_py" "$lab_dir"
     ;;
-  node-start | node-id | mirror)
+  node-start | node-id | mirror | node-launch)
     [ "${#argv[@]}" = 2 ] || { echo "loop-lab-remote: $verb takes one node" >&2; exit 2; }
     node_ok "${argv[1]:-}" || { echo "loop-lab-remote: $verb: not one of this host's nodes" >&2; exit 2; }
     exec "$LOOP_LAB_SH" "$verb" "${argv[1]}"
+    ;;
+  roll-save | roll-restore)
+    [ "${#argv[@]}" = 2 ] && kit_ok "${argv[1]}" || { echo "loop-lab-remote: $verb takes one kit id" >&2; exit 2; }
+    "$LOOP_LAB_SH" "$verb" "${argv[1]}"
+    if [ "$verb" = roll-save ]; then cp -p "$ENV_FILE" "$LAB_DIR/roll/${argv[1]}/remote.env"
+    else [ -f "$LAB_DIR/roll/${argv[1]}/remote.env" ] && cp -p "$LAB_DIR/roll/${argv[1]}/remote.env" "$ENV_FILE.roll.tmp" && mv "$ENV_FILE.roll.tmp" "$ENV_FILE"; fi
+    ;;
+  roll-apply)
+    [ "${#argv[@]}" = 3 ] && kit_ok "${argv[1]}" && [[ ${argv[2]} =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "loop-lab-remote: roll-apply takes a kit id and a plain staged dir path" >&2; exit 2; }
+    "$LOOP_LAB_SH" roll-apply "${argv[1]}" "${argv[2]}"
+    python3 -I -c "$set_build_py" "$ENV_FILE" "${argv[2]}"
     ;;
   running)
     [ "${#argv[@]}" = 5 ] || [ "${#argv[@]}" = 7 ] || { echo "loop-lab-remote: running takes four sha256 values, and optionally the pay-lightning and wallet plugin sha256 values" >&2; exit 2; }
