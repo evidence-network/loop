@@ -22,7 +22,8 @@
 | the ASG repositories: `capsulectl`, `capsulectl-book`, `capsule-cli`, `evidencebook`, `evidencebook-crate`, `checkpointed-local-log`, `aac-rust`, `evidence-request`, `capsules-evidence-request`, `capsule-emit`, `aac-go`, `inference-deals`, `goose-g1`, `capsule-engine` | `main` | we iterate fast; a pin only hides a break or a fix on a dependency's main |
 | `mesh-llm`, `demo-mesh-llm` | fixed commit 3f8da458 (lab/asg-2026-11-26): **an exception, not the policy** | meant to float on the newest `lab/asg-*` branch of `ethanyzhang/mesh-llm`; the newest branches no longer carry Mesh-LLM/mesh-llm#3066, which step 06 needs (run 2026-11-29-live-4), so both rows wait for a branch that does (lane mesh-3066-fix; loop#517) and then move to `lab/asg-*` in a one-line PR |
 | `pay-lightning` | `main` | the payment plugin's own main |
-| `capsules`, `demo-capsules` | fixed commit 251f6eb (v0.1.23): **an exception, not the policy** | meant to float on the plugin's main; main's 0.1.25 and unreleased changes broke live steps 06 and 12 (run 2026-11-29-live-3), so both rows wait for the adaptation (loop#524) and then move to `main` in a one-line PR |
+| `capsules` | `main` | the plugin's own main; main's 0.1.25 failed live step 12 only through capsules-plugin#445 (fixed at 8294e632, verified on the lab, loop#524) |
+| `demo-capsules` | fixed commit 251f6eb | the build the demo nodes Brattain and Shockley run; the demo finding pins it, so it is a record, not a lag behind main |
 | `pay-lightning-pr-*`, `lexe-wallet` | fixed commit | each is a pull request not merged upstream, which no daily branch carries; the lab roll moves them |
 | `reporter` | fixed commit | this repository's own reporter |
 

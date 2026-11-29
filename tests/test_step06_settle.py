@@ -1195,8 +1195,8 @@ class Step06SettleTest(unittest.TestCase):
         self.assertEqual((doc["population"], doc["kind"], doc["rail"]), ("demo", "live", None))
         self.assertEqual(doc["window"], {"from": "2026-10-30T17:58:00Z"})
         pins = finding.pins()
-        # The demo build is the lab build: both rows name a commit (the capsules plugin's and the lab branch's, each a recorded
-        # exception to floating while capsules main and a lab branch without #3066 fail steps 06 and 12; see versions.lock).
+        # The demo build is what the demo nodes run: both rows name a commit (the capsules plugin's, which records that build, and
+        # the lab branch's, an exception to floating while a lab branch without #3066 fails step 06; see versions.lock).
         self.assertEqual((pins["demo-capsules"][0], pins["demo-mesh-llm"][0]), ("Mesh-LLM/capsules-plugin", "ethanyzhang/mesh-llm"))
         self.assertRegex(pins["demo-capsules"][1], r"^[0-9a-f]{40}\Z")
         self.assertRegex(pins["demo-mesh-llm"][1], r"^[0-9a-f]{40}\Z")
