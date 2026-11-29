@@ -17,7 +17,8 @@ join.sh wrote:
     its fields, no count, its signature under the node key, and the policy
     digest against the signed policy published beside it;
   - `capsulectl book doctor --probe`, from the pinned capsulectl-book, asked
-    the node as a stranger for checkpoints and then history_card/1 and found
+    the node as a stranger for checkpoints and then history_card/2 (history_card/1
+    before capsulectl v0.1.3) and found
     both answers verify and match the policy (doctor.json), and it found the
     controller binding naming the node key;
   - the kept stranger answers verify under the node key and checkpoint key
@@ -174,7 +175,7 @@ STAPLE_ASSERT = (", and, for an evidence-commitment/1 where the pinned capsule-c
                  "of the commitment fails its checks (digest, envelope and checkpoint signatures, checkpoint key, responder)")
 ASSERTS = ("one command on the pinned release keeps a controller binding for the node key (its controller "
            "class recorded), creates the book, publishes the commitment, and a stranger's probe of the node "
-           "(capsulectl book doctor --probe: checkpoints, then history_card/1) verifies and matches the "
+           "(capsulectl book doctor --probe: checkpoints, then history_card/2) verifies and matches the "
            "advertised policy" + STAPLE_ASSERT)
 PINNED = ["capsulectl", "capsulectl-book", "aac-go", "capsule-cli"]
 PROBES = ("checkpoints", "history_card")
