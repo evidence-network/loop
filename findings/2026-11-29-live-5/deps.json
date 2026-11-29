@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "dependencies": [
+    {
+      "name": "mesh-llm",
+      "repository": "ethanyzhang/mesh-llm",
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "sha": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "branch": null
+    },
+    {
+      "name": "pay-lightning",
+      "repository": "Mesh-LLM/ln-payments-plugin",
+      "ref": "main",
+      "sha": "14a5f977cc713f2ab3f1876b9286477524c71a33",
+      "branch": "main"
+    },
+    {
+      "name": "pay-lightning-pr-11",
+      "repository": "Mesh-LLM/ln-payments-plugin",
+      "ref": "8ff201b5ece2dd65a2c3cc579adc208ea4ace74d",
+      "sha": "8ff201b5ece2dd65a2c3cc579adc208ea4ace74d",
+      "branch": null
+    },
+    {
+      "name": "pay-lightning-pr-18-19",
+      "repository": "ethanyzhang/ln-payments-plugin",
+      "ref": "3ab65a2ae730aa4392b72014bd485e9184d2f466",
+      "sha": "3ab65a2ae730aa4392b72014bd485e9184d2f466",
+      "branch": null
+    },
+    {
+      "name": "pay-lightning-pr-23",
+      "repository": "ethanyzhang/ln-payments-plugin",
+      "ref": "4ade61b3ed007788e9b7c48b20a6810ee1903150",
+      "sha": "4ade61b3ed007788e9b7c48b20a6810ee1903150",
+      "branch": null
+    },
+    {
+      "name": "lexe-wallet",
+      "repository": "Mesh-LLM/lexe-wallet-plugin",
+      "ref": "9f830c181b4042a81069df50752cf19d035a5047",
+      "sha": "9f830c181b4042a81069df50752cf19d035a5047",
+      "branch": null
+    },
+    {
+      "name": "capsules",
+      "repository": "Mesh-LLM/capsules-plugin",
+      "ref": "251f6eb25322d636df178db6b69b52d928e33514",
+      "sha": "251f6eb25322d636df178db6b69b52d928e33514",
+      "branch": null
+    },
+    {
+      "name": "evidence-request",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a",
+      "branch": "main"
+    },
+    {
+      "name": "capsules-evidence-request",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a",
+      "branch": "main"
+    },
+    {
+      "name": "evidencebook-crate",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96",
+      "branch": "main"
+    },
+    {
+      "name": "reporter",
+      "repository": "evidence-network/loop",
+      "ref": "4d00c42c9856fc892f7309ee9b434dca1bb69202",
+      "sha": "4d00c42c9856fc892f7309ee9b434dca1bb69202",
+      "branch": null
+    },
+    {
+      "name": "capsulectl",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96",
+      "branch": "main"
+    },
+    {
+      "name": "evidencebook",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96",
+      "branch": "main"
+    },
+    {
+      "name": "checkpointed-local-log",
+      "repository": "action-state-group/checkpointed-local-log",
+      "ref": "main",
+      "sha": "d47082f47605d4a17eae4a42f9e519831bc6d572",
+      "branch": "main"
+    },
+    {
+      "name": "aac-rust",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a",
+      "branch": "main"
+    },
+    {
+      "name": "capsulectl-book",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-cli",
+      "repository": "action-state-group/capsule-cli",
+      "ref": "main",
+      "sha": "f875b34df2f53e89cd777d46ed7b461f377c04fa",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-emit",
+      "repository": "action-state-group/capsule-emit",
+      "ref": "main",
+      "sha": "18059a9716fbc2e8b777da08f1d0c0448517ae7f",
+      "branch": "main"
+    },
+    {
+      "name": "aac-go",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a",
+      "branch": "main"
+    },
+    {
+      "name": "inference-deals",
+      "repository": "action-state-group/evidencebook-skills",
+      "ref": "main",
+      "sha": "f3dcedf800db610787df7898368dc4eae7fb8df8",
+      "branch": "main"
+    },
+    {
+      "name": "demo-mesh-llm",
+      "repository": "ethanyzhang/mesh-llm",
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "sha": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "branch": null
+    },
+    {
+      "name": "demo-capsules",
+      "repository": "Mesh-LLM/capsules-plugin",
+      "ref": "251f6eb25322d636df178db6b69b52d928e33514",
+      "sha": "251f6eb25322d636df178db6b69b52d928e33514",
+      "branch": null
+    },
+    {
+      "name": "goose-g1",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-engine",
+      "repository": "action-state-group/capsule-engine",
+      "ref": "main",
+      "sha": "699d4721c111c8ce42d47d2e795951b5babc9b4b",
+      "branch": "main"
+    }
+  ]
+}
