@@ -187,8 +187,7 @@ def main(argv=None):
     else:
         what = (f"all {len(driven)} checks that run on Goose passed (the other steps are not wired for Goose yet)"
                 if driven else "no check was selected (--steps)")
-        closing = (f"DONE: a simulated purchase happened and {what}. Receipt and the seller's history card: "
-                   f"{a.out / 'status.html'}")
+        closing = f"DONE: a simulated purchase happened and {what}."
         headline, code = "The purchase happened", 0
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results))
@@ -200,7 +199,7 @@ def main(argv=None):
             out += [f"Seller's history card: {c['derivation']}, {c['checkpoints']} checkpoint(s), stream {c['stream']}."]
     else:
         out += ["", "Purchase: no."]
-    out += [f"Status page: {a.out / 'status.html'}", closing]
+    out += [f"Status page (receipt and the seller's history card): {a.out / 'status.html'}", closing]
     print("\n".join(out))
     return code
 
