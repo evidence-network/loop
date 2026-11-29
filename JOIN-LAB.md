@@ -62,9 +62,8 @@ own word: what is self-attested, unwitnessed, unchecked, unbound or unshared.
 
 ### What you need
 
-- Linux or macOS, `openssl` 3, `python3`, `git`, `flock` (macOS: `brew install flock`; the setups lock a
-  shared checkout while they fetch it), and Go (the version evidencebook's `capsulectl/go.mod` names, or
-  newer) to build capsulectl.
+- Linux (x86-64 or arm64) or macOS (Apple silicon), `openssl` 3, `python3` and `git`. capsulectl and capsulectl-book are the
+  published release binaries: no Go toolchain and no source build.
 - Two Ed25519 private keys in PKCS#8 PEM: your node key and your controller
   key. They must differ. To make them:
 
@@ -81,11 +80,10 @@ own word: what is self-attested, unwitnessed, unchecked, unbound or unshared.
 ```sh
 git clone https://github.com/evidence-network/loop && cd loop
 
-# 1. Build capsulectl and capsulectl-book from source at the releases release.lock
-#    names (evidencebook tags; they have no release binaries). versions.lock is the
-#    loop's own: its rows float on main, which is not what you install.
-python3 scripts/resolve_deps.py --lock release.lock --out deps.json
-LOOP_DEPS=$PWD/deps.json steps/12-join.setup.sh
+# 1. Install the latest released capsulectl and capsulectl-book (binaries, each checked against
+#    the release's SHA256SUMS). It prints the two exports join.sh reads; nothing to re-pin when
+#    a release is published.
+eval "$(python3 scripts/get_release_tools.py)"
 
 # 2. Join.
 ./join.sh --name my-node --node-key node-key.pem \

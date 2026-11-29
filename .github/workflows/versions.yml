@@ -18,9 +18,7 @@ jobs:
       - name: Checker tests
         run: python3 -B -m unittest tests.test_versions_lock -v
       - name: Every pin is a full SHA or a released version
-        run: |
-          python3 -B scripts/check_versions_lock.py versions.lock
-          python3 -B scripts/check_versions_lock.py --fixed release.lock
+        run: python3 -B scripts/check_versions_lock.py versions.lock
       - name: The committed rehearsal runs record the pins versions.lock names (loop#523)
         run: |
           python3 -B -m unittest tests.test_check_rehearsal_pins -v

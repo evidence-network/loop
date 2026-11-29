@@ -26,7 +26,7 @@
 | `pay-lightning-pr-*`, `lexe-wallet` | fixed commit | each is a pull request not merged upstream, which no daily branch carries; the lab roll moves them |
 | `reporter` | fixed commit | this repository's own reporter |
 
-[`release.lock`](release.lock) is the other file: the releases a person outside ASG installs (JOIN-LAB.md). It holds fixed rows only.
+A person outside ASG does not use these files: JOIN-LAB.md installs the latest published capsulectl and capsulectl-book binaries with `scripts/get_release_tools.py`, resolved at the time they run and digest-checked, so nothing is pinned by hand.
 
 ## What a run does
 

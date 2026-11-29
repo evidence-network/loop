@@ -1,0 +1,91 @@
+"""scripts/get_release_tools.py: the latest published release, digest-checked, for people outside ASG.
+
+Run: python3 -m unittest discover -s tests -p test_get_release_tools.py -v
+"""
+import hashlib
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import get_release_tools as grt  # noqa: E402
+
+SUFFIX = "linux-amd64"
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.files = {}
+
+    def release(self, tag, version, draft=False, pre=False, bad_sum=False, drop=None):
+        core, plug = f"core {version}".encode(), f"book {version}".encode()
+        names = {f"capsulectl-{version}-{SUFFIX}": core, f"capsulectl-book-{version}-{SUFFIX}": plug}
+        sums = "".join(f"{('0' * 64) if bad_sum else sha(b)}  {n}\n" for n, b in names.items())
+        self.files[f"{tag}/SHA256SUMS"] = sums.encode()
+        for n, b in names.items():
+            self.files[f"{tag}/{n}"] = b
+        assets = [{"name": n, "browser_download_url": f"{tag}/{n}"} for n in (*names, "SHA256SUMS") if n != drop]
+        return {"tag_name": tag, "draft": draft, "prerelease": pre, "assets": assets}
+
+    def run_install(self, releases, suffix=SUFFIX):
+        def fetch(url, timeout=60):
+            if url == "api":
+                return json.dumps(releases).encode()
+            return self.files[url]
+        return grt.install(self.tmp / "dest", fetch=fetch, api="api", suffix=suffix)
+
+    def test_the_newest_published_capsulectl_release_is_installed_not_a_pinned_one(self):
+        rels = [self.release("capsulectl/v0.1.4", "v0.1.4"), self.release("capsulectl/v0.1.3", "v0.1.3")]
+        tag, paths = self.run_install(rels)
+        self.assertEqual(tag, "capsulectl/v0.1.4")
+        self.assertEqual(paths["capsulectl"].read_bytes(), b"core v0.1.4")
+        self.assertEqual(paths["capsulectl-book"].read_bytes(), b"book v0.1.4")
+        for p in paths.values():
+            self.assertEqual(p.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH), 0)
+            self.assertTrue(os.access(p, os.X_OK))
+
+    def test_drafts_prereleases_and_other_series_are_skipped(self):
+        rels = [self.release("capsulectl/v0.2.0", "v0.2.0", draft=True), self.release("capsulectl/v0.1.5", "v0.1.5", pre=True),
+                {"tag_name": "crates/evidencebook-v0.0.30", "draft": False, "prerelease": False, "assets": []},
+                {"tag_name": "capsulectl/v0.1.0-rc53", "draft": False, "prerelease": False, "assets": []},
+                self.release("capsulectl/v0.1.3", "v0.1.3")]
+        self.assertEqual(self.run_install(rels)[0], "capsulectl/v0.1.3")
+
+    def test_a_binary_whose_digest_is_not_in_sha256sums_installs_nothing(self):
+        with self.assertRaises(ValueError) as cm:
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3", bad_sum=True)])
+        self.assertIn("nothing installed", str(cm.exception))
+        self.assertFalse((self.tmp / "dest" / "capsulectl").exists())
+
+    def test_a_release_without_the_platforms_binary_or_with_no_release_says_so(self):
+        with self.assertRaises(ValueError) as cm:
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3", drop=f"capsulectl-book-v0.1.3-{SUFFIX}")])
+        self.assertIn("build from source", str(cm.exception))
+        with self.assertRaises(ValueError) as cm:
+            self.run_install([])
+        self.assertIn("no published", str(cm.exception))
+        with self.assertRaises(ValueError) as cm:  # a platform with no released binary names the source build
+            self.run_install(
+                [self.release("capsulectl/v0.1.3", "v0.1.3")], suffix="plan9-mips")
+        self.assertIn("build from source", str(cm.exception))
+
+    def test_an_unreachable_release_list_stops_with_a_message(self):
+        def fetch(url, timeout=60):
+            raise OSError("network down")
+        with self.assertRaises(ValueError) as cm:
+            grt.install(self.tmp / "dest", fetch=fetch, api="api", suffix=SUFFIX)
+        self.assertIn("cannot read the release list", str(cm.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

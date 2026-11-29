@@ -91,7 +91,6 @@ python3 .github/dco.py "$(git merge-base origin/main HEAD)" "$(git rev-parse HEA
 step "versions (versions.yml)"
 bare python3 -B -m unittest tests.test_versions_lock -v
 python3 -B scripts/check_versions_lock.py versions.lock
-python3 -B scripts/check_versions_lock.py --fixed release.lock
 bare python3 -B -m unittest tests.test_check_rehearsal_pins -v
 python3 -B scripts/check_rehearsal_pins.py
 

@@ -22,7 +22,7 @@ fetch_dep() {
     local spec want
     if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
       spec="$ref"; want="$ref"
-    else  # a release tag (the joiner's release.lock): kept as refs/tags/<tag>
+    else  # a release tag (a fixed lock row may name one): kept as refs/tags/<tag>
       spec="+refs/tags/$ref:refs/tags/$ref"; want=$(git -C "$dir" rev-parse -q --verify "refs/tags/$ref^{commit}" 2>/dev/null || true)
     fi
     # Reused only as it was fetched: HEAD at the commit and nothing changed or added (a modified tracked file, or an untracked build.rs

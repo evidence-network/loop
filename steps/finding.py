@@ -83,7 +83,7 @@ def pins(path=ROOT / "versions.lock", deps=None):
     out = {}
     for name, (repo, ref) in _read_lock(path).items():
         # A row the snapshot does not list stays floating, and need() names it when something asks for it: a snapshot made from
-        # release.lock (a joiner's) lists only the tools a joiner builds.
+        # a snapshot made from another lock lists only the tools that lock names.
         if check_versions_lock.is_floating(ref) and snap is not None and name in snap:
             ref = snap[name][2]
         out[name] = (repo, ref)

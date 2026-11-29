@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check versions.lock: every row is a full commit SHA, a released version, or `main` on an ASG repository.
 
-Usage: check_versions_lock.py [--fixed] [FILE]   (default: versions.lock; --fixed also refuses a floating row: release.lock)
+Usage: check_versions_lock.py [FILE]   (default: versions.lock)
 
 One pin per line, `<name> <repository> <ref>`; blank lines and lines starting
 with `#` are ignored. Refuses a ref that is not a full 40-hex commit SHA or a
@@ -54,7 +54,7 @@ def check_ref(ref, repo=None):
     return f"{ref} is not a full commit SHA or a released version (a branch name moves)"
 
 
-def check(text, fixed=False):
+def check(text):
     errs, names = [], set()
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
@@ -73,8 +73,6 @@ def check(text, fixed=False):
         if not REPO.fullmatch(repo):
             errs.append(f"line {n}: {name}: repository {repo!r} is not <owner>/<repo>")
         why = check_ref(ref, repo)
-        if fixed and is_floating(ref):
-            why = f"{ref} floats, and this file holds fixed rows only (a release tag or a full commit)"
         if why:
             errs.append(f"line {n}: {name}: {why}")
     if not names and not errs:
@@ -83,11 +81,9 @@ def check(text, fixed=False):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if a != "--fixed"]
-    fixed = len(args) != len(argv) - 1
-    path = Path(args[0] if args else "versions.lock")
+    path = Path(argv[1] if len(argv) > 1 else "versions.lock")
     try:
-        errs, count = check(path.read_text(encoding="utf-8"), fixed)
+        errs, count = check(path.read_text(encoding="utf-8"))
     except OSError as e:
         print(e, file=sys.stderr)
         return 1
