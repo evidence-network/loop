@@ -180,7 +180,10 @@ if [ -z "${LOOP_DEPS:-}" ] && [ -e "$out/deps.json" ]; then
   # A rerun into a directory that already holds this run's findings continues under the snapshot they were made under.
   export LOOP_DEPS="$out/deps.json"
 elif [ -z "${LOOP_DEPS:-}" ]; then
-  python3 -B "$ROOT/scripts/resolve_deps.py" --out "$out/deps.json" > /dev/null || die "cannot resolve the floating versions.lock rows"
+  # The resolver's one line per row goes to the run's log (resolve_deps.log, beside the snapshot); a person sees one line.
+  python3 -B "$ROOT/scripts/resolve_deps.py" --out "$out/deps.json" > /dev/null 2> "$out/resolve_deps.log" \
+    || { cat "$out/resolve_deps.log" >&2; die "cannot resolve the floating versions.lock rows"; }
+  echo "Looking up the current versions of the $(grep -c '^resolve_deps: ' "$out/resolve_deps.log" || true) parts the demo uses (the exact versions are listed in $out/resolve_deps.log)..." >&2
   export LOOP_DEPS="$out/deps.json"
 elif [ "$LOOP_DEPS" != "$out/deps.json" ]; then
   # A directory that already holds findings keeps the snapshot they were made under: another one here would re-attribute them.

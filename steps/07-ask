@@ -1800,7 +1800,7 @@ def main(argv=None):
         print(f"07-ask: unknown ask backend {which!r}", file=sys.stderr)
         return 2
     r = conclude(a.out, pop["population"], failures, not_checked, answered, proof, lines, started, which)
-    print(f"07-ask: {r['result']}: {r['detail']}", file=sys.stderr)
+    print(f"07-ask: {r['result']}: {finding.plain(r['detail'])}", file=sys.stderr)
     return 0
 
 

@@ -553,6 +553,18 @@ class LiveCommitmentTest(Tmp):
         adv = step.step12.advertised(LIVE / "old-join")
         self.assertEqual((adv["book_id"], adv["policy_digest"]), ("lab-1-book", self.OLD))
 
+    def test_a_standard_base64_checkpoint_reads_without_a_warning(self):
+        # step 03 writes checkpoint.bytes in the standard alphabet; the URL-safe decode warned about its "+" and "/" (loop#532)
+        import warnings
+        att = json.dumps({"book_id": "lab>>>???book", "checkpoint_key": "k"}).encode()
+        doc = {"checkpoint": {"bytes": base64.b64encode(att).decode()}}
+        self.assertTrue(set("+/") & set(doc["checkpoint"]["bytes"]))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(step.step12.checkpoint_member(doc), ("lab>>>???book", "k"))
+        doc["checkpoint"]["bytes"] = base64.urlsafe_b64encode(att).decode()  # the URL-safe form still reads
+        self.assertEqual(step.step12.checkpoint_member(doc), ("lab>>>???book", "k"))
+
     def test_a_checkpoint_that_is_neither_form_does_not_read(self):
         doc = json.loads((LIVE / "published" / self.node).read_text())
         for bad in (b"\xd2\x84\x40\xa0\x40\x40", b"\xd2", b"not a checkpoint"):

@@ -21,6 +21,7 @@ up. Standard library only.
 """
 import argparse
 import base64
+import datetime
 import html
 import json
 import os
@@ -100,13 +101,20 @@ def card(path):
 
 
 def card_text(c):
-    """What the card says, in words, as the seller's own statement: this run recounts none of it, and the card carries no
-    count of deals (only its checkpoints and the log size they cover)."""
-    seen = (f"the seller's own statement, not recounted here: {c['checkpoints']} checkpoint(s) from {c['started'] or 'an unknown date'}, "
-            f"the latest covering a log of {c['log_size'] if c['log_size'] is not None else 'unknown'} entries "
-            f"({'it holds records' if c['has_history'] else 'no record yet'}), "
+    """What the card says, in plain words. The caller says it is the seller's own statement: this run recounts none of it, and
+    the card carries no count of deals (only its checkpoints and the log size they cover)."""
+    n = c["checkpoints"]
+    size = c["log_size"]
+    try:
+        since = datetime.date.fromisoformat(c["started"]).strftime("%b %-d, %Y")
+    except (TypeError, ValueError):
+        since = c["started"] or "an unknown date"
+    return (f"{n} checkpoint{'' if n == 1 else 's'} (signed summaries of its log) since {since}, "
+            f"the latest covering {size if size is not None else 'an unknown number of'} {'entry' if size == 1 else 'entries'}, "
             + ("witnessed by " + ", ".join(c["witnesses"]) if c["witnesses"] else "no witness receipts"))
-    return seen
+
+
+CARD_LABEL = "The seller's history card (the seller's own statement)"
 
 
 def table(rows):
@@ -128,7 +136,7 @@ def page(headline, closing, receipt, cards, results):
         parts += ["<h2>The seller's history card</h2>",
                   "<p>What the buyer's counterparty answered when asked for its history card.</p>",
                   table([("Seller (key)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
-                         ("What it says", e(card_text(c))), ("Card", e(c["derivation"])),
+                         ("What it says (the seller's own statement)", e(card_text(c))), ("Card", e(c["derivation"])),
                          ("Evidence stream", f"<code>{e(c['stream'])}</code>")])]
     if results:
         parts += ["<h2>Steps</h2>", "<table>" + "".join(
@@ -232,7 +240,7 @@ def main(argv=None):
                     f"paid by the buyer (key {short(receipt['buyer'])}) to the seller (key {short(receipt['seller'])})."]
         c = cards["seller"]
         if c:
-            out += [f"The seller's history card: {card_text(c)}."]
+            out += [f"{CARD_LABEL}: {card_text(c)}."]
     else:
         out += ["", "Purchase: no."]
     out += [("Open the status page in a browser (receipt and the seller's history card): " if receipt

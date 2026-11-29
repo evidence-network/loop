@@ -134,6 +134,23 @@ class FindingTest(unittest.TestCase):
             self.write(proof=[str(self.step / "capsule.json")])
 
 
+class PlainDetailTest(unittest.TestCase):
+    def test_a_printed_detail_has_no_record_type_ruling_id_derivation_or_full_commit(self):
+        sha = "7f4c33296188148fabc59968548eca98e5a6530c"
+        detail = ("ask backend: goose. buyer asked seller: exchange refusal, exchange_late recorded_absence, history_card artifact; "
+                  "the askers are the deal's parties (deal-ce3b8e9a6af7fd13), the nodes of steps 01-06; "
+                  "buyer: joined as e77ab85109e2 (loop_join's commitment and its join record verify), the commitment it is "
+                  "asked through names no controller binding (optional, u137), history_card/2 probed by 1 stranger(s); "
+                  f"its stapled history_card/2 verifies with capsule-cli {sha}")
+        shown = finding.plain(detail)
+        for token in ("exchange_late", "recorded_absence", "u137", "loop_join", "history_card", "stranger(s)", "ask backend", "steps 01-06", sha):
+            self.assertNotIn(token, shown)
+        self.assertIn("a reply that came too late counted as no answer", shown)
+        self.assertIn("one stranger asked for its history card", shown)
+        self.assertIn("capsule-cli 7f4c33296188", shown)
+        self.assertIn("e77ab85109e2", shown)
+
+
 class CheckoutRefTest(unittest.TestCase):
     """finding.checkout_ref: the revision a Goose run records, compared with the goose-g1 pin (loop#501)."""
 

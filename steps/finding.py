@@ -196,6 +196,33 @@ def pay_pr_pins(path=ROOT / "versions.lock"):
     return [n for n in pins(path) if n.startswith("pay-lightning-pr-")]
 
 
+# What a person watching a run reads for a step's detail: the recorded detail (finding.json, the tests) names record types, a
+# ruling id and a derivation; the line printed in the run says the same in plain words (loop#536).
+PLAIN = [
+    ("exchange_late recorded_absence", "a reply that came too late counted as no answer"),
+    ("exchange refusal", "a request for exchange records from a stranger was refused with a signed refusal"),
+    ("history_card artifact", "the request for its history card was answered"),
+    ("the askers are the deal's parties (deal-", "the two askers are the two sides of the deal made earlier in this run (deal-"),
+    (", the nodes of steps 01-06", ""),
+    ("the commitment it is asked through names no controller binding (optional, u137)",
+     "not covered by this step: linking the node to a controller (optional)"),
+    ("(loop_join's commitment and its join record verify)",
+     "(its join record and its signed statement of what it discloses both verify)"),
+    ("history_card/2 probed by 1 stranger(s)", "one stranger asked for its history card"),
+    ("history_card/2 probed by", "strangers asked for its history card:"),
+    ("its stapled history_card/2 verifies", "its attached history card verifies"),
+    ("ask backend: goose. ", ""),
+    ("probe backend: goose. ", ""),
+]
+
+
+def plain(detail):
+    """`detail` with its internal tokens in plain words, and any full commit id cut to 12 characters."""
+    for old, new in PLAIN:
+        detail = detail.replace(old, new)
+    return re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28,}\b", r"\1", detail)
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
