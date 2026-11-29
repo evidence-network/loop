@@ -118,3 +118,13 @@ goose_toolchain_ensure() {
   _tc_have_go=$(_tc_go_version)
   _tc_ensure_go "$tc" && _tc_ensure_rust "$tc"
 }
+
+# goose_toolchain_use: puts the Go and Rust goose_toolchain_ensure installed on PATH, when they are there and the host's are not
+# new enough. Installs nothing. loop.sh calls it so the steps (step 01 reads the Go the verifier was built with) find the same
+# toolchain the set-up built the tools with.
+goose_toolchain_use() {
+  local tc=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/toolchain
+  _tc_go_ok || { [ -x "$tc/go/bin/go" ] && export PATH=$tc/go/bin:$PATH; }
+  _tc_rust_ok || { [ -x "$tc/cargo/bin/cargo" ] && export RUSTUP_HOME=$tc/rustup CARGO_HOME=$tc/cargo PATH=$tc/cargo/bin:$PATH; }
+  return 0
+}

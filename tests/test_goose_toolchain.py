@@ -139,6 +139,21 @@ class ToolchainTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
 
+    def test_use_puts_the_installed_toolchain_on_path_for_the_steps_without_installing_anything(self):
+        stubs = {"go": "echo 'go version go1.19.8 linux/amd64'", "cargo": "exit 1", **self.CURL}
+        self.assertEqual(self.ensure(stubs).returncode, 0)
+        bin_ = self.dir / "bin"
+        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.tools), "LOOP_TOOLCHAIN_LOCK": str(self.lock)}
+        script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; goose_toolchain_use; '
+                  'echo "go=$(command -v go) cargo=$(command -v cargo) rustup=${RUSTUP_HOME:-}"')
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertIn(f"go={self.tools}/toolchain/go/bin/go cargo={self.tools}/toolchain/cargo/bin/cargo rustup={self.tools}/toolchain/rustup", r.stdout)
+        self.assertEqual(r.stderr, "")
+        # With no installed toolchain it changes nothing.
+        shutil.rmtree(self.tools / "toolchain")
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertIn(f"go={bin_}/go cargo={bin_}/cargo rustup=", r.stdout)
+
     def test_version_compare(self):
         script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; '
                   'for p in "1.27.0 1.27.0" "1.27.4 1.27.0" "1.100.1 1.88.0" "1.28 1.27.9" "1.26.9 1.27.0" "1.9.9 1.88.0" "x 1.0"; do '
