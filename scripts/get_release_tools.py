@@ -3,9 +3,10 @@
 
 Usage: get_release_tools.py [--dest DIR]      (default: ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/bin, where join.sh looks)
 
-For a person outside ASG who joins the lab (JOIN-LAB.md): no Go toolchain, no source build, and nothing to re-pin when a
-release is published. It asks GitHub for evidencebook's releases, takes the newest one that is neither a draft nor a
-pre-release and whose tag is `capsulectl/vX.Y.Z`, downloads that release's `capsulectl-<tag>-<os>-<arch>` and
+For a joiner (JOIN-LAB.md): no Go toolchain, no source build, and nothing to re-pin when a
+release is published. It asks GitHub for evidencebook's releases, takes the one with the highest version number among those that
+are neither a draft nor a pre-release and whose tag is `capsulectl/vX.Y.Z` (compared as numbers, so a backport published later does
+not win), downloads that release's `capsulectl-<tag>-<os>-<arch>` and
 `capsulectl-book-<tag>-<os>-<arch>` and its SHA256SUMS, refuses a binary whose sha256 is not in SHA256SUMS, and installs them as
 DEST/capsulectl and DEST/capsulectl-book (mode 755, not group-writable: capsulectl refuses a plugin others can write), removing
 the `capsulectl.built-from` stamp a source build of steps/12-join.setup.sh left there, which would name a build these binaries are not. It prints
@@ -52,11 +53,15 @@ def get(url, timeout=60):
 
 
 def latest(releases):
-    """The newest release that is no draft or pre-release and is tagged capsulectl/vX.Y.Z, or None (GitHub lists newest first)."""
+    """The qualifying release (no draft, no pre-release, tag capsulectl/vX.Y.Z) with the highest version number, or None. The
+    list's own order is not trusted: a backport published after a newer line would be listed first."""
+    best = None
     for r in releases:
         if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease") and TAG.fullmatch(str(r.get("tag_name", ""))):
-            return r
-    return None
+            key = tuple(int(x) for x in r["tag_name"].rsplit("/v", 1)[1].split("."))
+            if best is None or key > best[0]:
+                best = (key, r)
+    return best[1] if best else None
 
 
 def sums(text):

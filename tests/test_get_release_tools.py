@@ -72,6 +72,13 @@ class InstallTest(unittest.TestCase):
             if old is not None:
                 os.environ["LOOP_TOOLS"] = old
 
+    def test_the_highest_version_wins_whatever_the_lists_order(self):
+        # a backport (v0.1.4) published after v0.2.0 is listed first by GitHub, and must not win
+        rels = [self.release("capsulectl/v0.1.4", "v0.1.4"), self.release("capsulectl/v0.2.0", "v0.2.0"),
+                self.release("capsulectl/v0.1.10", "v0.1.10"), self.release("capsulectl/v0.1.9", "v0.1.9")]
+        self.assertEqual(self.run_install(rels)[0], "capsulectl/v0.2.0")
+        self.assertEqual(self.run_install(rels[:1] + rels[2:])[0], "capsulectl/v0.1.10")  # 10 > 9 as numbers, not as text
+
     def test_drafts_prereleases_and_other_series_are_skipped(self):
         rels = [self.release("capsulectl/v0.2.0", "v0.2.0", draft=True), self.release("capsulectl/v0.1.5", "v0.1.5", pre=True),
                 {"tag_name": "crates/evidencebook-v0.0.30", "draft": False, "prerelease": False, "assets": []},
