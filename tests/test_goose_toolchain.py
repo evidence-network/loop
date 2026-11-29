@@ -1,0 +1,214 @@
+"""scripts/goose_toolchain.sh and the system-package preflight of scripts/goose_tools.sh (loop#512). Nothing here downloads:
+the lock file and the URL bases point at local fixtures."""
+import hashlib
+import io
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip".split()
+
+
+def tool_dir(path: Path, extra=()):
+    """A bin directory holding only the basics (symlinks) and the named stubs."""
+    path.mkdir(parents=True, exist_ok=True)
+    for c in BASICS:
+        real = shutil.which(c)
+        if real and not (path / c).exists():
+            (path / c).symlink_to(real)
+    for name, body in dict(extra).items():
+        f = path / name
+        f.unlink(missing_ok=True)
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+    return path
+
+
+class ToolchainTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.tools = self.dir / "tools"
+        self.go_tar = self.dir / "go.tar.gz"
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            body = b"#!/bin/sh\necho 'go version go1.27.4 linux/amd64'\n"
+            info = tarfile.TarInfo("go/bin/go")
+            info.size, info.mode = len(body), 0o755
+            t.addfile(info, io.BytesIO(body))
+        self.go_tar.write_bytes(buf.getvalue())
+        self.go_sha = hashlib.sha256(buf.getvalue()).hexdigest()
+        # A stand-in rustup-init: installs stub cargo and rustc under CARGO_HOME, records its arguments.
+        self.rustup = self.dir / "rustup-init"
+        self.rustup.write_text("#!/bin/sh\nmkdir -p \"$CARGO_HOME/bin\"\necho \"$@\" > \"$CARGO_HOME/args\"\n"
+                               "for t in cargo rustc; do printf '#!/bin/sh\\necho \"%s 1.100.1\"\\n' $t > \"$CARGO_HOME/bin/$t\"; "
+                               "chmod 755 \"$CARGO_HOME/bin/$t\"; done\n")
+        self.rustup_sha = hashlib.sha256(self.rustup.read_bytes()).hexdigest()
+        self.write_lock(self.go_sha, self.rustup_sha)
+        # The URL bases hold the files under the paths the script builds.
+        self.base = self.dir / "dl"
+        for plat in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"):
+            shutil.copy(self.go_tar, self.base_path(f"go/go1.27.4.{plat}.tar.gz"))
+        for triple in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"):
+            shutil.copy(self.rustup, self.base_path(f"rustup/1.29.3/{triple}/rustup-init"))
+
+    def base_path(self, rel):
+        p = self.base / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def write_lock(self, go_sha, rustup_sha):
+        rows = ["min-go 1.27.0", "min-rust 1.88.0", "go 1.27.4", "rustup 1.29.3", "rust 1.100.1"]
+        rows += [f"go-sha256 {p} {go_sha}" for p in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")]
+        rows += [f"rustup-sha256 {t} {rustup_sha}" for t in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+                                                              "x86_64-apple-darwin", "aarch64-apple-darwin")]
+        self.lock = self.dir / "toolchain.lock"
+        self.lock.write_text("\n".join(rows) + "\n")
+
+    def ensure(self, stubs, bases=True):
+        """Run goose_toolchain_ensure with only the given stubs on PATH; print the go and cargo it ends up with."""
+        bin_ = tool_dir(self.dir / "bin", stubs)
+        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.tools), "LOOP_TOOLCHAIN_LOCK": str(self.lock),
+               "LOOP_GO_URL_BASE": f"file://{self.base}/go" if bases else f"file://{self.dir}/nothing",
+               "LOOP_RUSTUP_URL_BASE": f"file://{self.base}/rustup" if bases else f"file://{self.dir}/nothing"}
+        script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; goose_toolchain_ensure; rc=$?; '
+                  'echo "go=$(command -v go) cargo=$(command -v cargo) rustc=$(command -v rustc) home=${CARGO_HOME:-}"; exit $rc')
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    GO = {"go": "echo 'go version go1.27.2 linux/amd64'"}
+    CARGO = {"cargo": "echo 'cargo 1.100.1 (x)'", "rustc": "echo 'rustc 1.100.1 (x)'"}
+    CURL = {"curl": f"exec {shutil.which('curl') or 'false'} \"$@\""}
+
+    def test_a_host_go_and_rust_that_are_new_enough_are_used_and_nothing_is_downloaded(self):
+        r = self.ensure({**self.GO, **self.CARGO, **self.CURL})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertFalse((self.tools / "toolchain").exists())
+        self.assertIn(f"go={self.dir}/bin/go", r.stdout)
+
+    def test_an_old_go_installs_the_pinned_one_under_the_tools_dir_and_leaves_the_host_go_alone(self):
+        host = {"go": "echo 'go version go1.19.8 linux/amd64'"}
+        r = self.ensure({**host, **self.CARGO, **self.CURL})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"go={self.tools}/toolchain/go/bin/go", r.stdout)
+        self.assertIn("downloading Go 1.27.4 from file://", r.stderr)  # said before it is done
+        self.assertIn("Your own Go, if any, is not touched", r.stderr)
+        self.assertIn("go version go1.19.8", subprocess.run([str(self.dir / "bin/go")], capture_output=True, text=True).stdout)
+
+    def test_a_download_whose_sha256_differs_is_refused_before_anything_is_unpacked(self):
+        self.write_lock("0" * 64, self.rustup_sha)
+        r = self.ensure({**self.CARGO, **self.CURL})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"has sha256 {self.go_sha}, not the {'0' * 64} this repository pins; not using it", r.stderr)
+        self.assertIn("install Go 1.27.0 or newer by hand from https://go.dev/dl/", r.stderr)
+        self.assertFalse((self.tools / "toolchain" / "go").exists())
+
+    def test_an_offline_download_says_how_to_install_by_hand(self):
+        r = self.ensure({**self.CARGO, **self.CURL}, bases=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot download file://", r.stderr)
+        self.assertIn("install Go 1.27.0 or newer by hand from https://go.dev/dl/, put it on PATH, then run this again", r.stderr)
+
+    def test_a_cargo_without_a_new_enough_rustc_gets_the_pinned_rust_under_the_tools_dir(self):
+        host = {"cargo": "echo 'cargo 1.100.1 (x)'", "rustc": "echo 'rustc 1.70.0 (x)'"}
+        r = self.ensure({**self.GO, **host, **self.CURL})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"cargo={self.tools}/toolchain/cargo/bin/cargo", r.stdout)
+        self.assertIn(f"home={self.tools}/toolchain/cargo", r.stdout)
+        args = (self.tools / "toolchain/cargo/args").read_text().split()
+        self.assertEqual(args, ["-y", "--no-modify-path", "--profile", "minimal", "--default-toolchain", "1.100.1"])
+        self.assertIn("Your own Rust, if any, and your shell profile are not touched", r.stderr)
+
+    def test_a_rustup_init_with_a_wrong_digest_never_runs(self):
+        self.write_lock(self.go_sha, "f" * 64)
+        r = self.ensure({**self.GO, **self.CURL})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not using it", r.stderr)
+        self.assertIn("install Rust 1.88.0 or newer by hand from https://rustup.rs", r.stderr)
+        self.assertFalse((self.tools / "toolchain/cargo/args").exists())
+
+    def test_the_second_run_finds_the_installed_toolchain_and_downloads_nothing(self):
+        stubs = {"go": "echo 'go version go1.19.8 linux/amd64'", "cargo": "exit 1", **self.CURL}
+        self.assertEqual(self.ensure(stubs).returncode, 0)
+        r = self.ensure(stubs, bases=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+
+    def test_use_puts_the_installed_toolchain_on_path_for_the_steps_without_installing_anything(self):
+        stubs = {"go": "echo 'go version go1.19.8 linux/amd64'", "cargo": "exit 1", **self.CURL}
+        self.assertEqual(self.ensure(stubs).returncode, 0)
+        bin_ = self.dir / "bin"
+        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.tools), "LOOP_TOOLCHAIN_LOCK": str(self.lock)}
+        script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; goose_toolchain_use; '
+                  'echo "go=$(command -v go) cargo=$(command -v cargo) rustup=${RUSTUP_HOME:-}"')
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertIn(f"go={self.tools}/toolchain/go/bin/go cargo={self.tools}/toolchain/cargo/bin/cargo rustup={self.tools}/toolchain/rustup", r.stdout)
+        self.assertEqual(r.stderr, "")
+        # With no installed toolchain it changes nothing.
+        shutil.rmtree(self.tools / "toolchain")
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertIn(f"go={bin_}/go cargo={bin_}/cargo rustup=", r.stdout)
+
+    def test_version_compare(self):
+        script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; '
+                  'for p in "1.27.0 1.27.0" "1.27.4 1.27.0" "1.100.1 1.88.0" "1.28 1.27.9" "1.26.9 1.27.0" "1.9.9 1.88.0" "x 1.0"; do '
+                  '_tc_ver_ge $p && echo yes || echo no; done')
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), ["yes", "yes", "yes", "yes", "no", "no", "no"])
+
+    def test_the_lock_pins_a_go_and_rust_at_least_the_minimum_and_the_readme_states_them(self):
+        get = lambda k: next(l.split()[1] for l in (ROOT / "steps/toolchain.lock").read_text().splitlines() if l.startswith(k + " "))
+        script = f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; _tc_ver_ge {get("go")} {get("min-go")} && _tc_ver_ge {get("rust")} {get("min-rust")}'
+        self.assertEqual(subprocess.run(["bash", "-c", script]).returncode, 0)
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn(f"Go {get('min-go').rsplit('.', 1)[0]}", readme)
+        self.assertIn(f"Rust {get('min-rust').rsplit('.', 1)[0]}", readme)
+
+
+class PreflightTest(unittest.TestCase):
+    """The system packages goose_tools.sh names with one install line, per system."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def run_tools(self, uname, os_release, stubs):
+        bin_ = tool_dir(self.dir / "bin", {"uname": f"echo {uname}", **stubs})
+        rel = self.dir / "os-release"
+        rel.write_text(os_release)
+        return subprocess.run(["bash", str(ROOT / "scripts/goose_tools.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              env={"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.dir / "t"), "LOOP_OS_RELEASE": str(rel)})
+
+    def test_a_plain_debian_machine_gets_one_apt_line_naming_everything_it_lacks(self):
+        r = self.run_tools("Linux", "ID=debian\n", {"python3": "exit 1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("this machine lacks git curl openssl flock cc python3. Install with: apt-get install -y ca-certificates "
+                      "git curl openssl util-linux build-essential python3 python3-venv (as root; with sudo in front otherwise; "
+                      "python3 must be 3.10 or later, so on an older release install a newer python3 first); then run this again", r.stderr)
+        self.assertNotIn("go cargo", r.stderr)
+
+    def test_ubuntu_is_found_by_id_like_and_a_mac_gets_brew_and_the_command_line_tools(self):
+        r = self.run_tools("Linux", 'ID=pop\nID_LIKE="ubuntu debian"\n', {"python3": "exit 1"})
+        self.assertIn("apt-get install -y", r.stderr)
+        r = self.run_tools("Darwin", "", {"xcode-select": "exit 1", "python3": "exit 1"})
+        self.assertIn("xcode-select --install, then brew install git curl openssl@3 flock python3", r.stderr)
+        # Only the compiler missing: no brew line, and no unset-array expansion (stock bash 3.2).
+        ok = {c: "exit 0" for c in ("git", "curl", "openssl", "flock", "python3")}
+        r = self.run_tools("Darwin", "", {**ok, "xcode-select": "exit 1"})
+        self.assertIn("Install with: xcode-select --install; then run this again", r.stderr)
+
+    def test_an_old_python_or_one_without_venv_counts_as_missing(self):
+        ok = {c: "exit 0" for c in ("git", "curl", "openssl", "flock", "cc")}
+        for body in ("[ \"$1\" = -m ] && exit 1; exit 0", "exit 1"):  # venv fails; the version check fails
+            r = self.run_tools("Linux", "ID=debian\n", {**ok, "python3": body})
+            self.assertIn("this machine lacks python3.", r.stderr)
+            self.assertIn("python3 python3-venv", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
