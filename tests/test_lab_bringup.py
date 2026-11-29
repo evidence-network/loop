@@ -42,6 +42,9 @@ os.environ.pop("TMUX_PANE", None)
 os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
 sys.path.insert(0, str(ROOT / "lab"))
 sys.path.insert(0, str(ROOT / "scripts"))
+import test_deps  # noqa: E402
+
+test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 import check_nodes  # noqa: E402
 import pack  # noqa: E402
 
@@ -117,8 +120,11 @@ class DryRunTest(unittest.TestCase):
             self.assertEqual(tree_digest(ROOT / d), digest, f"a dry run changed {d}/")
 
     def test_prints_the_build_check_against_the_pins(self):
-        pins = {l.split()[0]: l.split()[2] for l in (ROOT / "versions.lock").read_text().splitlines()
-                if l and not l.startswith("#")}
+        # A floating row (mesh-llm) is the commit the run's snapshot resolved: the dry run prints that, never `lab/asg-*`.
+        sys.path.insert(0, str(ROOT / "steps"))
+        import finding
+        pins = {n: ref for n, (_repo, ref) in finding.pins().items()}
+        self.assertNotIn("*", pins["mesh-llm"])
         for name in ["mesh-llm"] + [n for n in pins if n.startswith("mesh-llm-pr-")]:
             self.assertIn(f"merge-base --is-ancestor {pins[name]} HEAD", self.out)
         self.assertIn("git -C /src/capsules rev-parse HEAD", self.out)
@@ -665,6 +671,7 @@ class LabRoot(unittest.TestCase):
         for d in ("lab", "scripts"):
             shutil.copytree(ROOT / d, self.root / d, ignore=ignore)
         (self.root / "steps").mkdir()
+        shutil.copy(ROOT / "steps" / "finding.py", self.root / "steps" / "finding.py")  # lab.sh reads pins through it
         # mesh-llm: the main pin, then the PR pin on top of it.
         self.mesh = new_tree(self.tmp / "mesh-llm", 2)
         self.cap = new_tree(self.tmp / "capsules", 1)
@@ -1649,6 +1656,40 @@ class TmuxIsolationTest(unittest.TestCase):
         targets = re.findall(r'tmux (?:has-session|kill-session|new-window -d) -t "([^"]*)"', text)
         self.assertTrue(targets)
         self.assertEqual({t for t in targets if not t.startswith("=$SESSION")}, set())
+
+
+class StageReuseTest(unittest.TestCase):
+    """lab.sh stage reuses a staged directory keyed by the mesh-llm and capsules commits, and exports THIS run's snapshot."""
+
+    def test_a_reused_staged_dir_does_not_bring_back_its_own_older_snapshot(self):
+        import json
+        tmp = Path(tempfile.mkdtemp(prefix="stage-reuse-"))
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        snap = json.loads(Path(os.environ["LOOP_DEPS"]).read_text())
+        by = {d["name"]: d for d in snap["dependencies"]}
+        mesh, cap = by["mesh-llm"]["sha"], by["capsules"]["sha"]
+        d = tmp / "stage" / f"ml-{mesh[:12]}-cap{cap[:12]}"
+        d.mkdir(parents=True)
+        for f in ("mesh-llm", "capsules"):
+            (d / f).write_text("binary\n")
+        (d / "mesh-llm.commit").write_text(mesh + "\n")
+        (d / "capsules.commit").write_text(cap + "\n")
+        old = dict(snap, dependencies=[dict(x, sha="1" * 40) if x["name"] == "capsule-cli" else x for x in snap["dependencies"]])
+        (d / "deps.json").write_text(json.dumps(old))
+        marker = subprocess.run(["bash", "-c", "find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs shasum -a 256"], cwd=d,
+                                capture_output=True, text=True).stdout
+        (d / ".asg-lab-rebuild").write_text(marker)
+        # this run's snapshot: the same mesh-llm and capsules commits, another capsule-cli
+        now = tmp / "now.json"
+        now.write_text(json.dumps(dict(snap, dependencies=[dict(x, sha="2" * 40) if x["name"] == "capsule-cli" else x
+                                                          for x in snap["dependencies"]])))
+        r = subprocess.run(["bash", str(LAB), "stage"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "LAB_DIR": str(tmp / "lab"), "LAB_OPERATOR": "t", "LAB_STAGE_DIR": str(tmp / "stage"),
+                                "LOOP_DEPS": str(now)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"export LOOP_DEPS={now}", r.stdout)
+        self.assertNotIn(str(d / "deps.json"), r.stdout)
+        self.assertIn(f"export MESH_LLM_BIN={d}/mesh-llm", r.stdout)
 
 
 if __name__ == "__main__":

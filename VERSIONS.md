@@ -1,33 +1,80 @@
 # Versions
 
-[`versions.lock`](versions.lock) is the only place the loop's pins change: the
-lab host build, the capsules plugin and the `evidence-request` crate it
-verifies answers with, the reporter, the capsulectl and evidencebook a
-verifier re-checks saved answers with, and the capsule-cli that verifies a stapled history_card/1. One pin per line:
+[`versions.lock`](versions.lock) is the loop's dependency policy: what the loop's own runs build and run. One row per dependency:
 
 ```
 <name> <repository> <ref>
 ```
 
-`<ref>` is a full 40-hex commit SHA or a released version tag. The `versions`
-check (`scripts/check_versions_lock.py`) refuses a branch name or a short SHA,
-because either can point somewhere else tomorrow.
+`<ref>` is one of:
 
-The daily reporter writes the lock's sha256 into each day's `RUN.json` as
-`versions_lock_sha256`, so each report names the pins it ran under. To see
-which lock that was: `git log --format=%H -- versions.lock`, then
-`git show <commit>:versions.lock | sha256sum` for each commit until one matches.
+- `main`, or a branch prefix and `*` (`lab/asg-*`): a **floating** row. Every run resolves it, once, to the commit that
+  branch (the newest `lab/asg-YYYY-MM-DD` for a `*` row) points at when the run starts, builds from that commit and
+  records it. Allowed only on a repository of the `action-state-group`, `Mesh-LLM` or `ethanyzhang` owner.
+- a full 40-hex commit SHA or a released version tag: a **fixed** row, which a pull request moves.
 
-## Bumping a pin
+`scripts/check_versions_lock.py` refuses any other ref (a plain branch name, a short SHA).
 
-Change that one line and open a pull request, for example when capsules 0.1.7
-is tagged:
+## What floats and what is fixed
+
+| Rows | Ref | Why |
+| --- | --- | --- |
+| the ASG repositories: `capsulectl`, `capsulectl-book`, `capsule-cli`, `evidencebook`, `evidencebook-crate`, `checkpointed-local-log`, `aac-rust`, `evidence-request`, `capsules-evidence-request`, `capsule-emit`, `aac-go`, `inference-deals`, `goose-g1`, `capsule-engine` | `main` | we iterate fast; a pin only hides a break or a fix on a dependency's main |
+| `mesh-llm`, `demo-mesh-llm` | fixed commit 3f8da458 (lab/asg-2026-11-26): **an exception, not the policy** | meant to float on the newest `lab/asg-*` branch of `ethanyzhang/mesh-llm`; the newest branches no longer carry Mesh-LLM/mesh-llm#3066, which step 06 needs (run 2026-11-29-live-4), so both rows wait for a branch that does (lane mesh-3066-fix; loop#517) and then move to `lab/asg-*` in a one-line PR |
+| `pay-lightning` | `main` | the payment plugin's own main |
+| `capsules`, `demo-capsules` | fixed commit 251f6eb (v0.1.23): **an exception, not the policy** | meant to float on the plugin's main; main's 0.1.25 and unreleased changes broke live steps 06 and 12 (run 2026-11-29-live-3), so both rows wait for the adaptation (loop#524) and then move to `main` in a one-line PR |
+| `pay-lightning-pr-*`, `lexe-wallet` | fixed commit | each is a pull request not merged upstream, which no daily branch carries; the lab roll moves them |
+| `reporter` | fixed commit | this repository's own reporter |
+
+A person outside ASG does not use these files: JOIN-LAB.md installs the latest published capsulectl and capsulectl-book binaries with `scripts/get_release_tools.py`, resolved at the time they run and digest-checked, so nothing is pinned by hand.
+
+## What a run does
+
+Every top-level run entry (`scripts/live_daily.sh`, `scripts/run_daily.sh`, `loop.sh`, CI's loop job, `scripts/check.sh --full`, and
+`lab/lab.sh tools|check` when nothing resolved before them) calls `scripts/resolve_deps.py` once, before anything is built. It writes the run's
+**snapshot**, `deps.json` (name, repository, ref, the commit, and the branch read), atomically, and exports its path as `LOOP_DEPS`.
+Everything nested reads that file and never resolves again, so one run builds and judges against one set of commits even when a
+repository's main moves while the run is going. A repository that cannot be reached, or has no such branch, stops the run naming it; there
+is no fallback to an older commit. The test suites use made-up commits (`scripts/test_deps.py`) and never touch the network.
+
+What the run builds from those commits:
+
+- Go (`capsulectl`, `capsulectl-book`, `capsule-cli`, the Goose node's `capsulectl-deal`, `aac-go`): from a checkout at the commit. capsule-cli at its
+  commit replaces the release evidencebook's `go.mod` names, in a run-local `go.mod`, so the commit the run recorded is the one in the binary.
+- Rust (steps 02, 05, `ledger-check`): the driver builds against checkouts of evidencebook and checkpointed-local-log, with agent-action-capsule and
+  evidence-request patched to their checkouts where evidencebook main's own requirements admit them (`steps/rust_main_deps.py`). A crate whose
+  requirement does not admit another's main keeps the release it names (evidencebook main asked for agent-action-capsule ^0.13 while that
+  repository's main was 0.15, until action-state-group/evidencebook#1154 moved it to 0.15.0); `bin/<driver>.deps.json` beside each driver records
+  `checkout` or `registry <version>` for every crate, so an older release is on record and never silent. A direct dependency of a driver that does not
+  resolve to its checkout fails the setup naming it.
+- Python (`capsule-emit`): `pip install` of a checkout at the commit, its third-party dependencies held to `steps/01-seal.constraints.txt`; the venv's
+  `pip freeze` is kept in `01-seal/built-from.freeze`.
+- Lab binaries (`mesh-llm`, `capsules`, `pay-lightning`): built by whoever stages the lab (`lab/lab.sh stage`, LAB-BRINGUP.md), with a `BIN.commit`
+  stamp naming the full commit; `lab/lab.sh check` fails naming the mismatch when a stamp is missing or is not the resolved commit, and
+  `lab/lab.sh running` proves the nodes run those binaries by sha256.
+
+## What a run records
+
+- `RUN.json` (the reporter's day record) carries `dependencies`: `[{name, repository, sha}]` for every row of `versions.lock`, a floating row at the commit
+  it resolved to and a fixed row at its pin. It replaces `versions_lock_sha256`; a run from before it keeps that field and still checks.
+- A findings directory carries the snapshot as `deps.json`, and `steps/finding.py check` holds each finding's `pinned` entries to it: a floating row to the
+  snapshot's commit, a fixed row to the current lock. A finding keeps verifying after main moves on.
+- `scripts/live_daily.sh` puts the snapshot in its run record (`<name>.json`, `dependencies`).
+- `baseline/live.json` records, per ecosystem, the fixed pins it ran under and the `dependencies` (commits) of the run it was taken from. Floating rows are not
+  pins there: they move every run, so only the step results are compared (`scripts/ecosystem_gate.py`: a step that was PASS may not go red).
+
+A red day names the exact commits that ran: read `dependencies` in that day's `RUN.json`, or `deps.json` in its findings.
+
+## Moving a fixed row
+
+Change that one line and open a pull request. A fixed row of the mesh baseline moves with a live run under the new pin and a baseline update
+(`scripts/ecosystem_gate.py verify`; loop#503):
 
 ```diff
--capsules Mesh-LLM/capsules-plugin v0.1.6
-+capsules Mesh-LLM/capsules-plugin v0.1.7
+-lexe-wallet Mesh-LLM/lexe-wallet-plugin 9f830c1...
++lexe-wallet Mesh-LLM/lexe-wallet-plugin <new full SHA>
 ```
 
-The lab host build is a lab build, not a release: mesh-llm main at the `mesh-llm` pin plus the open PRs
-pinned as `mesh-llm-pr-<N>` (number and head SHA). When a PR merges, rebuild on the main commit that contains it,
-replace the `mesh-llm` SHA with that commit and delete the PR's line.
+The lab build is a lab build, not a release: when a pull request that a `pay-lightning-pr-*` row names merges, rebuild the payment tree on the main commit
+that contains it and delete the row. The `mesh-llm-pr-<N>` rows are retired: the lab branch squashes the open PRs onto main and names each in its commit
+message, so a run carries them without a row.

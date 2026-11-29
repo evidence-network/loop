@@ -180,7 +180,7 @@ def scrub_day(reports, day_dir, left_dir, period=layout.Daily):
                 "questions": {s: question(node_dir, s, answered) for s in layout.STEMS},
             })
         return {"date": date, "run": "settled", "missed_reason": None,
-                "versions_lock_sha256": run["versions_lock_sha256"], "reporter_key_id": run["reporter"]["key_id"],
+                "versions_lock_sha256": run.get("versions_lock_sha256"), "reporter_key_id": run["reporter"]["key_id"],
                 "listed": len(run["asked"]), "nodes": nodes}
     if (day_dir / "MISSED").is_file():
         return {"date": date, "run": "missed",

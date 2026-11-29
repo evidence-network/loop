@@ -1195,8 +1195,11 @@ class Step06SettleTest(unittest.TestCase):
         self.assertEqual((doc["population"], doc["kind"], doc["rail"]), ("demo", "live", None))
         self.assertEqual(doc["window"], {"from": "2026-10-30T17:58:00Z"})
         pins = finding.pins()
-        self.assertEqual(pins["demo-capsules"][1], "251f6eb25322d636df178db6b69b52d928e33514")
-        self.assertEqual(pins["demo-mesh-llm"], ("ethanyzhang/mesh-llm", "3f8da458b0228bb70df136cf424803ce59747e3f"))
+        # The demo build is the lab build: both rows name a commit (the capsules plugin's and the lab branch's, each a recorded
+        # exception to floating while capsules main and a lab branch without #3066 fail steps 06 and 12; see versions.lock).
+        self.assertEqual((pins["demo-capsules"][0], pins["demo-mesh-llm"][0]), ("Mesh-LLM/capsules-plugin", "ethanyzhang/mesh-llm"))
+        self.assertRegex(pins["demo-capsules"][1], r"^[0-9a-f]{40}\Z")
+        self.assertRegex(pins["demo-mesh-llm"][1], r"^[0-9a-f]{40}\Z")
 
     def test_a_named_live_kind_population_takes_the_live_path(self):
         lab = Path(self.tmp.name) / "lab"

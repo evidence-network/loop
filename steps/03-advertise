@@ -478,9 +478,9 @@ def main(argv=None):
     pinned, gaps = [], []
     if signed:  # the Goose rehearsal: the commitments are the node's, so the finding pins goose-g1 and names the revision
         pinned = ["goose-g1"]
-        if goose.get("rev") != finding.pins()["goose-g1"][1]:
+        if goose.get("rev") != finding.need("goose-g1")[1]:
             gaps.append({"what": "goose-g1", "why": f"installed {goose.get('rev')}, versions.lock pins "
-                         f"{finding.pins()['goose-g1'][1]}",
+                         f"{finding.need('goose-g1')[1]}",
                          "issue": "none: steps/goose.setup.sh has not installed the pin"})
     with tempfile.TemporaryDirectory() as tmp:
         carrier = Path(tmp) / "carrier"

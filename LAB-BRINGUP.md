@@ -59,23 +59,34 @@ port is taken, choose another `LAB_PORT_BASE` and use it for every command.
 
 ## 1. Prerequisites
 
-### The build, already on the host
+### The build, on the host
 
-The lab host build and the capsules plugin are built already. This runbook
-uses them; it builds nothing. They must be at the [`versions.lock`](versions.lock)
-pins:
+The lab host build and the capsules plugin are what `versions.lock` resolves to when the run starts, not a fixed pin (VERSIONS.md):
 
-- `mesh-llm`: the lab host build, a lab build and not a release: mesh-llm main at the `mesh-llm` pin plus each open PR
-  pinned as `mesh-llm-pr-<N>` (each squashed to one commit whose message carries the PR's head SHA, or merged as is);
-- `capsules`: the capsules plugin at the `capsules` pin;
-- `pay-lightning` and `lexe-wallet` (when the lock pins them): the payment plugin (`pay-lightning`, the ln-payments-plugin
-  main commit, with every `pay-lightning-pr-*` pin merged on it) and the wallet plugin it binds. A host build after mesh-llm#2654
-  has no payments of its own, so every node that pays or is paid needs both installed before it starts; set
-  `LAB_PAY_PLUGIN=pay-lightning`.
+- `mesh-llm`: the newest `lab/asg-YYYY-MM-DD` branch of `ethanyzhang/mesh-llm`, which the daily asg-lab-rebuild pushes (mesh-llm main plus the
+  open PRs the lab needs, each squashed to one commit whose message carries the PR's head SHA);
+- `capsules`: `Mesh-LLM/capsules-plugin` main;
+- `pay-lightning`: `Mesh-LLM/ln-payments-plugin` main, with every `pay-lightning-pr-*` pin (fixed: each is an unmerged PR) merged on it, and
+  `lexe-wallet` (fixed), the wallet plugin it binds. A host build after mesh-llm#2654 has no payments of its own, so every node that pays or
+  is paid needs both installed before it starts; set `LAB_PAY_PLUGIN=pay-lightning`.
+
+`lab/lab.sh stage` builds the first two from source at the resolved commits and stages them. On the host that will run the nodes (or the build
+host, then copied with its marker intact):
 
 ```sh
-grep -E '^(mesh-llm|mesh-llm-pr-[0-9]+|capsules|pay-lightning|pay-lightning-pr-[0-9-]+|lexe-wallet) ' versions.lock
+export LAB_STAGE_DIR=/path/with/30GB/free      # staged builds and their source trees; nothing outside it is written
+eval "$(lab/lab.sh stage)"                      # prints the export lines below, builds only when the staged dir is absent
 ```
+
+It needs `just`, `cargo` and `pnpm`; fetches the two commits (a snapshot of the whole run, resolved once: `LOOP_DEPS`, or `$LAB_DIR/deps.json`
+when none was set); builds as asg-lab-rebuild does (release builds, 4 jobs, nice and ionice); stages `mesh-llm`, `native-runtimes/`, `capsules` and
+the plugin archive into `$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>` with a marker (`.asg-lab-rebuild`, the sha256 of every file) and a
+**build stamp** next to each binary: `mesh-llm.commit` and `capsules.commit`, each one line holding the full commit the binary was built from. A
+staged dir that exists is verified against its marker and reused, never written into. It starts, stops and installs into no node. The payment
+plugin has no stage command yet: whoever builds that tree writes `PAY_LIGHTNING_BIN.commit` the same way.
+
+Rolling the nodes onto the staged build is the lab roll: stop the nodes, point `MESH_LLM_BIN` and the rest at the staged files, start them, restore each
+node's pay-lightning policy, and finish with `bin/asg-live-env repoint` (asg-agent-team-ethan). `check` and `running` then prove it.
 
 Tell `lab.sh` where they are:
 
@@ -99,40 +110,27 @@ export LAB_OPERATOR=<your GitHub handle>       # without @; goes into each nodes
 lab/lab.sh check
 ```
 
-It reads the pins from `versions.lock` and checks, with git:
+It resolves versions.lock's floating rows (once; `LOOP_DEPS`) and checks, with git and the stamps:
 
-- the mesh-llm tree contains the `mesh-llm` pin
-  (`git merge-base --is-ancestor <pin> HEAD`) and every `mesh-llm-pr-<N>` pin (as an ancestor, or as the head
-  named in the message of a squash commit above the `mesh-llm` pin),
-  and has no uncommitted changes to tracked files;
-- when the lock pins `pay-lightning`, the pay-lightning tree contains it and every `pay-lightning-pr-*` pin (a PR merged as one commit counts when its head is in a commit message above the base);
-- the capsules tree is exactly at the `capsules` pin (`git rev-parse HEAD`),
-  with no uncommitted changes;
+- the mesh-llm tree is **at** the newest lab branch's head (`git rev-parse HEAD` equals the resolved commit), the binary's stamp
+  (`$MESH_LLM_BIN.commit`) names that commit, and the tree has no uncommitted changes to tracked files;
+- the capsules tree is at the resolved `capsules` commit, with no uncommitted changes, and `$CAPSULES_BIN.commit` names it;
+- when the lock names `pay-lightning`, the pay-lightning tree contains the resolved main and every `pay-lightning-pr-*` pin (a PR merged as one
+  commit counts when its head is in a commit message above the base), and `$PAY_LIGHTNING_BIN.commit` exists;
+- a fixed row (a tag or SHA, as a test lock or a pin) is checked as before: a tag resolves in its tree, a `mesh-llm` SHA is contained in the tree.
 
-A `capsules` pin that is a tag (such as `v0.1.5`) is resolved to its
-commit in the capsules tree (`git rev-parse <tag>^{commit}`, after
-`git fetch --tags` if the tree does not have the tag yet), and HEAD must be
-that commit; a full-SHA pin is compared as it is. `check` then records
-both trees' HEADs, the capsules pin and its commit, both binaries' sha256
-and `mesh-llm --version` in `$LAB_DIR/build.json`. It writes
-`build.json` on every outcome: when anything fails (a pin missing from a
+A missing stamp, or one that names another commit, fails naming the binary and both commits: git proves what a tree is at, not what a binary
+was built from, and the stamp is what ties the binary to the resolved build. `check` records the trees' HEADs, the capsules pin and its
+commit, both binaries' sha256 and `mesh-llm --version` in `$LAB_DIR/build.json`. It writes
+`build.json` on every outcome: when anything fails (a commit missing from a
 tree, an unset path, a binary that is not there), `build.json` reads
 `"ok": false` with each reason in `failures`, and `check` exits 1 naming
-each one. git proves what a tree is at, not what a binary was built from:
-compare the two sha256 lines it prints with the ones your build recorded
-when it was made. If they differ, or `check` exits 1, stop here and report
-what it printed; do not start nodes on a build the lock does not name.
+each one. If `check` exits 1, stop here and report
+what it printed; do not start nodes on a build the run did not resolve. `running` then proves every node runs those bytes (sha256 of
+`/proc/<pid>/exe`), so a node still on yesterday's build fails there, naming it.
 
-Two cases that look like failures but are not:
-
-- The mesh-llm tree is a local merge of the two pins (its HEAD is neither
-  pin): that passes, because the check is containment, not equality.
-- The capsules tree sits at a commit before the pin tag, and the tag adds
-  only files that are not built (a changelog, install notes): compare with
-  `git diff --stat HEAD <tag>`. If nothing built differs, `git checkout
-  <tag>` in that tree, then run `check` again; the plugin binary does not
-  need rebuilding. If anything built differs, stop: the binary is not the
-  pinned plugin.
+A case that looks like a failure but is not: a fixed `mesh-llm` row (not the floating one) is checked by containment, so a tree that is a local merge of the
+pins passes; the floating lab build is checked by equality, because the branch head is the build.
 
 Point `MESH_LLM_SRC` and `CAPSULES_SRC` at the source trees the binaries
 were built from, not at a build manifest or a release bundle: `check` reads

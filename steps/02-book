@@ -111,6 +111,10 @@ def driver():
     else:
         tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache" / "evidence-network-loop"))
         p = tools / "02-book" / "bin" / "loop-step02-book"
+        if p.is_file() and not finding.driver_current(p, "evidencebook", "checkpointed-local-log"):
+            print(f"02-book: {p} was not built at this run's evidencebook and checkpointed-local-log commits "
+                  "(steps/02-book.setup.sh): not used", file=sys.stderr)
+            return None
     return p if p.is_file() and os.access(p, os.X_OK) else None
 
 
@@ -220,24 +224,28 @@ def capsulectl():
     plugins = Path(os.environ.get("CAPSULECTL_PLUGIN_ROOTS") or cap.parent)
     missing = []
     for name, binary in (("capsulectl", cap), ("capsulectl-book", plugins / "capsulectl-book")):
-        # The stamp names the full tag (capsulectl/v0.1.1); the plugin reports it without the prefix, as the release does.
-        want = finding.pins()[name][1] if name == "capsulectl" else finding.pins()[name][1].rsplit("/", 1)[-1]
+        # Both come from one evidencebook commit, which the stamp steps/12-join.setup.sh writes beside the core names.
+        want = finding.need(name)[1]
         if not (binary.is_file() and os.access(binary, os.X_OK)):
             missing.append({"what": name, "why": f"{binary} is not installed", "issue": LIVE_SETUP})
             continue
-        got = built_from(binary) if name == "capsulectl" else \
-            (subprocess.run([str(binary), "--version"], capture_output=True, text=True).stdout.split()
-             + ["", "unreadable"])[1]
+        got = built_from(cap)
+        if got == want and name == "capsulectl-book":
+            # The stamp sits beside the core; CAPSULECTL_PLUGIN_ROOTS may name another directory, so the plugin's own binary says what
+            # it is: its --version carries the version setup injected (a release's, or v0.0.0-main.<12 hex of the commit>).
+            version = finding.dep_version(want)
+            out = subprocess.run([str(binary), "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.split()
+            got = want if len(out) > 1 and out[1] == version else f"{out[1] if len(out) > 1 else 'unreadable'} (plugin --version)"
         if got != want:
-            missing.append({"what": name, "why": f"installed {got}, versions.lock pins {want}", "issue": LIVE_SETUP})
+            missing.append({"what": name, "why": f"installed {got}, the run resolved {want}", "issue": LIVE_SETUP})
     return cap, missing
 
 
 def built_from(core):
-    """The evidencebook tag the capsulectl core was built from, per the stamp steps/12-join.setup.sh writes.
+    """The evidencebook commit the capsulectl core and the book plugin were built from, per the stamp steps/12-join.setup.sh writes.
 
     The core reports its own (capsule-cli) version; the stamp names the tag whose
-    capsulectl/go.mod chose it: `<repository> <tag> <commit>`.
+    capsulectl/go.mod chose it: `<repository> <commit> <commit> capsule-cli <commit>`.
     """
     try:
         return (core.parent / "capsulectl.built-from").read_text().split()[1]
@@ -971,7 +979,7 @@ def main_goose(pop, out, started):
                              pinned=GOOSE_PINNED, proof=[], detail=f"not checked: {why}", started=started,
                              not_checked=[{"what": "the Goose node's book bundle and its witness receipt", "why": why,
                                            "issue": "evidence-network/loop: steps/02-book.setup.sh and steps/12-join.setup.sh"}])
-    want = finding.pins()["goose-g1"][1]
+    want = finding.need("goose-g1")[1]
     if pop["goose"]["rev"] != want:  # the bundle came from another checkout than the pin
         why = f"installed goose-g1 {pop['goose']['rev']}, versions.lock pins {want}"
         return finding.write(out, result="NOT_CHECKED", population=population, asserts=GOOSE_ASSERTS,

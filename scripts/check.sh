@@ -59,6 +59,16 @@ tools=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}
 export LOOP_TOOLS=$tools
 mkdir -p "$tools/capsule-cli" "$tmp/no-tools" "$tmp/commitments-tools"
 ln -s "$tools/capsule-cli" "$tmp/commitments-tools/capsule-cli"
+# Two dependency snapshots (scripts/resolve_deps.py): the unit tests run on made-up commits (scripts/test_deps.py: no network, no dependence on
+# what a repository's main is today), and every job that builds a tool (commitments, the site job's setups, --full) resolves the real one once,
+# before its first setup, and tests against the tools it built.
+test_deps="$tmp/test-deps.json"
+python3 -B scripts/test_deps.py --out "$test_deps" > /dev/null
+export LOOP_DEPS="$test_deps"
+real_deps=""
+resolve_real() {
+  [ -n "$real_deps" ] || { real_deps="$tmp/real-deps.json"; python3 -B scripts/resolve_deps.py --out "$real_deps" > /dev/null || exit 1; }
+}
 bare() { LOOP_TOOLS="$tmp/no-tools" "$@"; }
 
 step "nodes (nodes.yml)"
@@ -108,6 +118,8 @@ else
 fi
 
 step "commitments (commitments.yml)"
+resolve_real
+export LOOP_DEPS="$real_deps"
 LOOP_TOOLS="$tmp/commitments-tools" steps/03-advertise.setup.sh
 # commitments.yml's four modules, one process per module, in parallel (scripts/unittest_parallel.py).
 LOOP_TOOLS="$tmp/commitments-tools" python3 -B scripts/unittest_parallel.py modules tests.test_step03_advertise tests.test_nostr_carrier tests.test_commitment1 tests.test_staple_verify
@@ -117,12 +129,15 @@ grep -q '"result": "PASS"' "$tmp/commitments/03-advertise/finding.json"
 python3 -B scripts/check_commitment.py nodes/commitments
 python3 -B scripts/check_binding.py bindings
 python3 -B scripts/check_revocations.py nodes/revocations
+export LOOP_DEPS="$test_deps"
 
 # The site job's step setups and its stage 1 rehearsal run depend on nothing the unit tests do, so they start now and
 # run beside them; the site step below waits for them and prints their output. As in stats.yml, a failing setup or a
 # loop.sh that exits non-zero is a warning, not a failure: the site is built from whatever the run wrote.
 cp -R findings "$tmp/findings"
+resolve_real
 (
+  export LOOP_DEPS="$real_deps"
   for s in steps/*.setup.sh; do
     [ -e "$s" ] || continue
     bash "$s" || echo "warning: $s exited $?"
@@ -193,7 +208,9 @@ fi
 
 # loop.yml's loop job, as the nightly run does it: a setup that fails fails the check, and a missing tool fails a
 # step test instead of skipping it.
-step "loop (loop.yml): each step's pins"
+step "loop (loop.yml): the floating dependencies, resolved once, and each step's tools built at them"
+resolve_real
+export LOOP_DEPS="$real_deps"
 for s in steps/*.setup.sh; do
   [ -e "$s" ] || continue
   echo "-- $s"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install the offline ledger check steps 04, 05, 07, 08 and 09 share (loop#276, loop#288): steps/ledger-check.d built --locked against the
-# checkpointed-local-log version versions.lock pins (0.5.0; the log the capsules plugin signed its ledger checkpoints with was 0.3.1
-# at v0.1.8 and is 0.4.0 at v0.1.17, see steps/ledger-check.d/Cargo.toml).
+# Install the offline ledger check steps 04, 05, 07, 08 and 09 share (loop#276, loop#288): steps/ledger-check.d built against
+# checkpointed-local-log's main checkout at the commit the run resolved (versions.lock's checkpointed-local-log row floats on main;
+# the log the capsules plugin signed its ledger checkpoints with is whichever version the plugin at the run's commit builds with).
 #
 #   steps/ledger-check.setup.sh
 #
@@ -13,18 +13,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CRATE="$ROOT/steps/ledger-check.d"
 TOOLS="${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/ledger-check"
 
-cll=$(awk '$1 == "checkpointed-local-log" { print $3 }' "$ROOT/versions.lock")
-case "$cll" in
-  "crates/checkpointed-local-log-v"*) want=${cll#crates/checkpointed-local-log-v} ;;
-  *) echo "ledger-check.setup: versions.lock checkpointed-local-log is '$cll', not a crates/checkpointed-local-log-v<version> tag" >&2; exit 1 ;;
-esac
-got=$(awk '$0 == "name = \"checkpointed-local-log\"" { want = 1; next } want && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' "$CRATE/Cargo.lock")
-if [ "$want" != "$got" ]; then
-  echo "ledger-check.setup: Cargo.lock has checkpointed-local-log '$got', versions.lock pins $want" >&2
-  exit 1
-fi
+# shellcheck source=steps/deps.sh
+. "$ROOT/steps/deps.sh"
 command -v cargo >/dev/null || { echo "ledger-check.setup: cargo is not installed" >&2; exit 1; }
 # shellcheck source=steps/cargo-build-cached.sh
 . "$ROOT/steps/cargo-build-cached.sh"
-cargo_build_cached "$CRATE" "$TOOLS" loop-ledger-check
-echo "ledger-check.setup: installed $TOOLS/bin/loop-ledger-check (checkpointed-local-log $got)"
+RUST_CRATES="checkpointed-local-log:checkpointed-local-log:rust/checkpointed-local-log" RUST_REQUIRE="checkpointed-local-log" \
+  build_rust_driver "$CRATE" "$TOOLS" loop-ledger-check
+echo "ledger-check.setup: installed $TOOLS/bin/loop-ledger-check (crates built: $(tr -d '\n ' < "$TOOLS/bin/loop-ledger-check.deps.json"))"

@@ -68,12 +68,10 @@ def run_step(population, out, env=None):
 
 
 def pinned_evidencebook_version():
-    """The evidencebook crate version versions.lock pins (crates/evidencebook-v<version>): the drivers name it in verify.json."""
-    for line in (Path(__file__).resolve().parent.parent / "versions.lock").read_text().splitlines():
-        parts = line.split()
-        if parts[:1] == ["evidencebook"]:
-            return parts[2].removeprefix("crates/evidencebook-v")
-    raise AssertionError("versions.lock has no evidencebook pin")
+    """The evidencebook commit the run resolved (versions.lock's evidencebook row floats on main): the drivers name it in verify.json."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "steps"))
+    import finding
+    return finding.need("evidencebook")[1]
 
 
 class Step05ExchangePairingTest(unittest.TestCase):

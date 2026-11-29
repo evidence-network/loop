@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# join.sh: join the evidence network with one command, on the pinned release.
+# join.sh: join the evidence network with one command, on the latest published release.
 #
 #   ./join.sh --name NAME --node-key NODE.pem --controller-key CONTROLLER.pem --out DIR
 #             [--controller-class operator_key] [--policy POLICY.json]
@@ -27,12 +27,13 @@
 # unchecked, unbound and unshared. join.sh checks nothing itself: the loop's
 # step 12 (steps/12-join) verifies DIR.
 #
-# Needs: capsulectl and capsulectl-book at the versions.lock pins (run
-# steps/12-join.setup.sh), openssl 3, python3. CAPSULECTL names the core
-# binary and CAPSULECTL_PLUGIN_ROOTS the directory holding capsulectl-book;
-# both default to the setup script's install directory. Keys are Ed25519
-# PKCS#8 PEM. Profiles and the book live under --home (default
-# ~/.local/share/evidence-network/NAME), never in your own capsulectl config.
+# Needs: capsulectl and capsulectl-book, the latest released binaries (run
+# scripts/get_release_tools.py; JOIN-LAB.md), openssl 3 and python3.
+# CAPSULECTL names the core binary and CAPSULECTL_PLUGIN_ROOTS the directory
+# holding capsulectl-book; both default to where get_release_tools.py installs
+# them. Keys are Ed25519 PKCS#8 PEM. Profiles and the book live under --home
+# (default ~/.local/share/evidence-network/NAME), never in your own capsulectl
+# config.
 #
 # The books the node serves are found with the CLI: every profile that
 # `capsulectl profile list` names under --home's config (XDG_CONFIG_HOME=

@@ -653,8 +653,11 @@ def report(run, out, population, pop, population_dir, proof, tmp, page=None):
     book.disclose(built["page_seal"]["record_id"], seal)
     answer = book.check_page(page)
     verdict = judge10.verify_bundle(capsulectl, seal, tmp)
-    rebuilt = [Path(tmp) / f"rebuild-{i}.html" for i in (1, 2)]
+    # The page names the file it re-checks (`capsulectl verify --bundle report.html`, evidencebook#1161: the builder's verifierHint is the
+    # output's base name), so each rebuild goes under the same base name as the sealed page, in a directory of its own.
+    rebuilt = [Path(tmp) / f"rebuild-{i}" / page.name for i in (1, 2)]
     for r in rebuilt:
+        r.parent.mkdir()
         book.rebuild(bundle, r)
     report_json = {"figures": figures,
                    "report_html_sha256": finding.sha256(page), "report_html_bytes": page.stat().st_size,

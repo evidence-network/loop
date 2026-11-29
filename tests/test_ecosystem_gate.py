@@ -1,5 +1,7 @@
 """The ecosystem gate: a step that was PASS may not go red on a pin bump (loop#149)."""
 import json
+import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -8,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "steps"))
+import test_deps  # noqa: E402
+test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 import ecosystem_gate as gate  # noqa: E402
 import finding  # noqa: E402
 
@@ -41,7 +45,9 @@ class GateTest(unittest.TestCase):
             if result == "NOT_CHECKED":
                 kw["not_checked"] = [{"what": "w", "why": "y", "issue": "o/r#1"}]
             finding.write(d, result=result, population=population, asserts="a fact holds",
-                          pinned=["capsulectl"], detail=detail, started=finding.now(), **kw)
+                          pinned=["capsulectl", "reporter"], detail=detail, started=finding.now(), **kw)
+        # The run's dependency snapshot travels with its findings (loop.sh, scripts/live_daily.sh); a baseline records it.
+        shutil.copy(os.environ["LOOP_DEPS"], out / finding.DEPS_FILE)
         return out
 
     def update(self, name, results, eco="mesh", population="live"):
@@ -118,12 +124,25 @@ class GateTest(unittest.TestCase):
         self.update("a", {"01": "PASS"})
         f = self.dir / "findings" / "a" / "01-step" / "finding.json"
         r = json.loads(f.read_text())
-        r["pinned"]["capsulectl"]["ref"] = "v0.0.1"
+        r["pinned"]["reporter"]["ref"] = "v0.0.1"
         f.write_text(json.dumps(r, indent=2, sort_keys=True) + "\n")
         doc = json.loads(self.baseline.read_text())
         doc["ecosystems"]["mesh"]["steps"]["01"]["finding_sha256"] = finding.sha256(f)
         gate.write(self.baseline, doc)
-        self.assertEqual(gate.cmd_verify(self.baseline), ["mesh 01-step: pinned capsulectl is not the versions.lock entry"])
+        self.assertEqual(gate.cmd_verify(self.baseline), ["mesh 01-step: pinned reporter is not the versions.lock entry"])
+
+    def test_verify_refuses_a_floating_row_that_is_not_the_commit_its_run_resolved(self):
+        self.update("a", {"01": "PASS"})
+        f = self.dir / "findings" / "a" / "01-step" / "finding.json"
+        r = json.loads(f.read_text())
+        r["pinned"]["capsulectl"]["ref"] = "f" * 40
+        f.write_text(json.dumps(r, indent=2, sort_keys=True) + "\n")
+        doc = json.loads(self.baseline.read_text())
+        doc["ecosystems"]["mesh"]["steps"]["01"]["finding_sha256"] = finding.sha256(f)
+        gate.write(self.baseline, doc)
+        errs = gate.cmd_verify(self.baseline)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("not the commit the run's deps.json resolved", errs[0])
 
     def test_verify_refuses_an_aliased_findings_path(self):
         self.update("a", {"01": "PASS"})
@@ -215,18 +234,24 @@ class GateTest(unittest.TestCase):
     def test_verify_refuses_a_baseline_recording_other_pins(self):
         self.update("a", {"01": "PASS"})
         doc = json.loads(self.baseline.read_text())
-        doc["ecosystems"]["mesh"]["pins"]["capsulectl"] = "x y"
+        doc["ecosystems"]["mesh"]["pins"]["reporter"] = "x y"  # a fixed row; a floating one moves by design
         gate.write(self.baseline, doc)
         self.assertEqual(len(gate.cmd_verify(self.baseline)), 1)
 
     def test_a_goose_only_pin_moves_no_mesh_baseline(self):
         lock = self.dir / "versions.lock"
-        lock.write_text(LOCK.read_text() + "goose-g1 action-state-group/evidencebook 0123456789abcdef\n")
-        self.assertNotIn("goose-g1", gate.lock_pins(lock, eco="mesh"))
-        self.assertIn("goose-g1", gate.lock_pins(lock, eco="goose"))
-        # the capsule-engine pin is built only for the Goose node: the repository's own lock gives mesh none of it
-        self.assertNotIn("capsule-engine", gate.lock_pins(eco="mesh"))
-        self.assertIn("capsule-engine", gate.lock_pins(eco="goose"))
+        # The repository's own goose-g1 and capsule-engine rows float now, and a floating row is no pin: these pins are fixed ones.
+        lock.write_text(LOCK.read_text() + "goose-g1x action-state-group/evidencebook 0123456789abcdef\n")
+        saved = dict(gate.PIN_OWNER)
+        gate.PIN_OWNER["goose-g1x"] = "goose"
+        try:
+            self.assertNotIn("goose-g1x", gate.lock_pins(lock, eco="mesh"))
+            self.assertIn("goose-g1x", gate.lock_pins(lock, eco="goose"))
+        finally:
+            gate.PIN_OWNER.clear(); gate.PIN_OWNER.update(saved)
+        # a floating row is no pin at all: it moves every run, and the commits a baseline run resolved are its `dependencies`
+        self.assertNotIn("capsule-engine", gate.lock_pins(eco="goose"))
+        self.assertNotIn("capsulectl", gate.lock_pins(eco="mesh"))
         # a mesh baseline recorded before the pin was owned by Goose still verifies after the pin moves
         self.update("a", {"01": "PASS"})
         doc = json.loads(self.baseline.read_text())
@@ -240,6 +265,30 @@ class GateTest(unittest.TestCase):
         del doc2["ecosystems"]["mesh"]["pins"]["goose-g1"]
         gate.write(new, doc2)
         self.assertEqual(gate.cmd_check(self.baseline, new), [])
+
+    def test_a_baseline_records_the_commits_its_run_resolved_and_verify_checks_them(self):
+        self.update("a", {"01": "PASS"})
+        doc = json.loads(self.baseline.read_text())
+        deps = doc["ecosystems"]["mesh"]["dependencies"]
+        self.assertTrue(any(d["name"] == "capsulectl" and len(d["sha"]) == 40 for d in deps))
+        self.assertEqual(gate.cmd_verify(self.baseline), [])
+        doc["ecosystems"]["mesh"]["dependencies"][0]["sha"] = "f" * 40  # attribution edited by hand
+        gate.write(self.baseline, doc)
+        self.assertEqual(len(gate.cmd_verify(self.baseline)), 1)
+
+    def test_update_refuses_findings_with_no_dependency_snapshot(self):
+        out = self.run_dir("a", {"01": "PASS"})
+        (out / finding.DEPS_FILE).unlink()
+        errs = gate.cmd_update("mesh", out, self.baseline)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("deps.json", errs[0])
+
+    def test_a_floating_row_that_moved_since_the_baseline_is_not_a_moved_pin(self):
+        self.update("a", {"01": "PASS"})
+        doc = json.loads(self.baseline.read_text())
+        doc["ecosystems"]["mesh"]["pins"]["capsulectl"] = "action-state-group/evidencebook capsulectl/v0.1.1"  # a tag era
+        gate.write(self.baseline, doc)
+        self.assertEqual(gate.cmd_verify(self.baseline), [])
 
     def test_pin_comments_are_not_pins(self):
         other = self.dir / "versions.lock"

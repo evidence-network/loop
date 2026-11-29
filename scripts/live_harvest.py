@@ -16,7 +16,7 @@ origin/main, so the clone is left as it is). In order:
      as well; it is unpacked, checked and committed beside the Mesh findings (no baseline moves for it). Its proof bytes
      are a second asset of the same release, <date>-live.tgz (steps/finding.py wants the asset named for the directory)
   4. a branch live-harvest/NAME from origin/main takes findings/NAME holding only each step's finding.json (its proof is
-     named there by sha256), run.json, index.md and proof-archive.json (the release asset and its digest), and the
+     named there by sha256), run.json, deps.json, index.md and proof-archive.json (the release asset and its digest), and the
      privacy checks run again over exactly what is committed
   5. ecosystem_gate.py update moves baseline/live.json only if the run passes it, and only if the run paid its exchange;
      a regression, or a refused payment, commits the findings and leaves the baseline untouched
@@ -122,14 +122,15 @@ STEP_DIR = re.compile(r"\d{2}-[a-z][a-z0-9-]*")
 
 
 def allowed_member(member, prefix):
-    """prefix itself, prefix/run.json, prefix/index.md, or anything inside prefix/<NN-step>/ the scans read."""
+    """prefix itself, prefix/run.json, prefix/index.md, prefix/deps.json (the run's dependency snapshot: the commits it built
+    from, which the baseline and every finding's pinned entries are checked against), or anything inside prefix/<NN-step>/ the scans read."""
     if member == prefix:
         return True
     parts = Path(member).parts
     if ".." in parts or not member.startswith(prefix + "/") or SKIPPED_BY_SCANS.intersection(parts):
         return False
     rest = parts[len(Path(prefix).parts):]
-    return bool(rest) and (rest in (("run.json",), ("index.md",)) or STEP_DIR.fullmatch(rest[0]) is not None)
+    return bool(rest) and (rest in (("run.json",), ("index.md",), ("deps.json",)) or STEP_DIR.fullmatch(rest[0]) is not None)
 
 
 SAFE_COMPONENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -237,7 +238,7 @@ def slim(full, dest, name, url, digest, record=None):
             raise Refuse(6, f"{step.name} has no finding.json")
         (dest / step.name).mkdir()
         shutil.copy2(step / "finding.json", dest / step.name / "finding.json")
-    for extra in ("run.json", "index.md"):
+    for extra in ("run.json", "index.md", "deps.json"):
         if (full / extra).is_file():
             shutil.copy2(full / extra, dest / extra)
     if record is not None and (dest / "run.json").is_file():

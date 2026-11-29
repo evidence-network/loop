@@ -1,28 +1,135 @@
 {
   "ecosystems": {
     "mesh": {
-      "findings": "findings/2026-11-29-live-2",
+      "dependencies": [
+        {
+          "name": "mesh-llm",
+          "repository": "ethanyzhang/mesh-llm",
+          "sha": "3f8da458b0228bb70df136cf424803ce59747e3f"
+        },
+        {
+          "name": "pay-lightning",
+          "repository": "Mesh-LLM/ln-payments-plugin",
+          "sha": "14a5f977cc713f2ab3f1876b9286477524c71a33"
+        },
+        {
+          "name": "pay-lightning-pr-11",
+          "repository": "Mesh-LLM/ln-payments-plugin",
+          "sha": "8ff201b5ece2dd65a2c3cc579adc208ea4ace74d"
+        },
+        {
+          "name": "pay-lightning-pr-18-19",
+          "repository": "ethanyzhang/ln-payments-plugin",
+          "sha": "3ab65a2ae730aa4392b72014bd485e9184d2f466"
+        },
+        {
+          "name": "pay-lightning-pr-23",
+          "repository": "ethanyzhang/ln-payments-plugin",
+          "sha": "4ade61b3ed007788e9b7c48b20a6810ee1903150"
+        },
+        {
+          "name": "lexe-wallet",
+          "repository": "Mesh-LLM/lexe-wallet-plugin",
+          "sha": "9f830c181b4042a81069df50752cf19d035a5047"
+        },
+        {
+          "name": "capsules",
+          "repository": "Mesh-LLM/capsules-plugin",
+          "sha": "251f6eb25322d636df178db6b69b52d928e33514"
+        },
+        {
+          "name": "evidence-request",
+          "repository": "action-state-group/agent-action-capsule",
+          "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a"
+        },
+        {
+          "name": "capsules-evidence-request",
+          "repository": "action-state-group/agent-action-capsule",
+          "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a"
+        },
+        {
+          "name": "evidencebook-crate",
+          "repository": "action-state-group/evidencebook",
+          "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96"
+        },
+        {
+          "name": "reporter",
+          "repository": "evidence-network/loop",
+          "sha": "4d00c42c9856fc892f7309ee9b434dca1bb69202"
+        },
+        {
+          "name": "capsulectl",
+          "repository": "action-state-group/evidencebook",
+          "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96"
+        },
+        {
+          "name": "evidencebook",
+          "repository": "action-state-group/evidencebook",
+          "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96"
+        },
+        {
+          "name": "checkpointed-local-log",
+          "repository": "action-state-group/checkpointed-local-log",
+          "sha": "d47082f47605d4a17eae4a42f9e519831bc6d572"
+        },
+        {
+          "name": "aac-rust",
+          "repository": "action-state-group/agent-action-capsule",
+          "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a"
+        },
+        {
+          "name": "capsulectl-book",
+          "repository": "action-state-group/evidencebook",
+          "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96"
+        },
+        {
+          "name": "capsule-cli",
+          "repository": "action-state-group/capsule-cli",
+          "sha": "f875b34df2f53e89cd777d46ed7b461f377c04fa"
+        },
+        {
+          "name": "capsule-emit",
+          "repository": "action-state-group/capsule-emit",
+          "sha": "18059a9716fbc2e8b777da08f1d0c0448517ae7f"
+        },
+        {
+          "name": "aac-go",
+          "repository": "action-state-group/agent-action-capsule",
+          "sha": "90e227c203ac9c930e090b05b663fb5248d3c69a"
+        },
+        {
+          "name": "inference-deals",
+          "repository": "action-state-group/evidencebook-skills",
+          "sha": "f3dcedf800db610787df7898368dc4eae7fb8df8"
+        },
+        {
+          "name": "demo-mesh-llm",
+          "repository": "ethanyzhang/mesh-llm",
+          "sha": "3f8da458b0228bb70df136cf424803ce59747e3f"
+        },
+        {
+          "name": "demo-capsules",
+          "repository": "Mesh-LLM/capsules-plugin",
+          "sha": "251f6eb25322d636df178db6b69b52d928e33514"
+        },
+        {
+          "name": "goose-g1",
+          "repository": "action-state-group/evidencebook",
+          "sha": "7c518e87a99fd692d06107f4a83ca6036b357a96"
+        },
+        {
+          "name": "capsule-engine",
+          "repository": "action-state-group/capsule-engine",
+          "sha": "699d4721c111c8ce42d47d2e795951b5babc9b4b"
+        }
+      ],
+      "findings": "findings/2026-11-29-live-5",
       "pins": {
-        "aac-go": "action-state-group/agent-action-capsule go/v0.21.0",
-        "aac-rust": "action-state-group/agent-action-capsule crates/agent-action-capsule-v0.12.0",
-        "capsule-cli": "action-state-group/capsule-cli v0.1.3",
-        "capsule-emit": "action-state-group/capsule-emit python/v0.16.0",
-        "capsulectl": "action-state-group/evidencebook capsulectl/v0.1.3",
-        "capsulectl-book": "action-state-group/evidencebook capsulectl/v0.1.3",
         "capsules": "Mesh-LLM/capsules-plugin 251f6eb25322d636df178db6b69b52d928e33514",
-        "capsules-evidence-request": "action-state-group/agent-action-capsule crates/evidence-request-v0.7.0",
-        "checkpointed-local-log": "action-state-group/checkpointed-local-log crates/checkpointed-local-log-v0.6.0",
         "demo-capsules": "Mesh-LLM/capsules-plugin 251f6eb25322d636df178db6b69b52d928e33514",
         "demo-mesh-llm": "ethanyzhang/mesh-llm 3f8da458b0228bb70df136cf424803ce59747e3f",
-        "evidence-request": "action-state-group/agent-action-capsule crates/evidence-request-v0.7.0",
-        "evidencebook": "action-state-group/evidencebook crates/evidencebook-v0.0.21",
-        "evidencebook-crate": "action-state-group/evidencebook crates/evidencebook-v0.0.21",
-        "inference-deals": "action-state-group/evidencebook-skills 2bd914ef2261b60f816e84cf94b79efeefcb67bf",
         "lexe-wallet": "Mesh-LLM/lexe-wallet-plugin 9f830c181b4042a81069df50752cf19d035a5047",
-        "mesh-llm": "Mesh-LLM/mesh-llm 6d05e100b84f75a4c2fd1a9d6d7c9a2278b64a34",
-        "mesh-llm-pr-3066": "Mesh-LLM/mesh-llm 13b17716cb39176bed4d0d9bc84312edb2d82e40",
-        "mesh-llm-pr-3218": "Mesh-LLM/mesh-llm fae0d57809447f9f31e287f66a334b544b727541",
-        "pay-lightning": "Mesh-LLM/ln-payments-plugin 14a5f977cc713f2ab3f1876b9286477524c71a33",
+        "mesh-llm": "ethanyzhang/mesh-llm 3f8da458b0228bb70df136cf424803ce59747e3f",
         "pay-lightning-pr-11": "Mesh-LLM/ln-payments-plugin 8ff201b5ece2dd65a2c3cc579adc208ea4ace74d",
         "pay-lightning-pr-18-19": "ethanyzhang/ln-payments-plugin 3ab65a2ae730aa4392b72014bd485e9184d2f466",
         "pay-lightning-pr-23": "ethanyzhang/ln-payments-plugin 4ade61b3ed007788e9b7c48b20a6810ee1903150",
@@ -30,51 +137,51 @@
       },
       "steps": {
         "01": {
-          "finding_sha256": "e0cf32b5c5ab1cea9a82557c6f1e443fba32ad669b746f1f4abb95213dd1f2ba",
+          "finding_sha256": "c57ceb76890893906cfd2398a73733a47a401ef6b791da152744f1968e70c0d0",
           "result": "PASS"
         },
         "02": {
-          "finding_sha256": "d382186d0381e89d6d4eafda30d4d1161733f7f50a3de37c06c081ef621a6d2d",
+          "finding_sha256": "3c523b61eaba9fb661dc1baeed00ea3efa8a3f5f831ef14ad9e4668a074092a7",
           "result": "PASS"
         },
         "03": {
-          "finding_sha256": "8b465d8e37f3886299c1a5a9bae198b4f947f354d1c82b93e95607092d42df26",
+          "finding_sha256": "e1481a4da9af810c5bd5e9132c13cc77e976c8aa694b669774a81a7dc76c8eaf",
           "result": "PASS"
         },
         "04": {
-          "finding_sha256": "88854b800f9dd13e0443db7a93381c69ceb20631b26ba5b0a31f6b70c6a6aa72",
+          "finding_sha256": "2ed715c6a9458405ed25b22b5a2f59d34c84f3d5b231cf4f7d5a4b0b01d75818",
           "result": "PASS"
         },
         "05": {
-          "finding_sha256": "3acd6e6cec95c3b406350ee8569c28dc364aa341a606d4ffed5ffca6aa1e5d2d",
+          "finding_sha256": "51f34e183ea66fdb4f2e80d1418b7af381d8494fff529b2b61babf2b1e023532",
           "result": "PASS"
         },
         "06": {
-          "finding_sha256": "44808f79b641a53dd77c57b9548ebc58a807d43619f629d0a79105c1db88ee72",
+          "finding_sha256": "72e2a269fcf5fd5fe5f867c9e2f218c494a411c9e2bfb55665546c76a86f1b44",
           "result": "PASS"
         },
         "07": {
-          "finding_sha256": "8b1d025656e8bf8fe052438d904fb2b5f34b1fbff08d6b6208c7e5adb709ed86",
+          "finding_sha256": "7099afd6126299f6c5d3344f6f08f63346194ffac6e06b51244785c1e170cdcd",
           "result": "PASS"
         },
         "08": {
-          "finding_sha256": "a13240d7c9c2e05a6ca0f8d6af41cafdcb888391f362dc59727f2b1c9ca3cc92",
+          "finding_sha256": "7936750cf0bd42ffbea3ce84ee267286aa6e7917d29f3dbd6558913b688e71a7",
           "result": "NOT_CHECKED"
         },
         "09": {
-          "finding_sha256": "1e0a2571c35c7c05ace7b0daa747a19261ecb01cb655eb5eb20ceccccbbe6787",
+          "finding_sha256": "4a38ffc18e9287292d824a0918a27bc77fff5aec204e79fd9c678dfbfacff64b",
           "result": "PASS"
         },
         "10": {
-          "finding_sha256": "ea1abc98255b624765709234e0a6a33694a50571e933bc93bbe2122a9a421cf3",
+          "finding_sha256": "a5065329aed75af2f1a4e2ec30b53e27f5cbc72e97fb4605a263aa3ecc94f0d4",
           "result": "PASS"
         },
         "11": {
-          "finding_sha256": "feceb1e9d15e5e5e2d9a1fa86bbae486717c84576af7cb6fcfbc0b5d7cdabf88",
+          "finding_sha256": "baea231609b133c85f3223fff3f87551e2261960e2c3f99419db33e6bd0772d2",
           "result": "PASS"
         },
         "12": {
-          "finding_sha256": "c19621fbf75162054a0a416bcb85754b041a5093f124817cd751d5eb932903e4",
+          "finding_sha256": "1dad131a11cf87e397ee9fcdefb8636a39a04aadec1e09762d37e0a0fd774f33",
           "result": "PASS"
         }
       }

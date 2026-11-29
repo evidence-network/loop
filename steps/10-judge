@@ -89,14 +89,12 @@ FAILED_ISSUE = "evidence-network/loop: step 08's FAIL for the step (08-verify/ve
 GAP_ISSUE = "evidence-network/loop#157"
 BINDING = HERE / "10-judge.d" / "binding.json"
 COMPILED = "packs/inference-deals/compiled/compiled.json"
-# The pinned pack's own evaluator (loop#157): these files of evidencebook-skills at the inference-deals pin, each held to
-# its git blob id there, fetched by 10-judge.setup.sh beside the pack and never kept in this repository. EVALUATOR_REF
-# is the pin they were read at: a pin that moves must read them again (a test holds the two together).
-EVALUATOR_REF = "2bd914ef2261b60f816e84cf94b79efeefcb67bf"
-EVALUATOR = {"scripts/evaluators/inference_deals.py": "28544c16dafbf77c9743e0a0fef6728e8fb92994",
-             "scripts/capsulectl_calls.py": "32a421bf422e24d97528d839398244ca7a411e04",
-             "scripts/result_v0.py": "dcf31eaef15ea7b704d2b7546d9b50b24a96f40c",
-             "scripts/rollup.py": "ba664a49e602852951473dc56e591be11c82a46e"}
+# The pack's own evaluator (loop#157): evidencebook-skills' scripts/ at the commit the run resolved (versions.lock's inference-deals
+# row floats on main; the evaluator's helpers change with it, so the whole scripts/ tree is fetched, never a fixed list), fetched by
+# 10-judge.setup.sh beside the pack and never kept in this repository. The setup writes `.blobs` next to them, each file's git blob id
+# in the fetched commit, and the step runs a file only while its bytes are that blob: the bytes run are the bytes of the commit the
+# run recorded, whatever main holds today.
+EVALUATOR = "scripts/evaluators/inference_deals.py"
 PINNED = ["capsulectl", "capsulectl-book"]
 ASSERTS = ("a deterministic pack runs over every record of the run up to the as-of instant that step 08 "
            "reproduced; each Result it seals cites every record in the window by digest, none missing and none "
@@ -130,12 +128,11 @@ def stamp(t):
 
 
 def pin(name):
-    """(repository, ref) of a versions.lock line."""
-    for line in (ROOT / "versions.lock").read_text().splitlines():
-        f = line.split()
-        if len(f) == 3 and f[0] == name:
-            return f[1], f[2]
-    raise RuntimeError(f"versions.lock does not pin {name}")
+    """(repository, commit) of a versions.lock row, a floating one as the commit the run resolved."""
+    try:
+        return finding.need(name)
+    except KeyError:
+        raise RuntimeError(f"versions.lock does not pin {name}")
 
 
 def tools_dir():
@@ -316,46 +313,78 @@ def git_blob(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+def pack_blobs(where):
+    """{file: git blob id} that 10-judge.setup.sh recorded for the fetched pack in where/.blobs; {} when it has none."""
+    try:
+        return {f: blob for blob, f in (ln.split(None, 1) for ln in (where / ".blobs").read_text().splitlines() if ln.strip())}
+    except (OSError, ValueError):
+        return {}
+
+
+class _PackFinder:
+    """Serves the pack's top-level helper modules (scripts/*.py) from the bytes just checked, so an import inside the evaluator
+    never reads a file from disk: the bytes run are the bytes verified."""
+
+    def __init__(self, source, where):
+        self.source, self.where = source, where
+
+    def find_spec(self, name, path=None, target=None):
+        f = f"scripts/{name}.py"
+        if path is None and f in self.source:
+            import importlib.util
+            return importlib.util.spec_from_loader(name, self, origin=str(self.where / f))
+        return None
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        f = f"scripts/{module.__spec__.name}.py"
+        module.__file__ = str(self.where / f)
+        exec(compile(self.source[f], module.__file__, "exec"), module.__dict__)
+
+
 def load_evaluator():
-    """The pinned pack's own evaluator module (scripts/evaluators/inference_deals.py at the inference-deals pin), each
-    of its files held to its git blob id, or raise NotChecked."""
+    """The pack's own evaluator module (scripts/evaluators/inference_deals.py at the inference-deals commit the run resolved),
+    every file of the pack's scripts/ held to its git blob id in that commit, or raise NotChecked."""
     repo, ref = pin("inference-deals")
     where = tools_dir() / "packs" / f"inference-deals-{ref}"
-    if ref != EVALUATOR_REF:
-        raise NotChecked("the pinned pack's own evaluator", f"inference-deals is pinned at {ref}, but this step holds "
-                         f"its evaluator's files to {EVALUATOR_REF}", GAP_ISSUE)
+    blobs = pack_blobs(where)
+    if EVALUATOR not in blobs:
+        raise NotChecked("the pinned pack's own evaluator", f"{repo} {ref} {EVALUATOR} is not fetched into {where}; "
+                         "steps/10-judge.setup.sh fetches it", GAP_ISSUE)
     source = {}
-    for f, blob in EVALUATOR.items():
+    for f, blob in blobs.items():
+        if not f.startswith("scripts/") or not f.endswith(".py"):
+            continue
         try:
             data = (where / f).read_bytes()
         except OSError:
             raise NotChecked("the pinned pack's own evaluator", f"{repo} {ref} {f} is not fetched into {where}; "
                              "steps/10-judge.setup.sh fetches it", GAP_ISSUE)
         if git_blob(data) != blob:
-            raise NotChecked("the pinned pack's own evaluator", f"{where / f} is not blob {blob} of {repo} {ref}",
-                             GAP_ISSUE)
+            raise NotChecked("the pinned pack's own evaluator", f"{where / f} is not blob {blob} of {repo} {ref}", GAP_ISSUE)
         source[f] = data
-    # The bytes just checked are the bytes run: each module is compiled from them, never imported from disk (no
-    # .pyc), and its helpers are the pinned ones only while the evaluator loads (it imports them by name).
-    helpers = {Path(f).stem: f for f in EVALUATOR if not f.startswith("scripts/evaluators/")}
-    saved = {name: sys.modules.get(name) for name in helpers}
-    saved_path = list(sys.path)  # the pinned modules put their own directory on sys.path when they run
-
-    def module(name, f):
-        mod = types.ModuleType(name)
-        mod.__file__ = str(where / f)
-        sys.modules[name] = mod
-        exec(compile(source[f], str(where / f), "exec"), mod.__dict__)
-        return mod
+    # The pack's modules are the pinned ones only while the evaluator loads: any module it added to sys.modules by a name of its own
+    # scripts/ is dropped afterwards, and sys.path is put back (the pinned modules put their own directory on it).
+    own = {Path(f).stem for f in source if f.count("/") == 1}
+    saved = {name: sys.modules.get(name) for name in own}
+    saved_path = list(sys.path)
+    finder = _PackFinder(source, where)
+    sys.meta_path.insert(0, finder)
+    for name in own:
+        sys.modules.pop(name, None)
     try:
-        module("rollup", helpers["rollup"])  # result_v0 imports rollup
-        for name in ("result_v0", "capsulectl_calls"):
-            module(name, helpers[name])
-        return module("inference_deals_pinned", "scripts/evaluators/inference_deals.py")
+        mod = types.ModuleType("inference_deals_pinned")
+        mod.__file__ = str(where / EVALUATOR)
+        sys.modules["inference_deals_pinned"] = mod
+        exec(compile(source[EVALUATOR], mod.__file__, "exec"), mod.__dict__)
+        return mod
     except Exception as e:  # pinned code that does not load here (an older Python, say) is not checked, never a crash
         raise NotChecked("the pinned pack's own evaluator", f"it does not load here ({type(e).__name__}: "
                          f"{str(e)[:200]})", GAP_ISSUE)
     finally:
+        sys.meta_path.remove(finder)
         sys.path[:] = saved_path
         sys.modules.pop("inference_deals_pinned", None)
         for name, old in saved.items():

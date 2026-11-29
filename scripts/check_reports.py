@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_versions_lock  # noqa: E402
 import report_layout as layout  # noqa: E402
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -176,6 +177,38 @@ def check_node(day, node_dir):
     return errs
 
 
+def check_run_deps(day, run):
+    """Errors for RUN.json's record of what ran: `dependencies` (every dependency's name, repository and the commit or release
+    the run used) or, in a run from before floating dependencies, `versions_lock_sha256`, the digest of the lock it ran under.
+    Exactly one; a run's record is never backfilled with today's commits."""
+    deps, lock = run.get("dependencies"), run.get("versions_lock_sha256")
+    if deps is None:
+        if not (isinstance(lock, str) and HEX64.fullmatch(lock)):
+            return [f"{day}: RUN.json must carry dependencies (or, from before them, versions_lock_sha256: the 64-hex sha256 of the versions.lock it ran under)"]
+        return []
+    if "versions_lock_sha256" in run:
+        return [f"{day}: RUN.json carries both dependencies and versions_lock_sha256"]
+    if not (isinstance(deps, list) and deps):
+        return [f"{day}: RUN.json dependencies must be a non-empty list"]
+    errs, seen = [], set()
+    for d in deps:
+        if not (isinstance(d, dict) and sorted(d) == ["name", "repository", "sha"]):
+            errs.append(f"{day}: RUN.json dependencies entries are exactly name, repository, sha: {d!r}")
+            continue
+        n = d["name"]
+        if n in seen:
+            errs.append(f"{day}: RUN.json dependencies lists {n} twice")
+        seen.add(n)
+        if not (isinstance(n, str) and check_versions_lock.NAME.fullmatch(n)):
+            errs.append(f"{day}: RUN.json dependencies name {n!r} is not a lock name")
+        if not (isinstance(d["repository"], str) and check_versions_lock.REPO.fullmatch(d["repository"])):
+            errs.append(f"{day}: RUN.json dependencies {n}: repository {d['repository']!r} is not <owner>/<repo>")
+        sha = d["sha"]
+        if not (isinstance(sha, str) and check_versions_lock.check_ref(sha) is None and not check_versions_lock.is_floating(sha)):
+            errs.append(f"{day}: RUN.json dependencies {n}: {sha!r} is neither a full commit SHA nor a released version")
+    return errs
+
+
 def check_day(day_dir, period=layout.Daily):
     day = day_dir.name
     names = {p.name for p in day_dir.iterdir()}
@@ -199,9 +232,7 @@ def check_day(day_dir, period=layout.Daily):
             errs.append(f"{day}: RUN.json must say \"set\": \"ondemand\" in the on-demand set")
         elif period is not layout.OnDemand and run.get("set") == "ondemand":
             errs.append(f"{day}: RUN.json is an on-demand run's, not a {period.noun}'s")
-        lock = run.get("versions_lock_sha256")
-        if not (isinstance(lock, str) and HEX64.fullmatch(lock)):
-            errs.append(f"{day}: RUN.json versions_lock_sha256 must be the 64-hex sha256 of the versions.lock it ran under")
+        errs += check_run_deps(day, run)
     except (ValueError, KeyError, TypeError) as e:
         return [f"{day}: RUN.json unreadable ({e})"]
     if "README.md" not in names:

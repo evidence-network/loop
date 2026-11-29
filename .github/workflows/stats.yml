@@ -23,6 +23,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The tests run on made-up dependency commits (scripts/test_deps.py), never on what a repository's main is today.
+      - name: Test dependency snapshot
+        run: |
+          python3 -B scripts/test_deps.py --out "$RUNNER_TEMP/test-deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/test-deps.json" >> "$GITHUB_ENV"
       - name: Stats site tests
         run: python3 -B -m unittest discover -s tests -p test_site.py -v
       - name: Status page tests
@@ -62,7 +67,11 @@ jobs:
       # A step's FAIL or a refused finding is a red step, not a failed build, so
       # loop.sh's exit code does not stop the site. For M1 the job runs stage 1
       # itself; later it can read loop.yml's findings artifact.
-      - name: Install each step's pins
+      - name: Resolve the floating dependencies
+        run: |
+          python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
+      - name: Build each step's tools at the resolved commits
         run: |
           for s in steps/*.setup.sh; do
             [ -e "$s" ] || continue

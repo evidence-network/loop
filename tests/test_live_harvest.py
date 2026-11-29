@@ -17,6 +17,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "steps"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import test_deps  # noqa: E402
+test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 import finding  # noqa: E402
 
 COPY = ["scripts", "steps", "status", "baseline", "population", "versions.lock", "nodes", ".github"]
@@ -52,6 +55,8 @@ def write_run(out, results, plant=None):
         finding.write(d, result=result, population="live", asserts=f"stub {step}", pinned=[], proof=["proof.txt"],
                       detail="stub", not_checked=nc, started="2026-11-01T00:00:00Z")
     (out / "run.json").write_text("{}\n")
+    # The run's dependency snapshot travels with its findings (scripts/live_daily.sh): the baseline records its commits.
+    shutil.copyfile(os.environ["LOOP_DEPS"], out / finding.DEPS_FILE)
 
 
 class HarvestTest(unittest.TestCase):
@@ -132,7 +137,7 @@ class HarvestTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         files = git("ls-tree", "-r", "--name-only", f"live-harvest/{NAME}", "findings/" + NAME, cwd=self.tmp / "origin.git")
         self.assertEqual(sorted(files.splitlines()), sorted(
-            [f"findings/{NAME}/{s}/finding.json" for s in STEPS] + [f"findings/{NAME}/run.json",
+            [f"findings/{NAME}/{s}/finding.json" for s in STEPS] + [f"findings/{NAME}/run.json", f"findings/{NAME}/deps.json",
                                                                     f"findings/{NAME}/proof-archive.json"]))
         run_json = json.loads(self.show(f"findings/{NAME}/run.json"))
         self.assertEqual(run_json["exchange"]["askers"], {"lab-3": "HTTP/1.1 200 OK"})
@@ -165,7 +170,8 @@ class HarvestTest(unittest.TestCase):
         files = git("ls-tree", "-r", "--name-only", f"live-harvest/{NAME}", f"findings/goose/{GOOSE}", cwd=self.tmp / "origin.git")
         self.assertEqual(sorted(files.splitlines()), sorted(
             [f"findings/goose/{GOOSE}/{s}/finding.json" for s in ("01-seal", "06-settle", "07-ask")]
-            + [f"findings/goose/{GOOSE}/run.json", f"findings/goose/{GOOSE}/proof-archive.json"]))
+            + [f"findings/goose/{GOOSE}/run.json", f"findings/goose/{GOOSE}/deps.json",
+                f"findings/goose/{GOOSE}/proof-archive.json"]))
         # Its proof bytes are their own asset of the same release (finding.py wants the asset named for the directory),
         # and it moves no baseline entry.
         pin = json.loads(self.show(f"findings/goose/{GOOSE}/proof-archive.json"))

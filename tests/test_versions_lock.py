@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -23,6 +24,8 @@ import check_reports  # noqa: E402
 import check_versions_lock  # noqa: E402
 import daily_report  # noqa: E402
 import reporter_key  # noqa: E402
+import resolve_deps  # noqa: E402
+import test_deps  # noqa: E402
 
 SHA = "b5ed6bd8ca825e223a65adc9736fb7b422cc9e3e"
 REPORTER = {"node_id": "e" * 64, "key_id": "f" * 64}
@@ -52,8 +55,21 @@ class CheckTest(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertEqual(self.errs(lock(f"x o/r {ref}")), [])
 
+    def test_floating_refs_are_pins_only_on_a_repository_that_may_float(self):
+        for ref in ("main", "lab/asg-*", "release-*"):
+            with self.subTest(ref=ref, owner="allowed"):
+                for repo in ("action-state-group/r", "Mesh-LLM/r", "ethanyzhang/r"):
+                    self.assertEqual(self.errs(lock(f"x {repo} {ref}")), [])
+            with self.subTest(ref=ref, owner="other"):
+                errs = self.errs(lock(f"x someone-else/r {ref}"))
+                self.assertEqual(len(errs), 1)
+                self.assertIn("floats", errs[0])
+        for ref in ("*", "-*", "lab/asg-**", "lab asg*"):
+            with self.subTest(ref=ref):
+                self.assertTrue(self.errs(lock(f"x action-state-group/r {ref}")))
+
     def test_branch_names_are_refused(self):
-        for ref in ("main", "master", "HEAD", "fix/plugin-restart-mesh-snapshot", "release-0.1", "v1", "0.1", "latest"):
+        for ref in ("master", "HEAD", "fix/plugin-restart-mesh-snapshot", "release-0.1", "v1", "0.1", "latest"):
             with self.subTest(ref=ref):
                 errs = self.errs(lock(f"x o/r {ref}"))
                 self.assertEqual(len(errs), 1)
@@ -81,11 +97,11 @@ class CheckTest(unittest.TestCase):
     def test_cli_refuses_a_bad_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "versions.lock"
-            path.write_text(lock("mesh-llm Mesh-LLM/mesh-llm main"))
+            path.write_text(lock("mesh-llm someone-else/mesh-llm main"))
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 self.assertEqual(check_versions_lock.main(["check_versions_lock.py", str(path)]), 1)
-            self.assertIn("line 3: mesh-llm: main", err.getvalue())
+            self.assertIn("line 3: mesh-llm: main floats", err.getvalue())
 
     def test_bumping_a_pin_is_a_one_line_change(self):
         text = (ROOT / "versions.lock").read_text()
@@ -123,47 +139,100 @@ class ReporterNode:
         self.server.server_close()
 
 
-class ReportNamesTheLockTest(unittest.TestCase):
-    def test_the_days_run_names_the_versions_lock_digest(self):
+class ReportNamesTheRunsDependenciesTest(unittest.TestCase):
+    def run_day(self, tmp, deps):
         node = ReporterNode()
         self.addCleanup(node.close)
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            (tmp / "nodes").mkdir()
-            (tmp / "reporter.json").write_text(json.dumps(REPORTER))
-            out = tmp / "daily"
-            argv = ["daily_report.py", "run", "--date", "2026-10-27", "--console", node.url,
-                    "--nodes", str(tmp / "nodes"), "--out", str(out), "--reporter", str(tmp / "reporter.json")]
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(daily_report.main(argv), 0)
-            run = json.loads((out / "2026-10-27" / "RUN.json").read_text())
-        want = hashlib.sha256((ROOT / "versions.lock").read_bytes()).hexdigest()
-        self.assertEqual(run["versions_lock_sha256"], want)
+        (tmp / "nodes").mkdir()
+        (tmp / "reporter.json").write_text(json.dumps(REPORTER))
+        out = tmp / "daily"
+        argv = ["daily_report.py", "run", "--date", "2026-10-27", "--console", node.url,
+                "--nodes", str(tmp / "nodes"), "--out", str(out), "--reporter", str(tmp / "reporter.json")]
+        old = os.environ.get("LOOP_DEPS")
+        if deps is None:
+            os.environ.pop("LOOP_DEPS", None)
+        else:
+            os.environ["LOOP_DEPS"] = str(deps)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = daily_report.main(argv)
+        finally:
+            if old is None:
+                os.environ.pop("LOOP_DEPS", None)
+            else:
+                os.environ["LOOP_DEPS"] = old
+        return rc, out
 
-    def test_check_reports_requires_the_digest(self):
-        node = ReporterNode()
-        self.addCleanup(node.close)
+    def snapshot(self, tmp):
+        path = tmp / "deps.json"
+        resolve_deps.write_atomic(path, test_deps.snapshot(ROOT / "versions.lock"))
+        return path
+
+    def test_the_days_run_names_every_dependency_with_the_commit_it_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "nodes").mkdir()
-            (tmp / "reporter.json").write_text(json.dumps(REPORTER))
-            out = tmp / "daily"
-            argv = ["daily_report.py", "run", "--date", "2026-10-27", "--console", node.url,
-                    "--nodes", str(tmp / "nodes"), "--out", str(out), "--reporter", str(tmp / "reporter.json")]
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(daily_report.main(argv), 0)
+            deps = self.snapshot(tmp)
+            rc, out = self.run_day(tmp, deps)
+            self.assertEqual(rc, 0)
+            run = json.loads((out / "2026-10-27" / "RUN.json").read_text())
+            self.assertNotIn("versions_lock_sha256", run)
+            names = {d["name"]: d for d in run["dependencies"]}
+            snap = json.loads(deps.read_text())["dependencies"]
+            self.assertEqual(sorted(names), sorted(d["name"] for d in snap))
+            for d in snap:
+                self.assertEqual(names[d["name"]], {"name": d["name"], "repository": d["repository"], "sha": d["sha"]})
+            self.assertEqual(names["capsulectl"]["sha"], test_deps.fake_sha("action-state-group/evidencebook", "main"))  # a floating row: the resolved commit
+            self.assertEqual(names["reporter"]["sha"], "4d00c42c9856fc892f7309ee9b434dca1bb69202")  # a fixed row: its pin
             self.assertEqual(check_reports.check(out)[0], [])
+
+    def test_a_run_with_no_snapshot_is_refused_and_writes_no_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = self.run_day(Path(tmp), None)
+            self.assertNotEqual(rc, 0)
+            self.assertFalse((out / "2026-10-27" / "RUN.json").exists())
+
+    def test_check_reports_requires_a_wellformed_record_of_what_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            rc, out = self.run_day(tmp, self.snapshot(tmp))
+            self.assertEqual(rc, 0)
+            path = out / "2026-10-27" / "RUN.json"
+            good = json.loads(path.read_text())
+            dep = good["dependencies"][0]
+            cases = {
+                "no record": lambda r: r.pop("dependencies"),
+                "empty": lambda r: r.update(dependencies=[]),
+                "extra key": lambda r: r["dependencies"].__setitem__(0, {**dep, "branch": "main"}),
+                "short sha": lambda r: r["dependencies"].__setitem__(0, {**dep, "sha": dep["sha"][:12]}),
+                "a branch name": lambda r: r["dependencies"].__setitem__(0, {**dep, "sha": "main"}),
+                "repeated name": lambda r: r["dependencies"].append(dict(dep)),
+                "bad repository": lambda r: r["dependencies"].__setitem__(0, {**dep, "repository": "nope"}),
+                "both records": lambda r: r.update(versions_lock_sha256="0" * 64),
+            }
+            for what, mutate in cases.items():
+                with self.subTest(what):
+                    run = json.loads(json.dumps(good))
+                    mutate(run)
+                    path.write_text(json.dumps(run))
+                    errs = check_reports.check(out)[0]
+                    self.assertEqual(len(errs), 1, errs)
+                    self.assertIn("RUN.json", errs[0])
+
+    def test_a_run_from_before_dependencies_still_checks_with_its_lock_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            rc, out = self.run_day(tmp, self.snapshot(tmp))
             path = out / "2026-10-27" / "RUN.json"
             run = json.loads(path.read_text())
-            for bad in (None, "", "abc", run["versions_lock_sha256"].upper()):
-                if bad is None:
-                    run.pop("versions_lock_sha256")
-                else:
-                    run["versions_lock_sha256"] = bad
-                path.write_text(json.dumps(run))
-                errs = check_reports.check(out)[0]
-                self.assertEqual(len(errs), 1, (bad, errs))
-                self.assertIn("versions_lock_sha256 must be the 64-hex sha256", errs[0])
+            del run["dependencies"]
+            for bad, ok in (("a" * 64, True), ("", False), ("abc", False), ("A" * 64, False), (None, False)):
+                with self.subTest(bad=bad):
+                    r = dict(run)
+                    if bad is not None:
+                        r["versions_lock_sha256"] = bad
+                    path.write_text(json.dumps(r))
+                    errs = check_reports.check(out)[0]
+                    self.assertEqual(errs == [], ok, errs)
 
     def test_the_digest_is_of_the_lock_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

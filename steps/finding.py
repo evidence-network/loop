@@ -2,6 +2,8 @@
 """A loop step's finding: what it asserts, what it found, what it pinned, its proof.
 
 Usage: finding.py check DIR      check every <NN>-<name>/finding.json under DIR
+       finding.py pin NAME       print "<repository> <ref>" of a versions.lock row; a floating row (main) prints the
+                                 commit $LOOP_DEPS resolved it to, and is an error with no snapshot (steps/deps.sh)
 
 A findings directory may keep only its finding.json files and name its proof bytes by digest: a
 proof-archive.json beside them says where the tarball of the full directory is (a release asset) and its sha256.
@@ -17,12 +19,20 @@ Standard library only. Exit 0 = clean, 1 = refused.
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_versions_lock  # noqa: E402
+import resolve_deps  # noqa: E402
+
+# The run's dependency snapshot (scripts/resolve_deps.py): the commits its floating versions.lock rows resolved to.
+DEPS_ENV = "LOOP_DEPS"
+DEPS_FILE = "deps.json"
 RESULTS = ("PASS", "FAIL", "NOT_CHECKED")
 POPULATIONS = ("rehearsal", "live", "demo")
 STEP_DIR = re.compile(r"^(\d{2})-([a-z][a-z0-9-]*)$")
@@ -56,15 +66,109 @@ def gaps(detail):
     return GAP.findall(detail)
 
 
-def pins(path=ROOT / "versions.lock"):
-    """versions.lock as {name: (repository, ref)}."""
+class Unresolved(RuntimeError):
+    """A floating versions.lock row was needed with no run snapshot: never answered with an old pin."""
+
+
+def snapshot(path=None):
+    """{name: (repository, ref, sha)} of the run's snapshot (`path`, else $LOOP_DEPS), or None when there is none."""
+    path = path or os.environ.get(DEPS_ENV)
+    return resolve_deps.load(path) if path else None
+
+
+def pins(path=ROOT / "versions.lock", deps=None):
+    """versions.lock as {name: (repository, ref)}. A floating row (`main`) reads as its commit from the run's
+    snapshot (`deps`, else $LOOP_DEPS) and, with no snapshot, as the literal `main`; need() refuses that."""
+    snap = snapshot(deps) if deps or Path(path) == ROOT / "versions.lock" else None
     out = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            name, repo, ref = line.split()
-            out[name] = (repo, ref)
+    for name, (repo, ref) in _read_lock(path).items():
+        # A row the snapshot does not list stays floating, and need() names it when something asks for it: a snapshot made from
+        # a snapshot made from another lock lists only the tools that lock names.
+        if check_versions_lock.is_floating(ref) and snap is not None and name in snap:
+            ref = snap[name][2]
+        out[name] = (repo, ref)
     return out
+
+
+def need(name, path=ROOT / "versions.lock", deps=None):
+    """(repository, ref) of pin `name`, a floating row as the commit the run resolved it to; Unresolved when the
+    row floats and the run has no snapshot (set LOOP_DEPS by running scripts/resolve_deps.py first)."""
+    repo, ref = pins(path, deps)[name]
+    if check_versions_lock.is_floating(ref):
+        raise Unresolved(f"{name} ({repo}) floats on {ref} and no dependency snapshot is set: run scripts/resolve_deps.py "
+                         f"and export {DEPS_ENV}")
+    return repo, ref
+
+
+def read_stamp(path):
+    """{name: (repository, ref)} from a setup's built-from file (lines `<name> <repository> <ref>`): what the tool says it
+    was built from. {} when the file is absent."""
+    out = {}
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            f = line.split()
+            if len(f) >= 3:
+                out[f[0]] = (f[1], f[2])
+    except OSError:
+        pass
+    return out
+
+
+def go_binary_commit(binary, module_suffix):
+    """The 12-hex commit in the pseudo-version of the Go module (whose path ends `module_suffix`) built into `binary`
+    (go version -m), or None when it was built from a release or `go` is missing. Ties an installed verifier to the commit
+    the run resolved without trusting a stamp file."""
+    try:
+        out = subprocess.run(["go", "version", "-m", str(binary)], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) > 2 and f[0] == "mod" and f[1].endswith(module_suffix):
+            tail = f[2].rsplit("-", 1)[-1]
+            return tail if "-" in f[2] and re.fullmatch(r"[0-9a-f]{12}", tail) else None
+    return None
+
+
+def dep_version(ref):
+    """The version a tool built from `ref` reports (steps/deps.sh dep_version): a release tag's own, or v0.0.0-main.<12 hex> for a commit."""
+    return f"v0.0.0-main.{ref[:12]}" if re.fullmatch(r"[0-9a-f]{40}", str(ref)) else str(ref).rsplit("/", 1)[-1]
+
+
+def driver_current(binary, *rows):
+    """Whether the Rust driver `binary` was built at the commits of this run's snapshot: steps/deps.sh build_rust_driver writes
+    <binary>.commits (one `<row> <commit>` line per ASG crate it built from). Every `rows` entry must be in the record, and EVERY row the
+    record names must be at the snapshot's commit: a driver built when only agent-action-capsule or evidence-request had moved is not
+    today's either."""
+    got = {ln.split()[0]: ln.split()[1] for ln in _lines(str(binary) + ".commits") if len(ln.split()) == 2}
+    try:
+        return all(r in got for r in rows) and all(sha == need(row)[1] for row, sha in got.items())
+    except (Unresolved, KeyError):
+        return False
+
+
+def _lines(path):
+    try:
+        return Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
+def installed_aac_go(verifier):
+    """The full commit the installed aac-go (01-seal/bin/cross_language) says it was built from: the stamp steps/01-seal.setup.sh
+    writes (01-seal/built-from). A binary installed at a commit that has no release shows a pseudo-version, which names the
+    commit's first 12 hex and must agree with the stamp; one installed at a commit a release tag points at shows the tag's
+    version, and then the stamp is all it says. "unstamped" when there is none."""
+    ref = read_stamp(Path(verifier).parents[1] / "built-from").get("aac-go", ("", ""))[1]
+    short = go_binary_commit(verifier, "agent-action-capsule/go")
+    if short is not None and not ref.startswith(short):
+        return short
+    return ref or "unstamped"
+
+
+def is_floating(name, path=ROOT / "versions.lock"):
+    return check_versions_lock.is_floating(_read_lock(path)[name][1])
 
 
 def checkout_ref(name, src, path=ROOT / "versions.lock"):
@@ -110,7 +214,7 @@ def write(step_dir, *, result, population, asserts, pinned, proof, detail, not_c
     m = STEP_DIR.fullmatch(step_dir.name)
     if not m:
         raise ValueError(f"{step_dir.name}: a step directory is <NN>-<name>")
-    lock = pins()
+    lock = {n: need(n) for n in pinned}
     record = {
         "step": m.group(1),
         "name": m.group(2),
@@ -169,6 +273,51 @@ def digest_only(findings_dir):
     return False
 
 
+def check_pinned(step_dir, pinned, lock_path=None):
+    """Errors for a record's `pinned`. A fixed row must be the current versions.lock entry. A floating row (main) is
+    the commit the run resolved: it must name the lock's repository and equal the snapshot (deps.json) kept beside
+    the step directories when the findings directory has one; a directory from before floating rows (no deps.json)
+    keeps the release or SHA it was recorded under, which must still be a valid pin."""
+    errs, where = [], Path(step_dir).name
+    lock = _read_lock(lock_path or ROOT / "versions.lock")
+    snap = None
+    dpath = Path(step_dir).parent / DEPS_FILE
+    if dpath.is_file():
+        try:
+            snap = resolve_deps.load(dpath)
+        except (ValueError, OSError) as e:
+            errs.append(f"{where}: {e}")
+    for n, pin in pinned.items():
+        repo, ref = pin.get("repository"), pin.get("ref")
+        if n not in lock:
+            errs.append(f"{where}: pinned {n} is not the versions.lock entry")
+        elif not check_versions_lock.is_floating(lock[n][1]):
+            if lock[n] != (repo, ref):
+                errs.append(f"{where}: pinned {n} is not the versions.lock entry")
+        elif repo != lock[n][0]:
+            errs.append(f"{where}: pinned {n} is not the versions.lock entry")
+        elif snap is not None:
+            if n not in snap or snap[n][2] != ref:
+                errs.append(f"{where}: pinned {n} is {ref}, not the commit the run's {DEPS_FILE} resolved")
+        elif not re.fullmatch(r"[0-9a-f]{40}", str(ref)) and not _legacy_pin(ref):
+            errs.append(f"{where}: pinned {n} {ref!r} is neither a commit nor a released version (versions.lock's row floats; a finding names the commit it ran)")
+    return errs
+
+
+def _read_lock(path):
+    out = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, repo, ref = line.split()
+            out[name] = (repo, ref)
+    return out
+
+
+def _legacy_pin(ref):
+    return check_versions_lock.check_ref(str(ref)) is None and not check_versions_lock.is_floating(str(ref))
+
+
 def check_record(step_dir, r, digest_only=False):
     errs = []
     where = Path(step_dir).name
@@ -183,10 +332,7 @@ def check_record(step_dir, r, digest_only=False):
         errs.append(f"{where}: population must be one of {', '.join(POPULATIONS)}")
     if not (isinstance(r["asserts"], str) and r["asserts"].strip()):
         errs.append(f"{where}: asserts is the one fact the step checks")
-    lock = pins()
-    for n, pin in r["pinned"].items():
-        if lock.get(n) != (pin.get("repository"), pin.get("ref")):
-            errs.append(f"{where}: pinned {n} is not the versions.lock entry")
+    errs += check_pinned(step_dir, r["pinned"])
     for p in r["proof"]:
         f = Path(step_dir) / p["path"]
         if Path(p["path"]).is_absolute() or p["path"].startswith("/") or ".." in Path(p["path"]).parts:
@@ -236,6 +382,13 @@ def check(findings_dir):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "pin":
+        try:
+            print(*need(argv[2]))
+        except (Unresolved, KeyError, ValueError) as e:
+            print(f"finding.py pin {argv[2]}: {e}", file=sys.stderr)
+            return 1
+        return 0
     if len(argv) != 3 or argv[1] != "check":
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2

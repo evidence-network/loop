@@ -112,6 +112,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_nodes  # noqa: E402
+import resolve_deps  # noqa: E402
 import report_layout as layout  # noqa: E402
 import reporter_key  # noqa: E402
 
@@ -400,8 +401,21 @@ def load_reporter(path, data_dir):
 
 
 def versions_lock_sha256(path=Path(__file__).resolve().parent.parent / "versions.lock"):
-    """The digest of the versions.lock this run ran under, recorded in RUN.json."""
+    """The digest of a versions.lock. RUN.json no longer records it (the dependencies do); the readers of older RUN.json
+    files and golive's checks still compare it."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def dependencies(path=None):
+    """[{name, repository, sha}] for every versions.lock row, as this run's dependency snapshot ($LOOP_DEPS, made once at the
+    run entry by scripts/resolve_deps.py) has it: a floating row at the commit it resolved to, a fixed row at its pin. This
+    is RUN.json's record of what the run ran. ValueError when the run has no snapshot: nothing is resolved here, so the
+    record can never name a commit the run did not use."""
+    path = path or os.environ.get("LOOP_DEPS")
+    if not path:
+        raise ValueError("no dependency snapshot: run scripts/resolve_deps.py and export LOOP_DEPS before the reporter")
+    snap = resolve_deps.load(path)
+    return [{"name": n, "repository": repo, "sha": sha} for n, (repo, _ref, sha) in snap.items()]
 
 
 def self_node(args, reporter, console):
@@ -579,7 +593,7 @@ def run(args, now, sleep):
         "finished": layout.iso(now()),
         "questions": [asked_name(s, FIRST_ASKS.get(s, QUESTIONS[s])) for s in QUESTIONS],
         "asked": sorted(lines),
-        "versions_lock_sha256": versions_lock_sha256(),
+        "dependencies": dependencies(),
     }
     if ondemand:
         record["set"] = period.set

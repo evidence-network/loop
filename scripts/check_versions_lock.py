@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check versions.lock: every pin is a full commit SHA or a released version.
+"""Check versions.lock: every row is a full commit SHA, a released version, or `main` on an ASG repository.
 
 Usage: check_versions_lock.py [FILE]   (default: versions.lock)
 
@@ -7,7 +7,10 @@ One pin per line, `<name> <repository> <ref>`; blank lines and lines starting
 with `#` are ignored. Refuses a ref that is not a full 40-hex commit SHA or a
 release tag ending in a full version (`0.1.5`, `v0.1.0-rc23`,
 `crates/evidencebook-v0.0.7`): a branch name or a short SHA moves or is
-ambiguous, so a report run under it could not be rebuilt. Also refuses a
+ambiguous, so a report run under it could not be rebuilt. The one exception is
+`main`, or a branch prefix and `*` (`lab/asg-*`, the newest `lab/asg-YYYY-MM-DD`), on a repository of
+an ASG-owned owner: a floating row, resolved to that branch's head commit at the start of each run
+(scripts/resolve_deps.py), whose resolved SHA each run records. Also refuses a
 malformed line or a repeated name. Standard library only.
 Exit 0 = clean, 1 = refused.
 """
@@ -24,8 +27,24 @@ SHORT_SHA = re.compile(r"^[0-9a-fA-F]{4,39}$")
 RELEASE = re.compile(r"^(?:[A-Za-z0-9_.-]+/)*(?:[A-Za-z0-9_.]+-)*v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$")
 
 
-def check_ref(ref):
-    """None when ref is a pin; otherwise why not."""
+FLOATING = "main"
+# A floating row is `main`, or a branch-name prefix and `*` (`lab/asg-*`: the newest branch named <prefix><YYYY-MM-DD>).
+# Only repositories of these owners float: ours (action-state-group), the Mesh-LLM organization's, and the fork the
+# lab build branches live on (ethanyzhang).
+FLOATING_OWNERS = ("action-state-group/", "Mesh-LLM/", "ethanyzhang/")
+BRANCH_GLOB = re.compile(r"^[A-Za-z0-9._/-]*[A-Za-z0-9._-]-\*$")
+
+
+def is_floating(ref):
+    return ref == FLOATING or bool(BRANCH_GLOB.fullmatch(ref))
+
+
+def check_ref(ref, repo=None):
+    """None when ref is a pin; otherwise why not. A floating ref is a pin only on a repository of FLOATING_OWNERS."""
+    if is_floating(ref):
+        if repo is not None and repo.startswith(FLOATING_OWNERS):
+            return None
+        return f"{ref} floats, and only a repository of {', '.join(o + '*' for o in FLOATING_OWNERS)} may: pin a full commit SHA or a release"
     if SHA.fullmatch(ref):
         return None
     if SHORT_SHA.fullmatch(ref) and not ref.isdigit():
@@ -53,7 +72,7 @@ def check(text):
         names.add(name)
         if not REPO.fullmatch(repo):
             errs.append(f"line {n}: {name}: repository {repo!r} is not <owner>/<repo>")
-        why = check_ref(ref)
+        why = check_ref(ref, repo)
         if why:
             errs.append(f"line {n}: {name}: {why}")
     if not names and not errs:

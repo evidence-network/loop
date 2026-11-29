@@ -335,7 +335,7 @@ class ReporterTest(unittest.TestCase):
         for word in ("score", "rank", "total", "of 8", "%"):
             self.assertNotIn(word, readme.lower())
         run = json.loads((self.out / "2026-10-28" / "RUN.json").read_text())
-        self.assertEqual(set(run), {"date", "reporter", "started", "finished", "questions", "asked", "versions_lock_sha256"})
+        self.assertEqual(set(run), {"date", "reporter", "started", "finished", "questions", "asked", "dependencies"})
 
     def test_day_one_proof(self):
         self.every_outcome()
@@ -591,7 +591,7 @@ class RunDailyTest(unittest.TestCase):
         self.git(tmp, "init", "--quiet", "-b", "main", str(self.clone))
         (self.clone / "scripts").mkdir()
         for name in ("check_nodes.py", "check_reports.py", "daily_report.py", "report_layout.py", "reporter_key.py",
-                     "run_daily.sh", "loop_data.sh"):
+                     "run_daily.sh", "loop_data.sh", "resolve_deps.py", "check_versions_lock.py"):
             shutil.copy2(ROOT / "scripts" / name, self.clone / "scripts" / name)
         shutil.copy2(ROOT / "versions.lock", self.clone / "versions.lock")
         (self.clone / "reporter").mkdir()

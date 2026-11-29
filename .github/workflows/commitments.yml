@@ -48,6 +48,11 @@ jobs:
         with:
           go-version: "1.27.x"
           cache: false
+      # Every floating versions.lock row is resolved once here (scripts/resolve_deps.py); the setup and the tests read the snapshot.
+      - name: Resolve the floating dependencies
+        run: |
+          python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
       - name: Step 03 tools
         run: steps/03-advertise.setup.sh
       - name: Checker and step tests

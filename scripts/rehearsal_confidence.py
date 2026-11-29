@@ -35,6 +35,7 @@ with --json, the details follow as JSON. Standard library only.
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -42,7 +43,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_reports  # noqa: E402
+import check_versions_lock  # noqa: E402
 import daily_report  # noqa: E402
+import resolve_deps  # noqa: E402
 import report_layout as layout  # noqa: E402
 
 Rehearsal = layout.Rehearsal
@@ -58,14 +61,31 @@ def lock_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def pins(path):
-    """{name: ref} from versions.lock."""
+def pins(path, deps=None):
+    """{name: ref} from versions.lock; a floating row (main, lab/asg-*) is the commit the snapshot `deps` (a deps.json from
+    scripts/resolve_deps.py; else $LOOP_DEPS) resolved it to, and with no snapshot stays the floating ref."""
+    snap = resolve_deps.load(deps or os.environ["LOOP_DEPS"]) if (deps or os.environ.get("LOOP_DEPS")) else None
     out = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         parts = line.split()
         if len(parts) == 3 and not line.startswith("#"):
-            out[parts[0]] = parts[2]
+            ref = parts[2]
+            if check_versions_lock.is_floating(ref) and snap is not None and parts[0] in snap:
+                ref = snap[parts[0]][2]
+            out[parts[0]] = ref
     return out
+
+
+def fixed_pins(path):
+    """{name: ref} of the rows versions.lock holds fixed: what a slot's RUN.json must still name to count as clean."""
+    return {n: ref for n, ref in _rows(path) if not check_versions_lock.is_floating(ref)}
+
+
+def _rows(path):
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and not line.startswith("#"):
+            yield parts[0], parts[2]
 
 
 def mesh_pins(lock_pins):
@@ -83,8 +103,10 @@ def listed(nodes_dir):
     return out
 
 
-def judge(slot_dir, nodes, lock):
-    """None when the slot is clean; otherwise why it is not, in one line."""
+def judge(slot_dir, nodes, lock, fixed=None):
+    """None when the slot is clean; otherwise why it is not, in one line. A run that records its `dependencies` is clean
+    under any commits its floating rows resolved to (that is what floating means) and must still name the lock's fixed
+    rows (`fixed`, {name: ref}); a run from before floating rows records the sha256 of the versions.lock it ran under."""
     if (slot_dir / "MISSED").is_file():
         return "MISSED: " + " ".join((slot_dir / "MISSED").read_text(encoding="utf-8").split())
     if not (slot_dir / "RUN.json").is_file():
@@ -93,7 +115,12 @@ def judge(slot_dir, nodes, lock):
     if errs:
         return "does not check: " + "; ".join(errs)
     run = layout.run_record(slot_dir)
-    if run.get("versions_lock_sha256") != lock:
+    if "dependencies" in run:
+        got = {d["name"]: d["sha"] for d in run["dependencies"]}
+        moved = sorted(n for n, ref in (fixed or {}).items() if got.get(n) != ref)
+        if moved:
+            return f"taken under other fixed dependencies than the current versions.lock: {', '.join(moved)}"
+    elif run.get("versions_lock_sha256") != lock:
         return f"taken under versions.lock {str(run.get('versions_lock_sha256'))[:12]}, not the current {lock[:12]}"
     asked = sorted(run["asked"])
     if asked != sorted(nodes):
@@ -140,15 +167,15 @@ def slots(reports):
     return out
 
 
-def judged(reports, nodes, lock):
+def judged(reports, nodes, lock, fixed=None):
     """[(slot, why or None)], oldest first."""
-    return [(name, judge(d, nodes, lock) if d is not None else "no report and no MISSED mark")
+    return [(name, judge(d, nodes, lock, fixed) if d is not None else "no report and no MISSED mark")
             for name, d in slots(reports)]
 
 
-def last_clean(reports, nodes, lock):
+def last_clean(reports, nodes, lock, fixed=None):
     """The newest clean slot, or None."""
-    return next((name for name, why in reversed(judged(reports, nodes, lock)) if why is None), None)
+    return next((name for name, why in reversed(judged(reports, nodes, lock, fixed)) if why is None), None)
 
 
 def check_build(path, lock_pins):
@@ -184,12 +211,13 @@ def declared(nodes, lock_pins):
     return out
 
 
-def confidence(reports, nodes_dir, lock_path, need=12, build_json=None):
-    """(verdict line, details)."""
+def confidence(reports, nodes_dir, lock_path, need=12, build_json=None, deps=None):
+    """(verdict line, details). `deps` is the run's dependency snapshot: the lab build's floating pins are checked at the
+    commits it resolved."""
     nodes = listed(nodes_dir)
     lock = lock_sha256(lock_path)
-    lock_pins = pins(lock_path)
-    seen = judged(reports, nodes, lock)
+    lock_pins = pins(lock_path, deps)
+    seen = judged(reports, nodes, lock, fixed_pins(lock_path))
     run = []
     first_unclean = None
     for name, why in reversed(seen):
@@ -255,11 +283,12 @@ def main(argv):
     p.add_argument("--slots", type=int, default=12, help="consecutive clean slots needed (default 12: two hours)")
     p.add_argument("--nodes", default=str(ROOT / "nodes"), help="the commitment list (default: this checkout's)")
     p.add_argument("--lock", default=str(ROOT / "versions.lock"), help="the current versions.lock")
+    p.add_argument("--deps", help="the dependency snapshot (deps.json) to check the lab build's floating pins at; default $LOOP_DEPS")
     p.add_argument("--build-json", help="the build.json lab/lab.sh check wrote on the lab host")
     p.add_argument("--json", action="store_true", help="print the details too")
     args = p.parse_args(argv[1:])
     try:
-        verdict, details = confidence(Path(args.reports), args.nodes, args.lock, args.slots, args.build_json)
+        verdict, details = confidence(Path(args.reports), args.nodes, args.lock, args.slots, args.build_json, args.deps)
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"NOT YET: cannot read the rehearsal: {e}")
         return 1

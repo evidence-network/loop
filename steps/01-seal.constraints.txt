@@ -1,10 +1,9 @@
-# step 01 seal: exact versions of capsule-emit's Python dependencies, from the
-# venv steps/01-seal.setup.sh built at capsule-emit 0.16.0 (pip freeze, minus
-# capsule-emit itself, whose pin is versions.lock). setup.sh installs with -c.
-agent-action-capsule==0.16.0
+# step 01 seal: exact versions of capsule-emit's third-party Python dependencies, from the venv steps/01-seal.setup.sh
+# built (pip freeze). capsule-emit itself is built from its main checkout at the run's commit (versions.lock floats it),
+# and the ASG Python packages it depends on (agent-action-capsule, checkpointed-local-log, scitt-cose) are whatever that
+# commit's own requirements select from PyPI: they are not held here, and setup.sh records the venv's pip freeze beside the
+# tools (01-seal/built-from.freeze). setup.sh installs with -c.
 cbor2==6.3.0
 cffi==2.1.1
-checkpointed-local-log==0.8.0
 cryptography==50.0.2
 pycparser==3.12
-scitt-cose==0.5.0

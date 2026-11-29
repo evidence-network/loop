@@ -230,6 +230,10 @@ def driver():
         p = Path(env)
     else:
         p = tools_dir() / "05-deal" / "bin" / "loop-step05-deal"
+        if p.is_file() and not finding.driver_current(p, "evidencebook", "checkpointed-local-log"):
+            print(f"05-deal: {p} was not built at this run's evidencebook and checkpointed-local-log commits "
+                  "(steps/05-deal.setup.sh): not used", file=sys.stderr)
+            return None
     return p if p.is_file() and os.access(p, os.X_OK) else None
 
 
@@ -547,12 +551,10 @@ def live_tools(bin_):
     if not (verifier.is_file() and os.access(verifier, os.X_OK)):
         missing.append({"what": "aac-go", "why": f"{verifier} is not installed", "issue": LIVE_SETUP})
     elif shutil.which("go"):
-        want = finding.pins()["aac-go"][1].rsplit("/", 1)[-1]
-        out = subprocess.run(["go", "version", "-m", str(verifier)], capture_output=True, text=True).stdout
-        mods = [ln.split() for ln in out.splitlines() if ln.strip().startswith("mod")]
-        got = next((m[2] for m in mods if len(m) > 2 and m[1].endswith("agent-action-capsule/go")), "unreadable")
+        want = finding.need("aac-go")[1]
+        got = finding.installed_aac_go(verifier)
         if got != want:
-            missing.append({"what": "aac-go", "why": f"installed {got}, versions.lock pins {want}", "issue": LIVE_SETUP})
+            missing.append({"what": "aac-go", "why": f"installed commit {got}, the run resolved {want}", "issue": LIVE_SETUP})
     return missing
 
 
@@ -1426,7 +1428,7 @@ def main_goose(pop, out, started):
     shutil.rmtree(out / "verify", ignore_errors=True)
     shutil.rmtree(out / "deal", ignore_errors=True)
     tool = Path((pop["goose"].get("verify") or {}).get("capsulectl_deal") or "")
-    want = finding.pins()["goose-g1"][1]
+    want = finding.need("goose-g1")[1]
     if deal is None or not tool.is_file() or pop["goose"]["rev"] != want:
         why = ("the run wrote no deal files" if deal is None else f"capsulectl-deal ({tool}) is not installed"
                if not tool.is_file() else f"installed goose-g1 {pop['goose']['rev']}, versions.lock pins {want}")

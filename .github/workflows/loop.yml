@@ -1,7 +1,7 @@
 # The loop, stage 1, then steps 10 and 11, on the rehearsal population: nightly, on a push to main that changes
 # anything outside the paths-ignore list below, and by hand. Pull requests do not run it: it is a heavy suite, run
 # after a merge and nightly (CONTRIBUTING.md); `scripts/check.sh --full` runs the same job locally.
-# Each step's setup.sh installs its pins from versions.lock (a failing setup fails the job); the
+# Every floating versions.lock row is resolved once at the start (scripts/resolve_deps.py) and each step's setup.sh builds its tools at those commits (a failing setup fails the job); the
 # tool-backed step tests run; loop.sh --strict runs the steps, checks their findings and fails the
 # job on a rehearsal FAIL or MALFORMED; findings/ is uploaded as an artifact. On the nightly run
 # only, each step whose finding is FAIL opens (or comments on) one issue in this repository,
@@ -61,8 +61,15 @@ jobs:
         with:
           go-version: "1.27.x"
           cache: false
-      # A setup that fails fails the job: a step without its pinned tools cannot be judged.
-      - name: Install each step's pins
+      # Every floating versions.lock row (the ASG repositories' main, the newest lab/asg-* build, the plugins' main) is resolved
+      # once, here; the setups, the step tests and loop.sh all read this snapshot (LOOP_DEPS) and never resolve again.
+      - name: Resolve the floating dependencies
+        run: |
+          set -e
+          python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
+      # A setup that fails fails the job: a step without its tools cannot be judged.
+      - name: Build each step's tools at the resolved commits
         run: |
           set -e
           for s in steps/*.setup.sh; do
