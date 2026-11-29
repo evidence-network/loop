@@ -17,8 +17,8 @@ export LOOP_TOOLS=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}
 if [ "${1:-}" = --check ]; then
   T=$LOOP_TOOLS
   for f in goose/venv/bin/python goose/bin/capsulectl-deal goose/bin/capsule-engine 01-seal/bin/cross_language bin/capsulectl \
-           capsule-cli/bin/capsulectl 02-book/bin/loop-step02-book; do
-    [ -f "$T/$f" ] || exit 1
+           bin/capsulectl-book capsule-cli/bin/capsulectl 02-book/bin/loop-step02-book; do
+    [ -x "$T/$f" ] || exit 1
   done
   exit 0
 fi
@@ -27,6 +27,11 @@ missing=()
 for c in git go cargo openssl python3 flock; do command -v "$c" > /dev/null || missing+=("$c"); done
 if [ ${#missing[@]} -gt 0 ]; then
   echo "goose_tools: needs ${missing[*]} on PATH (macOS: brew install ${missing[*]}); then run this again" >&2
+  exit 1
+fi
+
+if ! openssl version 2> /dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; then
+  echo "goose_tools: needs OpenSSL 3 as openssl on PATH (found: $(openssl version 2> /dev/null)); macOS: brew install openssl@3 and put its bin first on PATH, then run this again" >&2
   exit 1
 fi
 

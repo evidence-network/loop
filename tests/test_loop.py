@@ -219,6 +219,35 @@ class LoopTest(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", ""))
         self.assertFalse(tools.exists())
 
+    def test_goose_tools_check_wants_every_tool_executable_and_the_preflight_wants_openssl_3(self):
+        tools = self.dir / "t"
+        files = ("goose/venv/bin/python goose/bin/capsulectl-deal goose/bin/capsule-engine 01-seal/bin/cross_language "
+                 "bin/capsulectl bin/capsulectl-book capsule-cli/bin/capsulectl 02-book/bin/loop-step02-book").split()
+        for f in files:
+            (tools / f).parent.mkdir(parents=True, exist_ok=True)
+            (tools / f).write_text("")
+            (tools / f).chmod(0o755)
+        check = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
+                                       env={**os.environ, "LOOP_TOOLS": str(tools)}, stdin=subprocess.DEVNULL).returncode
+        self.assertEqual(check(), 0)
+        (tools / "bin/capsulectl-book").chmod(0o644)  # present but not runnable
+        self.assertEqual(check(), 1)
+        (tools / "bin/capsulectl-book").unlink()
+        self.assertEqual(check(), 1)
+        # An old OpenSSL stops the install before it starts, with the fix.
+        stubs = self.dir / "stubs"
+        stubs.mkdir()
+        for c in ("git", "go", "cargo", "flock", "python3"):
+            (stubs / c).write_text("#!/bin/sh\nexit 0\n")
+            (stubs / c).chmod(0o755)
+        (stubs / "openssl").write_text("#!/bin/sh\necho 'LibreSSL 3.3.6'\n")
+        (stubs / "openssl").chmod(0o755)
+        r = subprocess.run(["/bin/bash", str(ROOT / "scripts" / "goose_tools.sh")], capture_output=True, text=True,
+                           env={"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(self.dir), "LOOP_TOOLS": str(tools)},
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("needs OpenSSL 3", r.stderr)
+
     def test_a_goose_row_without_an_input_names_the_driver_of_its_population(self):
         r = self.loop("--ecosystem", "goose", "--steps", "09", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
         self.assertEqual(r.returncode, 4, r.stderr)
@@ -248,7 +277,7 @@ class LoopTest(unittest.TestCase):
         python = tools / "venv" / "bin" / "python"
         python.write_text("#!/bin/sh\necho 'planted: the deal failed' >&2\nexit 1\n")
         python.chmod(0o755)
-        r = self.loop("--ecosystem", "goose", env={"LOOP_TOOLS": str(tools.parent)})
+        r = self.loop("--ecosystem", "goose", "--no-install", env={"LOOP_TOOLS": str(tools.parent)})
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertIn("Purchase: no.", r.stdout)
         self.assertIn("FAILED: the simulated purchase did not complete, so no purchase was made", r.stdout)
