@@ -876,7 +876,9 @@ class Step02LiveWitnessTest(JoinedLab):
         entries = {e["dir"]: e for e in json.loads((self.findings / "08-verify" / "verified.json").read_text())["steps"]}
         self.assertEqual(entries["02-book"]["status"], "reproduced", entries["02-book"]["problems"])
         # The receipt is held offline from the proof (loop#219), so 08 no longer rests on capsulectl's state.
-        self.assertNotIn(v.WITNESS_ISSUE, {x["issue"] for x in f["not_checked"]})
+        # (WITNESS_ISSUE and TRUST_ISSUE name the same issue, which these scratch nodes' missing nodes/ listing cites
+        # for their keys, so the entry itself is what must be absent.)
+        self.assertNotIn("step 02: each witness receipt's verified state", {x["what"] for x in f["not_checked"]})
         for name in NODE_KEYS:
             checks = json.loads((self.findings / "02-book" / name / "checks.json").read_text())["checks"]
             self.assertTrue(checks["witness_signature"]["ok"], checks["witness_signature"])
