@@ -128,7 +128,8 @@ live_rulesets() {
   local ids id docs=()
   ids=$(gh api -X GET "repos/$REPO/rulesets" --jq '.[].id') || return 1
   for id in $ids; do
-    docs+=("$(gh api -X GET "repos/$REPO/rulesets/$id")") || return 1
+    # Each response is parsed whole (gh prints the body as GitHub sent it, possibly over many lines), then kept on one line.
+    docs+=("$(gh api -X GET "repos/$REPO/rulesets/$id" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)))')") || return 1
   done
   printf '%s\n' "${docs[@]+"${docs[@]}"}" | python3 -c 'import json,sys; print(json.dumps([json.loads(l) for l in sys.stdin if l.strip()]))'
 }

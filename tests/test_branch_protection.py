@@ -172,7 +172,7 @@ esac
 """)
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         for d in RECORDED:
-            (self.responses / str(d["id"])).write_text(json.dumps(d))
+            (self.responses / str(d["id"])).write_text(json.dumps(d, indent=2))  # many lines, as GitHub may send
         (self.responses / "list").write_text("\n".join(str(d["id"]) for d in RECORDED) + "\n")
         self.fake = fake
 
