@@ -1,0 +1,76 @@
+"""scripts/live_env_repoint.py (evidence-network/loop#543): the env step of a lab roll run from inside live_daily.sh.
+
+Run: python3 -B -m unittest tests.test_live_env_repoint -v
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "live_env_repoint.py"
+NEW = {"MESH_LLM_BIN": "/stage/d/mesh-llm", "MESH_LLM_RUNTIME": "/stage/d/native-runtimes", "MESH_LLM_SRC": "/stage/src/m",
+       "CAPSULES_BIN": "/stage/d/capsules", "CAPSULES_SRC": "/stage/src/c"}
+OLD = """# the lab's env
+export LAB_DIR=/lab
+export MESH_LLM_BIN=/old/mesh-llm
+MESH_LLM_SRC=/old/src
+export CAPSULES_BIN='/old/capsules'
+export LAB_PAYMENTS=1
+"""
+
+
+class RepointTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="repoint-"))
+        self.env = self.tmp / "labenv.sh"
+        self.env.write_text(OLD)
+        self.env.chmod(0o640)
+
+    def run_it(self, extra=None, path=None):
+        e = {k: v for k, v in os.environ.items() if k not in NEW}
+        e.update(NEW if extra is None else extra)
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "repoint", str(path or self.env)], env=e, capture_output=True, text=True)
+
+    def sourced(self):
+        out = subprocess.run(["bash", "-c", f". {self.env}; " + "; ".join(f'echo "${k}"' for k in NEW) + "; echo $LAB_DIR $LAB_PAYMENTS"],
+                             capture_output=True, text=True, env={"PATH": os.environ["PATH"]}).stdout.split("\n")
+        return out
+
+    def test_the_five_values_change_everything_else_stays_and_the_old_file_is_kept(self):
+        r = self.run_it()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sourced()[:5], list(NEW.values()))
+        self.assertEqual(self.sourced()[5], "/lab 1")
+        text = self.env.read_text()
+        self.assertIn("# the lab's env", text)
+        self.assertEqual(oct(self.env.stat().st_mode & 0o777), "0o640")
+        backups = list(self.tmp.glob("labenv.sh.pre-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(), OLD)
+
+    def test_a_missing_variable_changes_nothing(self):
+        r = self.run_it({k: v for k, v in NEW.items() if k != "CAPSULES_SRC"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("CAPSULES_SRC", r.stderr)
+        self.assertEqual(self.env.read_text(), OLD)
+        self.assertEqual(list(self.tmp.glob("*.pre-*")), [])
+
+    def test_a_file_that_does_not_read_back_as_written_is_restored(self):
+        # An indented assignment is not a line the rewrite owns; sourced last, it still wins, so the proof reads another path.
+        self.env.write_text(OLD + "  export MESH_LLM_SRC=/elsewhere\n")
+        text = self.env.read_text()
+        r = self.run_it()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("MESH_LLM_SRC", r.stderr)
+        self.assertEqual(self.env.read_text(), text)
+
+    def test_usage_and_a_missing_file(self):
+        self.assertEqual(subprocess.run([sys.executable, "-I", str(SCRIPT)], capture_output=True).returncode, 2)
+        self.assertEqual(self.run_it(path=self.tmp / "none.sh").returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

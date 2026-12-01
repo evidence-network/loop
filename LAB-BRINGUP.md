@@ -99,7 +99,12 @@ invite token's sha256 and the old binaries' sha256; mode 700). It stops the node
 invite token, each node keeping its HOME, mesh key, plugin key and book. It restores each recorded pay-lightning policy (`mode` and `daily_budget_msat` only, since the restart resets it to
 `free_only`) and reads it back, runs `check` and `running`, and ends with `bin/asg-live-env repoint <live env file>` (asg-agent-team-ethan; `ASG_LIVE_ENV` names
 another path), whose done check is the last proof, then `check` and `running` again. With a second host the staged dir must exist there at the same path
-(`lab.sh stage` there with the same `LAB_STAGE_DIR`); the roll sends this tree to it first (`put-src`).
+(`lab.sh put-staged <dir>` sends the driver's staged dir there, marker checked before it is swapped in, since two builds would not match byte for byte; the
+second host's `~/.loop-lab-remote.env` needs `LAB_STAGE_DIR`, and its installed `loop-lab-remote` the `put-staged` verb); the roll sends this tree to it first (`put-src`).
+
+The daily run does this itself (loop#543): when `lab.sh check` finds drift, `scripts/live_daily.sh` runs `stage`, `put-staged` and `roll` (with `scripts/live_env_repoint.py` as
+the roll's env step, since `asg-live-env` is a laptop tool and refuses while the run holds the lab), then `check` again. It needs `LAB_STAGE_DIR` in the lab env file; a
+lab with no drift is not rolled, and a failed step stops the run naming it with the lab on its previous build.
 
 Any failure after the first change rolls every node back to the kit's files and recorded policies and exits non-zero, naming the step. Exit 0: rolled. 2: refused
 before anything changed (nothing to undo). 1: failed and rolled back, every node runs its old build with its old policy. 3: the rollback itself failed, or `repoint`

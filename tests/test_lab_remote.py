@@ -404,6 +404,87 @@ class PutSrcTest(RemoteBase):
         self.env_file.write_text(e)
 
 
+class PutStagedTest(RemoteBase):
+    """put-staged (loop#543): the driver's staged build, as is, onto the second host, marker checked before the swap."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = self.tmp / "dstage" / "ml-1-cap2"      # the driver's staged build
+        self.dest = self.tmp / "rstage" / "ml-1-cap2"     # the same build's path on the second host
+        (self.src / "native-runtimes").mkdir(parents=True)
+        (self.src / "mesh-llm").write_text("mesh\n")
+        (self.src / "capsules").write_text("caps\n")
+        (self.src / "native-runtimes" / "libx.so.1").write_text("lib\n")
+        os.symlink("libx.so.1", self.src / "native-runtimes" / "libx.so")
+        marker = subprocess.run("cd %s && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum" % self.src,
+                                shell=True, capture_output=True, text=True, check=True).stdout
+        (self.src / ".asg-lab-rebuild").write_text(marker)
+        self.sha = hashlib.sha256(marker.encode()).hexdigest()
+        self.env_file.write_text(self.env_file.read_text() + f"LAB_STAGE_DIR={self.tmp / 'rstage'}\n")
+
+    def tar_of(self, d):
+        return subprocess.run(["tar", "-C", str(d), "-cf", "-", "."], capture_output=True, check=True).stdout
+
+    def put(self, data, dest=None, sha=None):
+        e = clean_env({"SSH_ORIGINAL_COMMAND": f"put-staged {dest or self.dest} {sha or self.sha}", "LOOP_LAB_REMOTE_ENV": str(self.env_file)})
+        return subprocess.run([str(WRAPPER)], input=data, capture_output=True, env=e)
+
+    def test_a_good_tar_is_placed_with_its_modes_and_inside_symlink(self):
+        (self.src / "mesh-llm").chmod(0o755)
+        r = self.put(self.tar_of(self.src))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.dest / "mesh-llm").read_text(), "mesh\n")
+        self.assertTrue(os.access(self.dest / "mesh-llm", os.X_OK))
+        self.assertEqual(os.readlink(self.dest / "native-runtimes" / "libx.so"), "libx.so.1")
+        self.assertEqual(sorted(p.name for p in self.dest.parent.iterdir()), ["ml-1-cap2"])
+
+    def test_a_copy_already_there_that_matches_is_reused_and_one_that_differs_is_never_written_into(self):
+        self.assertEqual(self.put(self.tar_of(self.src)).returncode, 0)
+        r = self.put(self.tar_of(self.src))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(b"reusing", r.stdout)
+        (self.dest / "capsules").write_text("tampered\n")
+        r = self.put(self.tar_of(self.src))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual((self.dest / "capsules").read_text(), "tampered\n")
+
+    def test_a_tar_that_does_not_match_the_marker_or_is_unsafe_places_nothing(self):
+        (self.src / "mesh-llm").write_text("changed after the marker\n")
+        self.assertEqual(self.put(self.tar_of(self.src)).returncode, 1)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(list(self.dest.parent.glob("*")), [])
+        (self.src / "mesh-llm").write_text("mesh\n")
+        os.symlink("/etc/passwd", self.src / "evil")
+        self.assertEqual(self.put(self.tar_of(self.src)).returncode, 1)
+        self.assertEqual(list(self.dest.parent.glob("*")), [])
+        self.assertEqual(self.put(self.tar_of(self.src)[:900]).returncode, 1)
+        self.assertEqual(list(self.dest.parent.glob("*")), [])
+
+    def test_a_path_outside_lab_stage_dir_or_without_it_set_is_refused(self):
+        self.assertEqual(self.put(self.tar_of(self.src), dest=self.tmp / "elsewhere" / "x").returncode, 2)
+        self.assertEqual(self.put(self.tar_of(self.src), dest=f"{self.tmp}/rstage/../x").returncode, 2)
+        self.assertEqual(self.put(self.tar_of(self.src), sha="zz").returncode, 2)
+        self.env_file.write_text(self.env_file.read_text().replace(f"LAB_STAGE_DIR={self.tmp / 'rstage'}\n", ""))
+        self.assertEqual(self.put(self.tar_of(self.src)).returncode, 2)
+
+    def test_the_drivers_put_staged_sends_the_staged_dir_and_reuses_a_verified_copy(self):
+        # The second host's path is the same as the driver's: here that is the very dir, so it must verify and be reused.
+        self.env_file.write_text(self.env_file.read_text().replace(f"LAB_STAGE_DIR={self.tmp / 'rstage'}", f"LAB_STAGE_DIR={self.tmp / 'dstage'}"))
+        r = self.lab_sh("put-staged", str(self.src))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.lab_sh("put-staged", str(self.tmp / "dstage" / "missing"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("marker", r.stderr)
+
+    def test_put_staged_has_a_dry_run_and_does_nothing_without_a_second_host(self):
+        r = self.lab_sh("--dry-run", "put-staged", str(self.src))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("put-staged", r.stdout)
+        r = self.lab_sh("put-staged", str(self.src), LAB_REMOTE_NODES="", LAB_REMOTE_SSH="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("nothing to send", r.stdout)
+
+
 class MirrorTest(RemoteBase):
     def second_host_node(self, name="lab-2"):
         d = self.rlab / "nodes" / name / ".local" / "share" / "capsules"
