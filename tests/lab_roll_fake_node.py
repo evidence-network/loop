@@ -68,9 +68,9 @@ class Console(BaseHTTPRequestHandler):
         self.send({"ok": True, "result": dict(policy)})
 
 
-# The id /v1/models lists: "lab-model", or what <LAB_DIR>/fake-model-id holds (an HF ref's id carries an @revision the
-# advertised name in run/model-name lacks, loop#543).
-MODEL_ID_FILE = os.path.join(home, "..", "..", "fake-model-id")
+# The id /v1/models lists: "lab-model", or what a model-id file beside the build's behave file holds (an HF ref's id carries an
+# @revision the advertised name in run/model-name lacks, and each build may list another one, loop#543).
+MODEL_ID_FILE = os.path.join(os.path.dirname(behave_file), "model-id")
 
 
 class Api(Console):

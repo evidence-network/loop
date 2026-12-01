@@ -394,15 +394,14 @@ twins_wait() { # SECONDS WHAT CMD...
 }
 node_ready() { curl -fsS "$(console "$1")/api/status" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("llama_ready") is True else 1)'; }
 model_ready() { curl -fsS "$(console lab-1)/api/status" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("llama_ready") is True else 1)'; }
-# The routing wait compares /v1/models ids, which carry the HF ref's @revision; run/model-name holds the advertised name without it
-# (start saves it at its end). A command that waits on routing in a later invocation (the roll) takes the id from lab-1 first:
-# ROUTE_NAME, set by route_name_from_lab1; start's own waits run while MODEL_NAME is still that id (loop#543).
+# The routing wait compares /v1/models ids, which carry an HF ref's @revision; run/model-name holds the advertised name without it
+# (start saves it at its end). The roll, a later invocation whose environment need not name the model as start's did, takes the
+# id from lab-1 once it is up, whatever the settings: ROUTE_NAME, set by route_name_from_lab1. start's own waits run while
+# MODEL_NAME is still that id (loop#543).
 ROUTE_NAME=""
 route_name_from_lab1() {
   [ "$DRY" = 1 ] && return 0
-  if [ -n "$MODEL_REF" ] && [ -z "${LAB_MODEL_NAME:-}" ]; then
-    ROUTE_NAME=$(curl -fsS "http://127.0.0.1:$(api_port lab-1)/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])') || return 1
-  fi
+  ROUTE_NAME=$(curl -fsS "http://127.0.0.1:$(api_port lab-1)/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])') || return 1
 }
 routes_model() {
   curl -fsS "http://127.0.0.1:$(api_port "$1")/v1/models" \
