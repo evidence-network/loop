@@ -6,6 +6,9 @@
 #   put-token            read the mesh invite token on stdin into $LAB_DIR/run/invite.token (0600)
 #   put-src              read a tar of the driver's lab/, scripts/ and versions.lock on stdin and make it this host's copy of the tree
 #                        ($LOOP_LAB_SH's checkout root): the old tree is kept as <root>.prev (loop#513). See put_src_py below.
+#   put-staged DIR MARKER  read a tar of the driver's staged build (lab.sh stage) on stdin and make it DIR here, the same path (loop#543). DIR must be
+#                        under LAB_STAGE_DIR (the environment file's). The marker .asg-lab-rebuild (its sha256 is MARKER) must match the files, or
+#                        nothing is swapped in; a DIR here that already matches is kept.
 #   node-start NODE      lab.sh node-start NODE
 #   node-id NODE         print NODE's node id
 #   node-launch NODE    start NODE from its saved launcher (the lab roll, loop#535), as node-start would
@@ -103,6 +106,49 @@ finally:
     shutil.rmtree(new, ignore_errors=True)
     shutil.rmtree(lock, ignore_errors=True)
 '
+put_staged_py='
+import os, sys, tarfile, shutil
+part = sys.argv[1]  # a directory of its own, beside the staged dir: the caller verifies the marker there, then renames it
+def fail(msg):
+    shutil.rmtree(part, ignore_errors=True)
+    sys.stderr.write("loop-lab-remote: put-staged: " + msg + "\n"); sys.exit(1)
+CAP = 64 * 1024 * 1024 * 1024
+shutil.rmtree(part, ignore_errors=True)
+os.makedirs(part)
+total = 0
+seen = set()
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tf:
+    for m in tf:
+        name = os.path.normpath(m.name)
+        parts = name.split("/")
+        if name.startswith("/") or ".." in parts:
+            fail("refused member " + repr(m.name))
+        if name == ".":
+            continue
+        if name in seen:
+            fail("duplicate member " + repr(m.name))
+        seen.add(name)
+        dest = os.path.join(part, name)
+        if m.isdir():
+            os.makedirs(dest, exist_ok=True); continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if m.issym():
+            # A symlink may only point inside the staged tree.
+            tgt = os.path.normpath(os.path.join(os.path.dirname(name), m.linkname))
+            if m.linkname.startswith("/") or tgt.startswith(".."):
+                fail("refused symlink " + repr(m.name))
+            os.symlink(m.linkname, dest); continue
+        if not m.isreg():
+            fail("refused member " + repr(m.name) + " (not a plain file, directory or inside symlink)")
+        total += m.size
+        if total > CAP:
+            fail("tar too large")
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(tf.extractfile(m), out)
+        os.chmod(dest, m.mode & 0o777)
+if not os.path.isfile(os.path.join(part, ".asg-lab-rebuild")):
+    fail("the tar has no marker")
+'
 kit_ok() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]]; }
 # roll-apply: the environment file's build variables point at the staged dir; every other line stays, and the file is replaced atomically.
 set_build_py='
@@ -140,6 +186,29 @@ case "$verb" in
     case "$LOOP_LAB_SH" in */lab/lab.sh) ;; *) echo "loop-lab-remote: put-src needs LOOP_LAB_SH to end in /lab/lab.sh" >&2; exit 2 ;; esac
     lab_dir=${LOOP_LAB_SH%/lab/lab.sh}
     exec python3 -I -c "$put_src_py" "$lab_dir"
+    ;;
+  put-staged)
+    [ "${#argv[@]}" = 3 ] && [[ ${argv[1]} =~ ^/[A-Za-z0-9._/-]+$ ]] && sha_ok "${argv[2]}" || { echo "loop-lab-remote: put-staged takes a plain staged dir path and the marker's sha256" >&2; exit 2; }
+    d=${argv[1]%/}
+    stage_root=${LAB_STAGE_DIR:-}
+    [ -n "$stage_root" ] || { echo "loop-lab-remote: put-staged needs LAB_STAGE_DIR in $ENV_FILE" >&2; exit 2; }
+    case "$d" in "${stage_root%/}"/*) ;; *) echo "loop-lab-remote: put-staged: $d is not under LAB_STAGE_DIR" >&2; exit 2 ;; esac
+    case "$d" in */../* | */./* | */..) exit 2 ;; esac
+    marker_ok() { [ -f "$1/.asg-lab-rebuild" ] && [ "$(sha256sum < "$1/.asg-lab-rebuild" | cut -d' ' -f1)" = "${argv[2]}" ] \
+      && (cd "$1" && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum) | cmp -s - "$1/.asg-lab-rebuild"; }
+    if [ -e "$d" ]; then
+      cat > /dev/null
+      marker_ok "$d" || { echo "loop-lab-remote: put-staged: $d exists here and does not match the driver's marker: not writing into it" >&2; exit 1; }
+      echo "put-staged: $d verified, reusing it"; exit 0
+    fi
+    mkdir -p "$(dirname "$d")"
+    # Extracted and verified in a directory of its own; only a verified one takes the staged dir's name, so an interruption leaves nothing there.
+    part="$d.partial-$$"
+    python3 -I -c "$put_staged_py" "$part" || { rm -rf "$part"; exit 1; }
+    if ! marker_ok "$part"; then rm -rf "$part"; echo "loop-lab-remote: put-staged: the tar does not match its marker: nothing placed" >&2; exit 1; fi
+    # rename(2): it fails when a concurrent put-staged has already placed a (non-empty) $d, never moving this one into it.
+    python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$part" "$d" || { rm -rf "$part"; echo "loop-lab-remote: put-staged: cannot place $d (another put-staged placed it first?)" >&2; exit 1; }
+    echo "put-staged: $d placed here and verified"
     ;;
   node-start | node-id | mirror | node-launch)
     [ "${#argv[@]}" = 2 ] || { echo "loop-lab-remote: $verb takes one node" >&2; exit 2; }

@@ -11,7 +11,11 @@
 #      lab.sh or loop.sh process runs; the lock is removed on every exit, a kill included (not SIGKILL)
 #   2. scripts/resolve_deps.py resolves every floating versions.lock row once (LOOP_DEPS); lab/lab.sh tools installs every step's tools at those commits for this head into LIVE_TOOLS, then lab/lab.sh check,
 #      lab/lab.sh put-src (the second host gets this commit's lab/ and scripts/) and lab/lab.sh running: a setup that fails, pin drift, a node down or on another build, or the lab's test witness down stops the run. tools comes
-#      first because check fails on the last tools record: a day whose tools failed is retried the next day
+#      first because check fails on the last tools record: a day whose tools failed is retried the next day.
+#      When check finds drift (a floating row moved on: loop#543) and LAB_STAGE_DIR is set, the lab is rolled onto the resolved build
+#      first: lab/lab.sh stage (once, here), put-staged (the same staged dir to the second host), then lab/lab.sh roll with
+#      scripts/live_env_repoint.py as its env step, then check again. A lab that already matches is not rolled. A stage, put or roll
+#      that fails stops the run naming the step; roll's own rollback leaves the lab on its previous build, so the run never goes on a mixed one
 #   3. the window: this run's start, at its whole minute (the plugin stamps records to the minute), goes into
 #      population/live/population.json as window.from for steps 06-08 and into LOOP_SEALED_SINCE for 05; the file
 #      is restored on exit
@@ -45,7 +49,7 @@
 #
 # Exit: 0 the run finished and its findings are packed; 1 the same, but the gate found a regression against
 # baseline/live.json; 2 usage or setup; 3 another run holds the lab (LIVE_RUN, lab.sh or loop.sh); 4 the clone is
-# not a clean origin/main; 5 the floating dependencies did not resolve, or lab.sh tools, check or running failed; 6 finding.py check refused the findings;
+# not a clean origin/main; 5 the floating dependencies did not resolve, or lab.sh tools, check, the lab roll or running failed; 6 finding.py check refused the findings;
 # 7 a privacy check hit, findings held; 8 the run finished and is packed, but its one payment was refused, so 06 is
 # NOT_CHECKED and the baseline must not move (no other step regressed; one that did makes it 1). Every refusal
 # prints one line "live_daily: <reason>".
@@ -58,6 +62,12 @@
 #                         ~/.cache/evidence-network-loop-live, the daily run's own, so no other clone's tools change)
 #   LIVE_STEP_TIMEOUT     seconds each lab.sh call and step 10 or 11 may take (default 3600; loop.sh still limits each
 #                         stage 1 step to LOOP_STEP_TIMEOUT); one that runs over is killed and its step is a FAIL
+#   LAB_STAGE_DIR         where lab.sh stage builds (30 GB free; the second host's loop-lab-remote environment holds the same path); with it, drift is
+#                         rolled away; without it, drift stops the run as before
+#   LIVE_ROLL             0: never roll, drift stops the run (default 1)
+#   LIVE_STAGE_TIMEOUT    seconds lab.sh stage may take (default 3600); LIVE_PUT_TIMEOUT put-staged (default 1200), LIVE_ROLL_TIMEOUT the roll (default 2400), then LIVE_ROLL_GRACE (default 1800)
+#                         for the roll's own rollback after its TERM; LIVE_HARD_LIMIT (default 10200, under entry.sh's 3 h kill) is what each
+#                         of these must still fit in when it starts, or the run stops before touching the lab
 #   LIVE_CHECKPOINT_WAIT  seconds to wait after the exchange (default 360: a node cuts a checkpoint 300 s after activity)
 #   LIVE_OUT_DIR          where the tgz and the run record go, and unpacked/ (mode 700) for findings of a run that
 #                         stopped before packing (default $LAB_DIR/out/live)
@@ -102,6 +112,12 @@ GOOSE_SH=${LIVE_GOOSE_SH:-$ROOT/lab/goose.sh}
 WAIT=${LIVE_CHECKPOINT_WAIT:-360}
 STEP_TIMEOUT=${LIVE_STEP_TIMEOUT:-3600}
 GOOSE_TIMEOUT=${LIVE_GOOSE_TIMEOUT:-1800}
+STAGE_TIMEOUT=${LIVE_STAGE_TIMEOUT:-3600}
+PUT_TIMEOUT=${LIVE_PUT_TIMEOUT:-1200}
+ROLL_TIMEOUT=${LIVE_ROLL_TIMEOUT:-2400}
+ROLL_GRACE=${LIVE_ROLL_GRACE:-1800}
+HARD_S=${LIVE_HARD_LIMIT:-10200}
+ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-9000}
 START_S=$(date +%s)
 export LOOP_TOOLS=${LIVE_TOOLS:-$HOME/.cache/evidence-network-loop-live}
@@ -111,6 +127,7 @@ LOCK=$LAB_DIR/run/LIVE_RUN
 POP=population/live/population.json
 [[ $WAIT =~ ^[0-9]+$ ]] || refuse 2 "LIVE_CHECKPOINT_WAIT must be a whole number of seconds"
 [[ $GOOSE_TIMEOUT =~ ^[1-9][0-9]*$ && $DEADLINE_S =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_GOOSE_TIMEOUT and LIVE_DEADLINE must be positive whole numbers of seconds"
+[[ $STAGE_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_TIMEOUT =~ ^[1-9][0-9]*$ && $PUT_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_GRACE =~ ^[1-9][0-9]*$ && $HARD_S =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STAGE_TIMEOUT, LIVE_PUT_TIMEOUT, LIVE_ROLL_TIMEOUT, LIVE_ROLL_GRACE and LIVE_HARD_LIMIT must be positive whole numbers of seconds"
 [[ $STEP_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STEP_TIMEOUT must be a positive whole number of seconds"
 command -v timeout > /dev/null || refuse 2 "needs timeout (GNU coreutils) on PATH"
 
@@ -170,7 +187,8 @@ if [ "$DRY" = 1 ]; then
   other_run > /dev/null && echo "  NOTE: a lab.sh or loop.sh process runs: a real run would refuse (exit 3)"
   cat << EOF
   1. take $LOCK; git fetch origin main; HEAD must be origin/main with no tracked change
-  2. $LAB_SH tools into LOOP_TOOLS=$LOOP_TOOLS; $LAB_SH check; $LAB_SH put-src; $LAB_SH running
+  2. $LAB_SH tools into LOOP_TOOLS=$LOOP_TOOLS; $LAB_SH check; on drift${LAB_STAGE_DIR:+ (LAB_STAGE_DIR=$LAB_STAGE_DIR)}: $LAB_SH stage, $LAB_SH put-staged <staged dir>, $LAB_SH roll <staged dir> ${LOOP_LIVE_ENV:-<LOOP_LIVE_ENV>}
+     (env step scripts/live_env_repoint.py), then $LAB_SH check again; $LAB_SH put-src; $LAB_SH running
   3. window.from = $SINCE in $POP (restored on exit); LOOP_SEALED_SINCE=$SINCE
   4. $LAB_SH exchange, once: lab-2 pays lab-1 1,000 msat (lab-3 asks too); a refusal leaves 06 NOT_CHECKED, no retry
   5. wait ${WAIT}s for the checkpoints
@@ -191,6 +209,8 @@ if ! (set -o noclobber; printf '{"pid": %d, "started": "%s"}\n' "$$" "$STARTED_A
   refuse 3 "$LOCK exists ($(head -c 200 "$LOCK" 2> /dev/null)): another live run holds the lab, or one was killed; remove it only after checking"
 fi
 CHILD=""
+ROLLING=0
+KEEP_LOCK=0 # set when a roll leaves the lab in a state only a person should judge: the lock then stays, so no run starts on it
 POP_TOUCHED=0
 OWN_OUT=0
 OWN_GOUT=0
@@ -219,10 +239,24 @@ leave_clone() {
   fi || log "could not move $OUT out of the clone: remove it by hand before the next run"
 }
 cleanup() {
-  [ -n "$CHILD" ] && kill_tree "$CHILD"
+  if [ -n "$CHILD" ]; then
+    kill_tree "$CHILD"
+    # A roll cut off by a signal rolls itself back in its EXIT trap: the lock stays until that has finished.
+    if [ "$ROLLING" = 1 ]; then
+      # Cut off mid-roll: its own rollback runs, but nothing here proves it finished, so the lock stays for a person to clear after looking.
+      KEEP_LOCK=1
+      local w=0
+      while other_run > /dev/null && [ "$w" -lt "$ROLL_GRACE" ]; do sleep 1; w=$((w + 1)); done
+      if other_run > /dev/null; then
+        log "the lab roll was still running after ${ROLL_GRACE}s: the lab's state is unknown, $LOCK stays, a person must look (kit under $LAB_DIR/roll/)"
+      else
+        log "the run was stopped during the lab roll; its rollback has ended, $LOCK stays until a person has checked the lab (kit under $LAB_DIR/roll/)"
+      fi
+    fi
+  fi
   leave_clone
   [ "$POP_TOUCHED" = 1 ] && git -C "$ROOT" checkout -q -- "$POP"
-  rm -f "$LOCK"
+  [ "$KEEP_LOCK" = 1 ] || rm -f "$LOCK"
 }
 trap cleanup EXIT
 trap 'log "stopped by a signal"; exit 143' INT TERM HUP
@@ -230,6 +264,48 @@ trap 'log "stopped by a signal"; exit 143' INT TERM HUP
 waited() { "$@" & CHILD=$!; wait "$CHILD"; local rc=$?; CHILD=""; return $rc; }
 # The same, killed after STEP_TIMEOUT seconds (exit 124).
 bounded() { waited timeout -k 30 "$STEP_TIMEOUT" "$@"; }
+# bounded_for SECONDS KILL_GRACE COMMAND...: the same with its own limits (the roll's grace lets its own rollback finish after the TERM).
+bounded_for() { waited timeout -k "$2" "$1" "${@:3}"; }
+# The lab roll (loop#543): reached only when check found drift. Each phase stops the run (exit 5), naming itself.
+roll_lab() {
+  local out="$LAB_DIR/logs/live-stage.out" left staged
+  [ "$ROLL_ON" != 0 ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json); LIVE_ROLL=0, so the lab is not rolled"
+  [ -n "${LAB_STAGE_DIR:-}" ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json), and LAB_STAGE_DIR is not set, so the lab cannot be rolled"
+  [ -n "${LOOP_LIVE_ENV:-}" ] || refuse 5 "lab.sh check failed: pin drift against versions.lock, and LOOP_LIVE_ENV is not set, so the roll has no env file to repoint"
+  log "lab.sh check found drift: staging the resolved build and rolling the lab onto it"
+  left=$((HARD_S - ($(date +%s) - START_S)))
+  [ "$left" -ge $((STAGE_TIMEOUT + PUT_TIMEOUT + ROLL_TIMEOUT + ROLL_GRACE)) ] \
+    || refuse 5 "lab roll not started: ${left}s are left of the run's limit, a stage, put-staged and roll need ${STAGE_TIMEOUT}s+${PUT_TIMEOUT}s+${ROLL_TIMEOUT}s plus ${ROLL_GRACE}s for a rollback; the lab is on its previous build"
+  bounded_for "$STAGE_TIMEOUT" 30 "$LAB_SH" stage > "$out" 2> "$LAB_DIR/logs/live-stage.log"
+  rc=$?
+  [ "$rc" = 0 ] || refuse 5 "lab roll: lab.sh stage exited $rc (see $LAB_DIR/logs/live-stage.log); nothing was touched, the lab is on its previous build"
+  staged=$(sed -n 's/^export MESH_LLM_BIN=\(.*\)\/mesh-llm$/\1/p' "$out" | head -n 1)
+  [ -n "$staged" ] || refuse 5 "lab roll: lab.sh stage printed no staged build (see $out); nothing was touched, the lab is on its previous build"
+  bounded_for "$PUT_TIMEOUT" 30 "$LAB_SH" put-staged "$staged" > "$LAB_DIR/logs/live-put-staged.log" 2>&1
+  rc=$?
+  [ "$rc" = 0 ] || refuse 5 "lab roll: lab.sh put-staged exited $rc (see $LAB_DIR/logs/live-put-staged.log); nothing was touched, the lab is on its previous build"
+  ROLLING=1
+  KEEP_LOCK=1 # until the roll's exit code is read: a signal between its return and that point must not free the lab
+  ASG_LIVE_ENV="$ROOT/scripts/live_env_repoint.py" bounded_for "$ROLL_TIMEOUT" "$ROLL_GRACE" "$LAB_SH" roll "$staged" "$LOOP_LIVE_ENV" > "$LAB_DIR/logs/live-roll.log" 2>&1
+  rc=$?
+  ROLLING=0
+  case "$rc" in
+    0 | 1 | 2) KEEP_LOCK=0 ;;
+  esac
+  case "$rc" in
+    0) log "lab rolled onto $staged (see $LAB_DIR/logs/live-roll.log)" ;;
+    1) refuse 5 "lab roll failed and rolled back: every node is on its previous build (see $LAB_DIR/logs/live-roll.log)" ;;
+    2) refuse 5 "lab roll refused before it changed anything: the lab is on its previous build (see $LAB_DIR/logs/live-roll.log)" ;;
+    3) KEEP_LOCK=1; refuse 5 "lab roll failed and its rollback did not finish: $LOCK stays, a person must look (see $LAB_DIR/logs/live-roll.log and the kit under $LAB_DIR/roll/)" ;;
+    124 | 137) KEEP_LOCK=1; refuse 5 "lab roll timed out (exit $rc): the lab's state is unknown, $LOCK stays, a person must look (see $LAB_DIR/logs/live-roll.log and the kit under $LAB_DIR/roll/)" ;;
+    *) KEEP_LOCK=1; refuse 5 "lab roll exited $rc: the lab's state is unknown, $LOCK stays, a person must look (see $LAB_DIR/logs/live-roll.log)" ;;
+  esac
+  # roll repointed the env file at the staged build and proved it (check and running, twice): this run reads the new one. A failure from
+  # here on is no mixed build (the roll is done), but the lab now runs the staged build, so it is named as such.
+  # shellcheck disable=SC1090
+  . "$LOOP_LIVE_ENV" > /dev/null || refuse 5 "lab roll done, but sourcing LOOP_LIVE_ENV afterwards failed: the lab runs the staged build $staged, a person must look"
+  cd "$ROOT" || exit 2
+}
 
 others=$(other_run) && refuse 3 "another lab run is in progress: ${others//$'\n'/; }"
 git -C "$ROOT" fetch -q origin main || refuse 4 "git fetch origin main failed"
@@ -267,6 +343,13 @@ rc=$?
 bounded "$LAB_SH" check > /dev/null
 rc=$?
 [ "$rc" = 0 ] || [ "$rc" = 1 ] || refuse 5 "lab.sh check exited $rc"
+if [ "$rc" = 1 ]; then
+  roll_lab
+  # The guard after the roll: the lab must now match versions.lock.
+  bounded "$LAB_SH" check > /dev/null
+  rc=$?
+  [ "$rc" = 0 ] || refuse 5 "lab roll done (the roll's own check and running passed), but lab.sh check then exited $rc: the lab runs the staged build, a person must look (see $LAB_DIR/build.json)"
+fi
 [ "$rc" = 0 ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json)"
 # The second host's copy of lab/ and scripts/ is made from this commit first: `running` compares its lab/lab.sh with ours, and a
 # merge that changed it left the next run dead with exit 5 (loop#473, loop#513). Nothing when the lab has no second host.

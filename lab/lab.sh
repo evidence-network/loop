@@ -3,12 +3,16 @@
 # what goes back into this repository. LAB-BRINGUP.md is the runbook: run the commands in its
 # order, from a clone of this repository on the lab host.
 #
-#   lab/lab.sh [--dry-run] stage|roll|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
+#   lab/lab.sh [--dry-run] stage|put-staged|roll|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
 #
 #   stage     build the commits this run resolved for mesh-llm (the newest lab/asg-* branch) and the capsules plugin (main) from
 #             source and stage them, with their build stamps (BIN.commit) and source trees, under $LAB_STAGE_DIR; prints the
 #             MESH_LLM_BIN, MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC to export. Writes only there: it never stops, starts
 #             or installs into a node (rolling the nodes is the lab roll's job, LAB-BRINGUP.md section 1)
+#   put-staged STAGED_DIR   with a second host (LAB_REMOTE_NODES): send the staged build `stage` made to it, at the same path, and verify its
+#             marker there before it is swapped in (the roll needs the same bytes on both hosts, which two builds do not give; loop#543).
+#             A copy already there that verifies is reused. Nothing without LAB_REMOTE_NODES. The second host's LAB_STAGE_DIR (its
+#             loop-lab-remote environment file) must contain STAGED_DIR. live_daily.sh runs stage, put-staged and roll when `check` finds drift
 #   roll STAGED_DIR LIVE_ENV_FILE   the lab roll (loop#535): move every node onto the staged build `stage` made, keeping each node's HOME, mesh
 #             key, plugin key and book and the mesh's invite token (no new mesh). Records the pre-roll state and a rollback kit under
 #             $LAB_DIR/roll/<UTC time>-<dir name>/, checks the staged build, stops the nodes (not the witness or the relay), points each
@@ -1141,6 +1145,18 @@ cmd_put_src() {
     | RCMD_STDIN=1 rcmd put-src || die "cannot put this tree on $REMOTE_SSH (is its loop-lab-remote current? it needs the put-src verb)"
 }
 
+# put-staged STAGED_DIR: the staged build, tarred whole, to the second host's loop-lab-remote, which checks the marker before it swaps it in.
+cmd_put_staged() {
+  local D=${1:-}
+  [ "${#REMOTE[@]}" -gt 0 ] || { echo "put-staged: no second host (LAB_REMOTE_NODES is empty), nothing to send"; return 0; }
+  D=${D%/}
+  [[ $D =~ ^/[A-Za-z0-9._/-]+$ ]] || die "put-staged: the staged dir must be an absolute path of [A-Za-z0-9._/-]"
+  if [ "$DRY" = 1 ]; then say tar -C "$D" -cf - . '|' ssh -S "$(remote_sock)" "$REMOTE_SSH" put-staged "$D" "<marker sha256>"; return 0; fi
+  [ -f "$D/.asg-lab-rebuild" ] && [ "$(stage_marker "$D")" = "$(cat "$D/.asg-lab-rebuild")" ] || die "put-staged: $D is missing or does not match its marker (lab.sh stage)"
+  COPYFILE_DISABLE=1 tar -C "$D" -cf - . | RCMD_STDIN=1 rcmd put-staged "$D" "$(sha256sum < "$D/.asg-lab-rebuild" | cut -d' ' -f1)" \
+    || die "put-staged: cannot put $D on $REMOTE_SSH (is its loop-lab-remote current, with LAB_STAGE_DIR set?)"
+}
+
 cmd_stop() {
   local n p
   # Always lab-1..4: a lab started with LAB_TWINS=1 is stopped by a plain `stop` too. This host's own only.
@@ -2046,7 +2062,7 @@ cmd_roll() {
 
 # The second host's nodes are reached through the ssh session, and the steps read their ledgers from a fresh mirror.
 case "$cmd" in
-  put-src | start | roll | exchange | bind | commitments | bundles | twins | loop | ask | admit | deal | settle | dispute | refresh-mirror)
+  put-src | put-staged | start | roll | exchange | bind | commitments | bundles | twins | loop | ask | admit | deal | settle | dispute | refresh-mirror)
     ensure_tunnel || die "the remote nodes are not reachable" ;;
   status | join | witness) ensure_tunnel || true ;;  # driver-side files only; status says what it cannot reach
 esac
@@ -2062,5 +2078,6 @@ case "$cmd" in
   stage | check | running | tools | start | status | exchange | join | witness | relay | bind | entries | commitments | loop | admit | deal | bundles | settle | twins | dispute | ask | pack | stop | all) "cmd_$cmd" ;;
   judge-key) cmd_judge_key ;;
   put-src) cmd_put_src ;;
+  put-staged) cmd_put_staged "${2:-}" ;;
   *) sed -n '6p' "$0" | sed 's/^#   //' >&2; exit 2 ;;
 esac

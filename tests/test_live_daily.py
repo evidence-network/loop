@@ -50,7 +50,16 @@ pop=$(python3 -c 'import json; print(json.load(open("population/live/population.
 echo "$cmd since=${LOOP_SEALED_SINCE:--} window=$pop out=${LAB_OUT:--} tools=${LOOP_TOOLS:--}" >> "$STUB_LOG"
 w() { python3 -B "$STUB_ROOT/write_finding.py" "$LAB_OUT/$1" "$2"; }
 case "$cmd" in
-  check) exit "${STUB_CHECK_RC:-0}" ;;
+  check)
+    # STUB_CHECK_SEQ="1,0": the first check exits 1, the next 0 (a roll in between); the last value repeats.
+    if [ -n "${STUB_CHECK_SEQ:-}" ]; then
+      n=$(cat "$STUB_ROOT/check.n" 2> /dev/null || echo 0); echo $((n + 1)) > "$STUB_ROOT/check.n"
+      IFS=, read -r -a seq <<< "$STUB_CHECK_SEQ"; i=$n; [ "$i" -lt "${#seq[@]}" ] || i=$((${#seq[@]} - 1)); exit "${seq[$i]}"
+    fi
+    exit "${STUB_CHECK_RC:-0}" ;;
+  stage) echo "stage-args=$*" >> "$STUB_LOG"; printf 'export LOOP_DEPS=%s\nexport MESH_LLM_BIN=%s/ml-1-cap2/mesh-llm\n' "${LOOP_DEPS:-}" "${LAB_STAGE_DIR:-}"; exit "${STUB_STAGE_RC:-0}" ;;
+  put-staged) echo "put-staged-args=$*" >> "$STUB_LOG"; exit "${STUB_PUTSTAGED_RC:-0}" ;;
+  roll) echo "roll-args=$* asg_live_env=${ASG_LIVE_ENV:-}" >> "$STUB_LOG"; exit "${STUB_ROLL_RC:-0}" ;;
   running) exit "${STUB_RUNNING_RC:-0}" ;;
   put-src) exit "${STUB_PUTSRC_RC:-0}" ;;
   tools) exit "${STUB_TOOLS_RC:-0}" ;;
@@ -407,6 +416,70 @@ class LiveDailyTest(unittest.TestCase):
             self.assertNotIn("exchange", [c.split()[0] for c in self.calls()])
             self.assertEqual(list((self.clone / "findings").iterdir()), [])
             self.assert_untouched()
+
+    def roll_env(self, **extra):
+        envfile = self.tmp / "labenv.sh"
+        envfile.write_text("export LAB_DIR=%s\n" % self.lab)
+        return dict(LAB_STAGE_DIR=str(self.tmp / "stage"), LOOP_LIVE_ENV=str(envfile), **extra)
+
+    def cmds(self):
+        return [c.split()[0] for c in self.calls()]
+
+    def test_no_drift_does_no_roll(self):
+        r = self.run_daily(**self.roll_env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse({"stage", "put-staged", "roll"} & set(self.cmds()), self.cmds())
+        self.assertEqual(self.cmds().count("check"), 1)
+
+    def test_drift_stages_puts_rolls_and_checks_again_before_the_run(self):
+        r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        order = [c for c in self.cmds() if c in ("tools", "check", "stage", "put-staged", "roll", "put-src", "running", "exchange")]
+        self.assertEqual(order, ["tools", "check", "stage", "put-staged", "roll", "check", "put-src", "running", "exchange"])
+        staged = str(self.tmp / "stage" / "ml-1-cap2")
+        calls = "\n".join(self.calls())
+        self.assertIn(f"put-staged-args=put-staged {staged}", calls)
+        self.assertIn(f"roll-args=roll {staged} {self.tmp / 'labenv.sh'} asg_live_env={self.clone}/scripts/live_env_repoint.py", calls)
+        self.assertIn("lab rolled onto", r.stderr)
+        # The run is judged at the snapshot stage built from, and the pack still records it.
+        self.assertTrue((self.packed(f"{self.day()}-live-1") / "deps.json").exists())
+        self.assert_untouched()
+
+    def test_a_failed_stage_put_or_roll_stops_the_run_naming_the_step(self):
+        for env, why in (({"STUB_STAGE_RC": "1"}, "lab.sh stage exited 1"), ({"STUB_PUTSTAGED_RC": "1"}, "lab.sh put-staged exited 1"),
+                         ({"STUB_ROLL_RC": "1"}, "rolled back: every node is on its previous build"),
+                         ({"STUB_ROLL_RC": "2"}, "refused before it changed anything"),
+                         ({"STUB_ROLL_RC": "3"}, "a person must look"), ({"STUB_ROLL_RC": "9"}, "state is unknown")):
+            self.log.unlink(missing_ok=True)
+            (self.tmp / "stubs" / "check.n").unlink(missing_ok=True)
+            r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0", **env))
+            self.assertEqual(r.returncode, 5, (env, r.stderr))
+            self.assertIn(why, r.stderr)
+            self.assertNotIn("exchange", self.cmds())
+            self.assertNotIn("put-src", self.cmds())
+            self.assertEqual(list((self.clone / "findings").iterdir()), [])
+            # A rollback that did not finish, or a state nobody knows, keeps the lock: no run starts on that lab. Any other stop frees it.
+            keeps = env.get("STUB_ROLL_RC") in ("3", "9")
+            self.assertEqual((self.lab / "run" / "LIVE_RUN").exists(), keeps, env)
+            self.assertEqual(git("status", "--porcelain", cwd=self.clone), "")
+            (self.lab / "run" / "LIVE_RUN").unlink(missing_ok=True)
+
+    def test_a_roll_that_leaves_the_check_failing_stops_the_run(self):
+        r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,1"))
+        self.assertEqual(r.returncode, 5, r.stderr)
+        self.assertIn("lab roll done", r.stderr)  # the roll's own proof passed: named as a staged lab, not a previous one
+        self.assertNotIn("running", self.cmds())
+
+    def test_drift_without_a_stage_dir_or_with_roll_off_or_too_little_time_stops_before_touching_the_lab(self):
+        base = self.roll_env(STUB_CHECK_SEQ="1,0")
+        for env, why in (({"LAB_STAGE_DIR": ""}, "LAB_STAGE_DIR is not set"), ({"LIVE_ROLL": "0"}, "LIVE_ROLL=0"),
+                         ({"LIVE_HARD_LIMIT": "100"}, "lab roll not started")):
+            self.log.unlink(missing_ok=True)
+            (self.tmp / "stubs" / "check.n").unlink(missing_ok=True)
+            r = self.run_daily(**{**base, **env})
+            self.assertEqual(r.returncode, 5, (env, r.stderr))
+            self.assertIn(why, r.stderr)
+            self.assertFalse({"stage", "put-staged", "roll"} & set(self.cmds()), self.cmds())
 
     def test_refuses_off_origin_main_or_with_tracked_changes(self):
         (self.clone / "versions.lock").write_text((self.clone / "versions.lock").read_text() + "# local\n")
