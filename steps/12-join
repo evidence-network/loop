@@ -959,11 +959,9 @@ def judge_doctor(reply):
             fails.append(f"doctor --probe {check}: {state} ({f.get('detail', 'no detail')})")
     pic = found.get("policy_in_commitment")
     detail = str(pic.get("detail", "no detail")) if pic else ""
-    # doctor.rs policy_in_commitment: `missing` both when no commitment is served yet (pending) and when the
-    # one served does not verify or advertises another policy (a failure); the detail says which. The prefix
-    # below is the pinned plugin's text for the first (capsules-plugin d1f4edc, doctor.rs); another wording
-    # reads as a failure, so a pin bump must recheck it.
-    if pic is None or (pic.get("state") == "missing" and detail.startswith("no commitment is served")):
+    # doctor.rs policy_in_commitment (capsules-plugin v0.1.13 on, #250): NOT_CHECKED when no commitment is served
+    # yet, `missing` when the one served does not verify or advertises another policy, `present` when it holds.
+    if pic is None or pic.get("state") == "NOT_CHECKED":
         nc.append({"what": "the commitment the node serves on commitment/1, carrying the policy it answers under",
                    "why": f"doctor: {detail}" if pic else "doctor reports no policy_in_commitment finding",
                    "issue": live.ISSUE})
