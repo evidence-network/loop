@@ -1,0 +1,71 @@
+{
+  "asserts": "on a lab node, the plugin's admission decision for a peer is exactly one of GO or NO, recorded in the node's own ledger, naming its source and the operator policy it read by digest; the verdict follows from its source as the plugin decides, and each base-policy row it seals is one the plugin's rules give from the reads it seals; each such ledger record is Class 1 valid, its capsule_id recomputes and its producer signature verifies, in the AAC Go verifier, under the key the node's nodes/ entry publishes",
+  "detail": "node stevenmih-1: decisions since 2026-12-01T17:55:00Z (plugin build 886f144a79f9); node stevenmih-1: 0 of 15712 ledger records carry an admission decision (0 GO, 0 NO), read-only; node stevenmih-2: decisions since 2026-12-01T17:55:00Z (plugin build 886f144a79f9), 88 earlier set aside; node stevenmih-2: 89 of 8768 ledger records carry an admission decision, 1 judged (1 GO, 0 NO), read-only; node stevenmih-3: decisions since 2026-12-01T17:55:00Z (plugin build 886f144a79f9), 111 earlier set aside; node stevenmih-3: 112 of 20160 ledger records carry an admission decision, 1 judged (1 GO, 0 NO), read-only; of the base-policy rows sealed, 2 were fixed by the record and matched it, 10 are values the rules allow but the record does not fix (rows.json) and 0 disagree. Each decision is GO or NO, names its source, cites the operator policy it read by digest (or is a NO sealed with no readable policy), carries no member beyond the plugin's own and names the peer by commitment only; its verdict follows from its source alone, the same for one peer under one policy digest; each row it seals is one the base policy's rules give from what it read. Each decision record is Class 1 valid, its capsule_id recomputes and its producer signature verifies, in the AAC Go verifier, under the key the node publishes. Each node's decisions are all its ledger held at the checkpoint it signed, its copy checked with loop-ledger-check under that key. Spend: none; this step pays nothing (would spend 0 USD). Outside this step's assertion: each base-policy row's value where the sealed decision does not fix it: identity's fail or not_read on no card, key age on a cited card, and the three local rows: evidence-network/loop#81. Outside this step's assertion: the routing path enforcing the decision when it chooses a candidate: Mesh-LLM/mesh-llm#2061.",
+  "finished": "2026-12-01T18:03:12Z",
+  "name": "admit",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "da5e92ef32831abb75c7452fc2759132e81cb0ea",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "capsules": {
+      "ref": "ed74f880048aaa727f013d4bfc684632a6c8b86c",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "mesh-llm": {
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "repository": "ethanyzhang/mesh-llm"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "nodes.json",
+      "sha256": "d1bf184c9538faac0e5ce9c8bc191caf79457e8e93a0ac6084cab22049c8fdd0"
+    },
+    {
+      "path": "stevenmih-1/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "a49f5d218c0a5851e1752763c27d0b2715e93b6993ebe039191da01924949c64"
+    },
+    {
+      "path": "stevenmih-1/ledger/capsules.jsonl",
+      "sha256": "6c6474afc4a96d4f9985b52f0bee5854a16bbb57573dbeb0e35d492e17c55e46"
+    },
+    {
+      "path": "stevenmih-2/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "3d09c79864aa86e453f98fdd44194dad3ad7be04ed81c5d1105e54019b240a39"
+    },
+    {
+      "path": "stevenmih-2/ledger/capsules.jsonl",
+      "sha256": "440f57dc89db05feebaad3bb4e9f05880d4c08f053f52b52d5a7462d1990698e"
+    },
+    {
+      "path": "stevenmih-2/decisions.jsonl",
+      "sha256": "726ea722209169b0c2844951affca4882801d0b13f45ebe5de07e6538add99fe"
+    },
+    {
+      "path": "stevenmih-2/rows.json",
+      "sha256": "1c3254af72d0c879ad1ec86e17fa4d6610833771586a9debcff011804618abd2"
+    },
+    {
+      "path": "stevenmih-3/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "f421ecf214cf56eadd8e399b08d99d1f0d909e238a4bba5a3ae5eca79ca9e864"
+    },
+    {
+      "path": "stevenmih-3/ledger/capsules.jsonl",
+      "sha256": "db57fd24d9f9b7dd90867daa7864d5e1f075a8205e8455d84e52f778bcbc5666"
+    },
+    {
+      "path": "stevenmih-3/decisions.jsonl",
+      "sha256": "0f744444be2a31593e4756daa2555f56b21aba115e7b89f4d0f81c68a13c39bf"
+    },
+    {
+      "path": "stevenmih-3/rows.json",
+      "sha256": "6cca62d5968d8460ebec54a9dd38a212d5f12ab841b7a2e2e5db4006186d4836"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-01T18:03:06Z",
+  "step": "04"
+}
