@@ -480,6 +480,8 @@ refresh_mirror() {
 # (.asg-lab-rebuild: sha256 of every file); one that exists is verified and reused, never written into. It holds mesh-llm and its
 # native-runtimes/, the capsules binary and the plugin archive, and a BIN.commit stamp next to each binary (what `check` reads). The
 # source trees stay beside it ($LAB_STAGE_DIR/src/<name>-<commit>) as MESH_LLM_SRC and CAPSULES_SRC. Nothing here touches a node.
+# just_has RECIPE: the justfile in the current directory has that recipe.
+just_has() { just --summary 2> /dev/null | tr ' ' '\n' | grep -qx "$1"; }
 stage_marker() { (cd "$1" && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum); }
 cmd_stage() {
   ensure_deps
@@ -513,10 +515,11 @@ cmd_stage() {
       || die "stage: cannot fetch the resolved commits"
     local part="$d.partial-$$" capver
     rm -rf "$part"; mkdir -p "$part" || die "stage: cannot make $part"
-    # `just release-build` builds only the host: the Skippy runtime is its own recipe (just/build.just: "Download or build only the Skippy
-    # runtime, into target/<profile>/native-runtimes"), run here for the cpu backend the lab nodes use.
+    # An older mesh-llm's `just release-build` builds only the host: the Skippy runtime is its own recipe (just/build.just: "Download or build
+    # only the Skippy runtime, into target/<profile>/native-runtimes"), run here for the cpu backend the lab nodes use. A newer one has no
+    # `runtime` recipe, its release-build already builds the runtime into dist/native-runtimes (loop#543: 3f8da458), so it is run only when it exists.
     (cd "$src/mesh-llm-$mesh_sha" && CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just release-build \
-       && CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just runtime release cpu) \
+       && { just_has runtime || exit 0; CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just runtime release cpu; }) \
       || { rm -rf "$part"; die "stage: the mesh-llm release build or its runtime failed (commit $mesh_sha)"; }
     local runtime="$src/mesh-llm-$mesh_sha/target/release/native-runtimes"
     [ -d "$runtime" ] || runtime="$src/mesh-llm-$mesh_sha/dist/native-runtimes"

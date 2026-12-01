@@ -88,6 +88,24 @@ def read_policy(console_port):
 class RollUnitTest(unittest.TestCase):
     """lab/roll.py: reading and rewriting a saved launcher and config, and reading a policy."""
 
+
+    def test_stage_runs_the_runtime_recipe_only_when_the_mesh_llm_justfile_has_one(self):
+        # loop#543: at mesh-llm 3f8da458 `just runtime` is gone (release-build builds the runtime), and stage died on it after a 16 minute build.
+        fn = next(l for l in LAB.read_text().splitlines() if l.startswith("just_has()"))
+        with tempfile.TemporaryDirectory() as d:
+            for name, summary, want in (("old", "build default runtime smoke", 0), ("new", "build default release-build release-runtime-build", 1)):
+                just = Path(d) / name / "just"
+                just.parent.mkdir()
+                just.write_text(f"#!/bin/sh\n[ \"$1\" = --summary ] && echo '{summary}'\n")
+                just.chmod(0o755)
+                r = subprocess.run(["bash", "-c", fn + "\njust_has runtime"], env={"PATH": f"{just.parent}:/usr/bin:/bin"})
+                self.assertEqual(r.returncode, want, name)
+            # No justfile at all (just fails): no recipe.
+            bad = Path(d) / "bad" / "just"
+            bad.parent.mkdir()
+            bad.write_text("#!/bin/sh\nexit 1\n")
+            bad.chmod(0o755)
+            self.assertEqual(subprocess.run(["bash", "-c", fn + "\njust_has runtime"], env={"PATH": f"{bad.parent}:/usr/bin:/bin"}).returncode, 1)
     def files(self):
         t = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, t)
