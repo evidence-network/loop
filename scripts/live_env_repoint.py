@@ -46,8 +46,9 @@ def sourced(path):
     """The five values a fresh bash reads from the file."""
     # As live_daily.sh sources it (no -u there, but an unset name must read as a difference, and a failing source is a failure).
     script = "set -u; . " + shlex.quote(path) + " > /dev/null 2>&1 || exit 1; " + "; ".join(f'printf "%s\\n" "${{{k}-}}"' for k in KEYS)
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, preexec_fn=default_signals, env={k: v for k, v in os.environ.items() if k not in KEYS})  # the roll's own exports must not mask the file
-    return dict(zip(KEYS, r.stdout.split("\n"))) if r.returncode == 0 else {}
+    r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, preexec_fn=default_signals, env={k: v for k, v in os.environ.items() if k not in KEYS})  # the roll's own exports must not mask the file
+    out = r.stdout.decode("utf-8", "replace").split("\n")
+    return dict(zip(KEYS, out)) if r.returncode == 0 else {}
 
 
 def write_private(path, text, mode):
@@ -76,7 +77,7 @@ def repoint(path, env=os.environ):
         os.replace(tmp, path)
         try:
             got = sourced(path)
-        except (subprocess.SubprocessError, OSError):  # a hung or broken proof is a failed proof
+        except Exception:  # a hung or broken proof is a failed proof, whatever it raised
             got = {}
         bad = [k for k in KEYS if got.get(k) != want[k]]
         if bad:

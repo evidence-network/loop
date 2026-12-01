@@ -77,6 +77,13 @@ class RepointTest(unittest.TestCase):
         self.assertIn("MESH_LLM_SRC", r.stderr)
         self.assertEqual(self.env.read_text(), text)
 
+    def test_a_proof_that_prints_bytes_that_are_not_text_is_a_failed_proof_and_restores(self):
+        self.env.write_text(OLD + "printf '\\377' >&2; export MESH_LLM_BIN=$'\\xff'\n")
+        text = self.env.read_text()
+        r = self.run_it()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.env.read_text(), text)
+
     def test_usage_and_a_missing_file(self):
         self.assertEqual(subprocess.run([sys.executable, "-I", str(SCRIPT)], capture_output=True).returncode, 2)
         self.assertEqual(self.run_it(path=self.tmp / "none.sh").returncode, 1)

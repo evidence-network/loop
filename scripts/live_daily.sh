@@ -285,9 +285,13 @@ roll_lab() {
   rc=$?
   [ "$rc" = 0 ] || refuse 5 "lab roll: lab.sh put-staged exited $rc (see $LAB_DIR/logs/live-put-staged.log); nothing was touched, the lab is on its previous build"
   ROLLING=1
+  KEEP_LOCK=1 # until the roll's exit code is read: a signal between its return and that point must not free the lab
   ASG_LIVE_ENV="$ROOT/scripts/live_env_repoint.py" bounded_for "$ROLL_TIMEOUT" "$ROLL_GRACE" "$LAB_SH" roll "$staged" "$LOOP_LIVE_ENV" > "$LAB_DIR/logs/live-roll.log" 2>&1
   rc=$?
   ROLLING=0
+  case "$rc" in
+    0 | 1 | 2) KEEP_LOCK=0 ;;
+  esac
   case "$rc" in
     0) log "lab rolled onto $staged (see $LAB_DIR/logs/live-roll.log)" ;;
     1) refuse 5 "lab roll failed and rolled back: every node is on its previous build (see $LAB_DIR/logs/live-roll.log)" ;;
