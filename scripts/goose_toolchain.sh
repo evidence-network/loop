@@ -103,7 +103,7 @@ _tc_ensure_rust() {
     echo "goose_tools: no Rust $want download is pinned for this machine ($(uname -s) $(uname -m)); install Rust $min or newer from https://rustup.rs, put cargo on PATH, then run this again" >&2
     return 1; }
   url="${LOOP_RUSTUP_URL_BASE:-https://static.rust-lang.org/rustup/archive}/$rustup/$RUST_TRIPLE/rustup-init"
-  echo "Installing Rust $want for this demo only (about 550 MB, same folder; your own Rust and shell settings are not touched)..." >&2
+  echo "Installing Rust $want for this demo only (about 550 MB, under $tc; your own Rust and shell settings are not touched)..." >&2
   mkdir -p "$tc" && tmp=$(mktemp -d "$tc/rustup-download.XXXXXX") || return 1
   log=$tc/rust-install.log
   echo "Rust $min or newer (cargo and rustc) is not on PATH; downloading the official rustup installer $rustup from $url, which then downloads Rust $want from static.rust-lang.org into $tc/cargo and $tc/rustup" > "$log"
@@ -117,7 +117,7 @@ _tc_ensure_rust() {
   export RUSTUP_HOME=$tc/rustup CARGO_HOME=$tc/cargo; PATH=$tc/cargo/bin:$PATH
   _tc_rust_ok || {
     tail -n 20 "$log" >&2
-    echo "goose_tools: Rust was not installed (the full log is $log); install Rust $min or newer by hand from https://rustup.rs, put cargo on PATH, then run this again" >&2
+    echo "Install failed while installing Rust; the full log is $log. Fix what it names, then run the command again, or install Rust $min or newer yourself from https://rustup.rs." >&2
     return 1; }
 }
 

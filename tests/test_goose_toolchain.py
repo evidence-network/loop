@@ -124,8 +124,8 @@ class ToolchainTest(unittest.TestCase):
         self.assertIn(f"home={self.tools}/toolchain/cargo", r.stdout)
         args = (self.tools / "toolchain/cargo/args").read_text().split()
         self.assertEqual(args, ["-y", "--no-modify-path", "--profile", "minimal", "--default-toolchain", "1.100.1"])
-        self.assertIn("Installing Rust 1.100.1 for this demo only (about 550 MB, same folder; your own Rust and shell settings "
-                      "are not touched)...", r.stderr)
+        self.assertIn(f"Installing Rust 1.100.1 for this demo only (about 550 MB, under {self.tools}/toolchain; your own Rust and "
+                      "shell settings are not touched)...", r.stderr)
 
     def use_rustup(self, body):
         """A stand-in rustup-init with this shell body before it installs the stub cargo and rustc, pinned in the lock."""
@@ -142,8 +142,8 @@ class ToolchainTest(unittest.TestCase):
                         "echo 'cargo:rerun-if-env-changed=CFLAGS' >&2; echo 'CFLAGS = None' >&2")
         r = self.ensure({**self.GO, **self.CURL})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stderr.splitlines(), ["Using your Go 1.27.2", "Installing Rust 1.100.1 for this demo only (about 550 MB, "
-                                                 "same folder; your own Rust and shell settings are not touched)..."])
+        self.assertEqual(r.stderr.splitlines(), ["Using your Go 1.27.2", f"Installing Rust 1.100.1 for this demo only (about 550 MB, "
+                                                 f"under {self.tools}/toolchain; your own Rust and shell settings are not touched)..."])
         log = (self.tools / "toolchain/rust-install.log").read_text()
         self.assertIn("in your PATH", log)
         self.assertIn("cargo:rerun-if-env-changed=CFLAGS", log)
@@ -153,15 +153,15 @@ class ToolchainTest(unittest.TestCase):
         r = self.ensure({**self.GO, **self.CURL})
         self.assertEqual(r.returncode, 1)
         self.assertIn("error: could not download component", r.stderr)
-        self.assertIn(f"Rust was not installed (the full log is {self.tools}/toolchain/rust-install.log); install Rust 1.88.0 or "
-                      "newer by hand from https://rustup.rs", r.stderr)
+        self.assertIn(f"Install failed while installing Rust; the full log is {self.tools}/toolchain/rust-install.log. Fix what it "
+                      "names, then run the command again, or install Rust 1.88.0 or newer yourself from https://rustup.rs.", r.stderr)
 
     def test_a_rustup_init_with_a_wrong_digest_never_runs(self):
         self.write_lock(self.go_sha, "f" * 64)
         r = self.ensure({**self.GO, **self.CURL})
         self.assertEqual(r.returncode, 1)
         self.assertIn("not using it", r.stderr)
-        self.assertIn("install Rust 1.88.0 or newer by hand from https://rustup.rs", r.stderr)
+        self.assertIn("Install failed while installing Rust; the full log is", r.stderr)
         self.assertFalse((self.tools / "toolchain/cargo/args").exists())
 
     def test_the_second_run_finds_the_installed_toolchain_and_downloads_nothing(self):
@@ -245,8 +245,8 @@ class BuildLinesTest(unittest.TestCase):
         r = self.run_tools({"12-join": "echo 'internal/deal/x.go:186: not enough arguments'; exit 1"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("internal/deal/x.go:186: not enough arguments", r.stderr)
-        self.assertIn(f"goose_tools: install failed while building the join tool (steps/12-join.setup.sh); the full log is "
-                      f"{self.dir / 't/install-logs/12-join.log'}. Fix what it names, then run the command again.", r.stderr)
+        self.assertIn(f"Install failed while building the join tool; the full log is {self.dir / 't/install-logs/12-join.log'}. "
+                      "Fix what it names, then run the command again.", r.stderr)
         self.assertNotIn("4 of 5", r.stderr)
 
 

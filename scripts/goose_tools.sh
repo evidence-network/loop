@@ -104,7 +104,7 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
   echo "Building the demo's tools, $n of 5: $what..." >&2
   if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
     tail -n 20 "$logs/$s.log" >&2
-    echo "goose_tools: install failed while building $what (steps/$s.setup.sh); the full log is $logs/$s.log. Fix what it names, then run the command again." >&2
+    echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again." >&2
     exit 1
   fi
 done
