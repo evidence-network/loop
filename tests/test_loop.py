@@ -349,8 +349,7 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines()[-1][:5], "DONE:")
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         results = {n: self.finding(f"{n}-{d}", out)["result"] for n, d in self.GOOSE_NAMES.items()}
-        self.assertIn("What this run checked: the purchase (steps 05 and 06 passed) and the seller's history card (steps 07 "
-                      "and 12 passed).", r.stdout)
+        self.assertIn("Purchase (steps 05 and 06): checked.\nSeller's history card (steps 07 and 12): checked.", r.stdout)
         # 01 passes on the capsule the Goose node sealed (loop_seal), 03 on the commitments the nodes signed
         # (loop_advertise); 06 reads the nodes' payer and payee legs against the mock rail
         self.assertEqual(results.pop("01"), "PASS")

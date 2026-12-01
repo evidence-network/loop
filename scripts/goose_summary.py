@@ -134,7 +134,7 @@ UNCHECKED = {
     "11": "not checked: the public report page is not built from Goose runs yet",
 }
 # The parts of the run a person asks about, and the steps that must have passed for each to count as checked.
-PARTS = (("the purchase", ("05", "06")), ("the seller's history card", ("07", "12")))
+PARTS = (("Purchase", ("05", "06")), ("Seller's history card", ("07", "12")))
 
 
 def step_line(nn, name, res, out):
@@ -152,18 +152,19 @@ def step_line(nn, name, res, out):
     return f"{nn} {name}: {what}"
 
 
-def checked_line(results):
-    """Whether the purchase and the seller's card were checked, said only from the steps that passed in this run."""
+def checked_lines(results):
+    """One verdict per part a person asks about (the purchase, the seller's card), from the steps that passed in this run:
+    "Purchase (steps 05 and 06): checked." or "...: not checked, step 05 did not pass." """
     have = {nn: res for nn, _, res in results}
-    said = []
+    lines = []
     for part, steps in PARTS:
         missing = [nn for nn in steps if have.get(nn) != "PASS"]
+        head = f"{part} (steps {steps[0]} and {steps[1]}): "
         if not missing:
-            said.append(f"{part} (steps {steps[0]} and {steps[1]} passed)")
+            lines.append(head + "checked.")
         else:
-            which = " and ".join(missing)
-            said.append(f"{part} was not checked (step{'s' if len(missing) > 1 else ''} {which} did not pass)")
-    return "What this run checked: " + " and ".join(said) + "."
+            lines.append(head + f"not checked, step{'s' if len(missing) > 1 else ''} {' and '.join(missing)} did not pass.")
+    return lines
 
 
 def in_order(results):
@@ -199,7 +200,7 @@ def page(headline, closing, receipt, cards, results, out):
                          ("What it says (the seller's own statement)", e(card_text(c))), ("Card", e(c["derivation"])),
                          ("Evidence stream", f"<code>{e(c['stream'])}</code>")])]
     if results:
-        parts += ["<h2>Steps</h2>", f"<p>{e(checked_line(results))}</p>", "<ul>" + "".join(
+        parts += ["<h2>Steps</h2>", "".join(f"<p>{e(x)}</p>" for x in checked_lines(results)), "<ul>" + "".join(
             f"<li>{e(step_line(nn, name, res, out))}</li>" for nn, name, res in in_order(results)) + "</ul>"]
     css = ("body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}"
            "th{text-align:left;padding-right:1rem;vertical-align:top}code{word-break:break-all}.end{font-weight:600}")
@@ -296,7 +297,7 @@ def main(argv=None):
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results, a.out))
     if results:  # loop.sh prints no raw step list for the Goose rehearsal; this is the one a person reads (loop#549)
-        out += [step_line(nn, name, res, a.out) for nn, name, res in in_order(results)] + ["", checked_line(results)]
+        out += [step_line(nn, name, res, a.out) for nn, name, res in in_order(results)] + [""] + checked_lines(results)
     if receipt:
         out += ["", f"Purchase: yes (simulated payment, no money moved). Bought {receipt['item']} for {receipt['amount']} "
                     f"(simulated), paid by the buyer to the seller (both Goose nodes this simulated run started; seller's key "

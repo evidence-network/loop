@@ -226,11 +226,11 @@ class StepLinesTest(unittest.TestCase):
         self.assertIn("09 dispute: not checked: a Goose node cannot raise a dispute over a deal yet, so none was tried", steps)
         self.assertNotIn("NOT_CHECKED", text)
         self.assertNotIn(" PASS", text)
-        self.assertIn("What this run checked: the purchase (steps 05 and 06 passed) and the seller's history card (steps 07 "
-                      "and 12 passed).", lines)
+        self.assertIn("Purchase (steps 05 and 06): checked.", lines)
+        self.assertIn("Seller's history card (steps 07 and 12): checked.", lines)
         page = (self.out / "status.html").read_text()
         self.assertIn("<li>08 verify: not checked yet: nobody outside this run has re-checked", page)
-        self.assertIn("What this run checked: the purchase (steps 05 and 06 passed)", page)
+        self.assertIn("<p>Purchase (steps 05 and 06): checked.</p>", page)
 
     def test_a_failed_or_malformed_step_says_what_failed_and_where_its_log_is(self):
         log = self.out / "12-join" / "loop-step.log"
@@ -242,15 +242,16 @@ class StepLinesTest(unittest.TestCase):
                       f"card that checks out \u2014 see {log}", text)
         self.assertIn(f"05 deal: failed: both sides signed their half of the same deal and each holds the other's \u2014 see "
                       f"{self.out / '05-deal' / 'finding.json'}", text)
-        self.assertIn("What this run checked: the purchase was not checked (step 05 did not pass) and the seller's history "
-                      "card was not checked (step 12 did not pass).", text)
+        self.assertIn("Purchase (steps 05 and 06): not checked, step 05 did not pass.", text)
+        self.assertIn("Seller's history card (steps 07 and 12): not checked, step 12 did not pass.", text)
+        self.assertNotIn("What this run checked", text)
 
     def test_a_step_that_did_not_run_is_never_said_to_be_checked(self):
         res = self.root / "results.txt"
         res.write_text("01 seal PASS\n05 deal PASS\n")
-        lines = goose_summary.checked_line([tuple(x.split()) for x in res.read_text().splitlines()])
-        self.assertEqual(lines, "What this run checked: the purchase was not checked (step 06 did not pass) and the seller's "
-                                "history card was not checked (steps 07 and 12 did not pass).")
+        lines = goose_summary.checked_lines([tuple(x.split()) for x in res.read_text().splitlines()])
+        self.assertEqual(lines, ["Purchase (steps 05 and 06): not checked, step 06 did not pass.",
+                                 "Seller's history card (steps 07 and 12): not checked, steps 07 and 12 did not pass."])
         # A step with no plain sentence of its own that was not checked still says where the reason is.
         line = goose_summary.step_line("03", "advertise", "NOT_CHECKED", self.out)
         self.assertEqual(line, f"03 advertise: not checked in this run (the reason is in {self.out / '03-advertise' / 'finding.json'})")
