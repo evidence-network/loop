@@ -394,9 +394,18 @@ twins_wait() { # SECONDS WHAT CMD...
 }
 node_ready() { curl -fsS "$(console "$1")/api/status" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("llama_ready") is True else 1)'; }
 model_ready() { curl -fsS "$(console lab-1)/api/status" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("llama_ready") is True else 1)'; }
+# The routing wait compares /v1/models ids, which carry an HF ref's @revision; run/model-name holds the advertised name without it
+# (start saves it at its end). The roll, a later invocation whose environment need not name the model as start's did, takes the
+# id from lab-1 once it is up, whatever the settings: ROUTE_NAME, set by route_name_from_lab1. start's own waits run while
+# MODEL_NAME is still that id (loop#543).
+ROUTE_NAME=""
+route_name_from_lab1() {
+  [ "$DRY" = 1 ] && return 0
+  ROUTE_NAME=$(curl -fsS "http://127.0.0.1:$(api_port lab-1)/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])') || return 1
+}
 routes_model() {
   curl -fsS "http://127.0.0.1:$(api_port "$1")/v1/models" \
-    | python3 -c 'import json,sys; sys.exit(0 if any(m.get("id") == sys.argv[1] for m in json.load(sys.stdin).get("data", [])) else 1)' "$MODEL_NAME"
+    | python3 -c 'import json,sys; sys.exit(0 if any(m.get("id") == sys.argv[1] for m in json.load(sys.stdin).get("data", [])) else 1)' "${ROUTE_NAME:-$MODEL_NAME}"
 }
 knows_own_id() { if is_remote "$1"; then [ -n "$(rcmd node-id "$1" 2> /dev/null | tr -d '[:space:]')" ]; else [ -s "$(data_of "$1")/self-peer-id" ]; fi; }
 # Captured, not piped into grep -q: a SIGPIPE to ss under pipefail would report a busy port free (#506).
@@ -1894,6 +1903,7 @@ roll_start_nodes() {
       local have; have=$(sha256sum < "$(token_file)" | cut -d' ' -f1)
       [ "$have" = "$want_sha" ] || die "roll: the invite token file changed during the roll"
       [ "$got" = "$(tr -d '\n' < "$(token_file)" | sha256sum | cut -d' ' -f1)" ] || die "roll: lab-1 restarted with a different invite token: that is a new mesh"
+      route_name_from_lab1 || die "roll: lab-1 lists no model"
     fi
     roll_wait_node "$n" || return 1
   done
@@ -1947,7 +1957,7 @@ roll_exit() {
       local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n"); CAPSULES_BIN=$c
       launch_saved "$n" || bad=1
     fi
-    [ "$n" != lab-1 ] || wait_for 600 "lab-1 (old build) has loaded the model" model_ready || bad=1
+    [ "$n" != lab-1 ] || { wait_for 600 "lab-1 (old build) has loaded the model" model_ready && route_name_from_lab1; } || bad=1
     roll_wait_node "$n" || bad=1
   done
   for n in "${NODES[@]}"; do node_up "$n" || { echo "lab.sh: ROLLBACK: $n's console does not answer" >&2; bad=1; }; done
