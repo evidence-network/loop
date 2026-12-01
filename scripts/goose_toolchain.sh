@@ -73,14 +73,15 @@ _tc_platform() {
 
 _tc_ensure_go() {
   local tc=$1 want min sha url tmp
-  _tc_go_ok && return 0
+  _tc_go_ok && { echo "Using your Go $(_tc_go_version)" >&2; return 0; }
   if [ -x "$tc/go/bin/go" ]; then PATH=$tc/go/bin:$PATH; _tc_go_ok && return 0; fi
   want=$(_tc_get go); min=$(_tc_get min-go)
   _tc_platform && sha=$(_tc_get go-sha256 "$GO_PLATFORM") && [ -n "$sha" ] || {
     echo "goose_tools: no Go $want download is pinned for this machine ($(uname -s) $(uname -m)); install Go $min or newer from https://go.dev/dl/, put it on PATH, then run this again" >&2
     return 1; }
   url="${LOOP_GO_URL_BASE:-https://go.dev/dl}/go$want.$GO_PLATFORM.tar.gz"
-  echo "goose_tools: Go $min or newer is not on PATH (found: ${_tc_have_go:-none}); downloading Go $want from $url (about 80 MB) into $tc/go. Your own Go, if any, is not touched." >&2
+  # Sizes on disk, measured on a clean $LOOP_TOOLS (linux-arm64, 2026-12-01: Go 278 MB, Rust 525 MB), loop#547.
+  echo "Installing Go $want for this demo only (about 300 MB, under $tc; your own Go is not touched)..." >&2
   mkdir -p "$tc" && tmp=$(mktemp -d "$tc/go-download.XXXXXX") || return 1
   if _tc_fetch "$url" "$tmp/go.tar.gz" "$sha" && tar -xzf "$tmp/go.tar.gz" -C "$tmp"; then
     rm -rf "$tc/go" && mv "$tmp/go" "$tc/go"
@@ -91,8 +92,8 @@ _tc_ensure_go() {
 }
 
 _tc_ensure_rust() {
-  local tc=$1 want min sha url tmp rustup
-  _tc_rust_ok && return 0
+  local tc=$1 want min sha url tmp rustup log
+  _tc_rust_ok && { echo "Using your Rust $(_tc_rust_version rustc)" >&2; return 0; }
   if [ -x "$tc/cargo/bin/cargo" ]; then
     export RUSTUP_HOME=$tc/rustup CARGO_HOME=$tc/cargo; PATH=$tc/cargo/bin:$PATH
     _tc_rust_ok && return 0
@@ -102,20 +103,26 @@ _tc_ensure_rust() {
     echo "goose_tools: no Rust $want download is pinned for this machine ($(uname -s) $(uname -m)); install Rust $min or newer from https://rustup.rs, put cargo on PATH, then run this again" >&2
     return 1; }
   url="${LOOP_RUSTUP_URL_BASE:-https://static.rust-lang.org/rustup/archive}/$rustup/$RUST_TRIPLE/rustup-init"
-  echo "goose_tools: Rust $min or newer (cargo and rustc) is not on PATH; downloading the official rustup installer $rustup from $url, which then downloads Rust $want from static.rust-lang.org (about 150 MB) into $tc/cargo and $tc/rustup. Your own Rust, if any, and your shell profile are not touched." >&2
+  echo "Installing Rust $want for this demo only (about 550 MB, same folder; your own Rust and shell settings are not touched)..." >&2
   mkdir -p "$tc" && tmp=$(mktemp -d "$tc/rustup-download.XXXXXX") || return 1
+  log=$tc/rust-install.log
+  echo "Rust $min or newer (cargo and rustc) is not on PATH; downloading the official rustup installer $rustup from $url, which then downloads Rust $want from static.rust-lang.org into $tc/cargo and $tc/rustup" > "$log"
   if _tc_fetch "$url" "$tmp/rustup-init" "$sha"; then
     chmod 755 "$tmp/rustup-init"
-    RUSTUP_HOME=$tc/rustup CARGO_HOME=$tc/cargo "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain "$want" < /dev/null >&2
+    # The installer's own output (its advice to change PATH, which this run does for itself; its build lines) goes to the
+    # log only: a person sees it when the install fails (loop#547).
+    RUSTUP_HOME=$tc/rustup CARGO_HOME=$tc/cargo "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain "$want" < /dev/null >> "$log" 2>&1
   fi
   rm -rf "$tmp"
   export RUSTUP_HOME=$tc/rustup CARGO_HOME=$tc/cargo; PATH=$tc/cargo/bin:$PATH
-  _tc_rust_ok || { echo "goose_tools: Rust was not installed; install Rust $min or newer by hand from https://rustup.rs, put cargo on PATH, then run this again" >&2; return 1; }
+  _tc_rust_ok || {
+    tail -n 20 "$log" >&2
+    echo "goose_tools: Rust was not installed (the full log is $log); install Rust $min or newer by hand from https://rustup.rs, put cargo on PATH, then run this again" >&2
+    return 1; }
 }
 
 goose_toolchain_ensure() {
   local tc=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/toolchain
-  _tc_have_go=$(_tc_go_version)
   _tc_ensure_go "$tc" && _tc_ensure_rust "$tc"
 }
 

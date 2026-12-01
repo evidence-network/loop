@@ -1046,3 +1046,29 @@ print(json.dumps({"least": least, "refused": refused}))
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PurchaseProgressTest(unittest.TestCase):
+    """The lines a person sees while the purchase runs (loop#476): each part is named before it starts, and part 2 says it
+    waits on purpose, so the two quiet minutes of the ask session are explained before they begin. Stub tools, no Goose."""
+
+    def test_each_part_is_named_before_it_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            tools = Path(d) / "tools"
+            for f in ("src/python/examples/goose/loop_server.py", "bin/capsulectl-deal", "bin/capsule-engine"):
+                (tools / f).parent.mkdir(parents=True, exist_ok=True)
+                (tools / f).write_text("")
+            py = tools / "venv" / "bin" / "python"
+            py.parent.mkdir(parents=True)
+            # The deal session succeeds; the ask session says it ran, then fails, so the run stops right after it.
+            py.write_text('#!/bin/sh\ncase "$2" in *goose_ask_session.py) echo "ask session ran"; exit 1 ;; esac\nexit 0\n')
+            py.chmod(0o755)
+            r = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/goose_rehearsal.py"), "--work", str(Path(d) / "w"),
+                                "--tools", str(tools)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        lines = r.stderr.splitlines()
+        part1 = "Purchase, part 1 of 2: the buyer and the seller agree, pay and close a simulated deal..."
+        part2 = ("Purchase, part 2 of 2: each side asks the other for records, then waits about 2 minutes on purpose, to check "
+                 "that an answer sent after the deadline is recorded as no answer...")
+        self.assertEqual(lines[:2], [part1, part2])
+        self.assertLess(lines.index(part2), next(i for i, x in enumerate(lines) if "ask session ran" in x))

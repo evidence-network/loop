@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip".split()
+BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip tail".split()
 
 
 def tool_dir(path: Path, extra=()):
@@ -87,7 +87,7 @@ class ToolchainTest(unittest.TestCase):
     def test_a_host_go_and_rust_that_are_new_enough_are_used_and_nothing_is_downloaded(self):
         r = self.ensure({**self.GO, **self.CARGO, **self.CURL})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stderr, "")
+        self.assertEqual(r.stderr.splitlines(), ["Using your Go 1.27.2", "Using your Rust 1.100.1"])  # no Installing line
         self.assertFalse((self.tools / "toolchain").exists())
         self.assertIn(f"go={self.dir}/bin/go", r.stdout)
 
@@ -96,8 +96,10 @@ class ToolchainTest(unittest.TestCase):
         r = self.ensure({**host, **self.CARGO, **self.CURL})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"go={self.tools}/toolchain/go/bin/go", r.stdout)
-        self.assertIn("downloading Go 1.27.4 from file://", r.stderr)  # said before it is done
-        self.assertIn("Your own Go, if any, is not touched", r.stderr)
+        # One plain line, said before it is done (loop#547).
+        self.assertIn(f"Installing Go 1.27.4 for this demo only (about 300 MB, under {self.tools}/toolchain; your own Go is not "
+                      "touched)...", r.stderr)
+        self.assertNotIn("file://", r.stderr)
         self.assertIn("go version go1.19.8", subprocess.run([str(self.dir / "bin/go")], capture_output=True, text=True).stdout)
 
     def test_a_download_whose_sha256_differs_is_refused_before_anything_is_unpacked(self):
@@ -122,7 +124,37 @@ class ToolchainTest(unittest.TestCase):
         self.assertIn(f"home={self.tools}/toolchain/cargo", r.stdout)
         args = (self.tools / "toolchain/cargo/args").read_text().split()
         self.assertEqual(args, ["-y", "--no-modify-path", "--profile", "minimal", "--default-toolchain", "1.100.1"])
-        self.assertIn("Your own Rust, if any, and your shell profile are not touched", r.stderr)
+        self.assertIn("Installing Rust 1.100.1 for this demo only (about 550 MB, same folder; your own Rust and shell settings "
+                      "are not touched)...", r.stderr)
+
+    def use_rustup(self, body):
+        """A stand-in rustup-init with this shell body before it installs the stub cargo and rustc, pinned in the lock."""
+        noisy = self.dir / "noisy" / "rustup-init"
+        noisy.parent.mkdir(exist_ok=True)
+        noisy.write_text("#!/bin/sh\n" + body + "\n" + self.rustup.read_text().split("\n", 1)[1])
+        for triple in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"):
+            shutil.copy(noisy, self.base_path(f"rustup/1.29.3/{triple}/rustup-init"))
+        self.write_lock(self.go_sha, hashlib.sha256(noisy.read_bytes()).hexdigest())
+
+    def test_the_rust_installer_s_own_output_goes_to_its_log_not_the_screen(self):
+        # What rustup-init 1.29.3 prints on a clean machine (loop#547): advice to change PATH, and build-script lines.
+        self.use_rustup("echo 'To get started you need Cargo'\\''s bin directory in your PATH'; "
+                        "echo 'cargo:rerun-if-env-changed=CFLAGS' >&2; echo 'CFLAGS = None' >&2")
+        r = self.ensure({**self.GO, **self.CURL})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr.splitlines(), ["Using your Go 1.27.2", "Installing Rust 1.100.1 for this demo only (about 550 MB, "
+                                                 "same folder; your own Rust and shell settings are not touched)..."])
+        log = (self.tools / "toolchain/rust-install.log").read_text()
+        self.assertIn("in your PATH", log)
+        self.assertIn("cargo:rerun-if-env-changed=CFLAGS", log)
+
+    def test_a_failed_rust_install_shows_the_end_of_its_log_and_where_the_log_is(self):
+        self.use_rustup("echo 'error: could not download component' >&2; exit 1")
+        r = self.ensure({**self.GO, **self.CURL})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("error: could not download component", r.stderr)
+        self.assertIn(f"Rust was not installed (the full log is {self.tools}/toolchain/rust-install.log); install Rust 1.88.0 or "
+                      "newer by hand from https://rustup.rs", r.stderr)
 
     def test_a_rustup_init_with_a_wrong_digest_never_runs(self):
         self.write_lock(self.go_sha, "f" * 64)
@@ -168,6 +200,54 @@ class ToolchainTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         self.assertIn(f"Go {get('min-go').rsplit('.', 1)[0]}", readme)
         self.assertIn(f"Rust {get('min-rust').rsplit('.', 1)[0]}", readme)
+
+
+class BuildLinesTest(unittest.TestCase):
+    """What goose_tools.sh prints while it builds the five tools (loop#547): one plain line each, the setups' own output in a
+    log under $LOOP_TOOLS/install-logs, and on a failure the end of that log and where it is. Stub setups, no network."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.root = self.dir / "root"
+        (self.root / "scripts").mkdir(parents=True)
+        (self.root / "steps").mkdir()
+        for f in ("goose_tools.sh", "goose_toolchain.sh"):
+            shutil.copy(ROOT / "scripts" / f, self.root / "scripts" / f)
+        shutil.copy(ROOT / "steps/toolchain.lock", self.root / "steps/toolchain.lock")
+        self.deps = self.dir / "deps.json"
+        self.deps.write_text('{"schema": 1, "dependencies": []}')
+
+    def run_tools(self, setups):
+        for s in ("goose", "01-seal", "12-join", "capsule-cli", "02-book"):
+            (self.root / "steps" / f"{s}.setup.sh").write_text(setups.get(s, "echo 'go: downloading example.com/x v1.0.0'"))
+        stubs = {c: "exit 0" for c in ("git", "curl", "flock", "cc", "xcode-select")}
+        stubs.update({"openssl": "echo 'OpenSSL 3.0.13'", "go": "echo 'go version go1.27.4 linux/amd64'",
+                      "cargo": "echo 'cargo 1.100.1 (x)'", "rustc": "echo 'rustc 1.100.1 (x)'",
+                      "python3": f'exec {shutil.which("python3")} "$@"'})
+        bin_ = tool_dir(self.dir / "bin", stubs)
+        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.dir / "t"), "LOOP_DEPS": str(self.deps)}
+        return subprocess.run(["bash", str(self.root / "scripts/goose_tools.sh")], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env=env)
+
+    def test_each_tool_gets_one_plain_line_and_its_build_output_goes_to_a_log(self):
+        r = self.run_tools({})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr.splitlines(), [
+            "Using your Go 1.27.4", "Using your Rust 1.100.1",
+            "Building the demo's tools, 1 of 5: the Goose node...", "Building the demo's tools, 2 of 5: the record checker...",
+            "Building the demo's tools, 3 of 5: the join tool...", "Building the demo's tools, 4 of 5: the history card checker...",
+            "Building the demo's tools, 5 of 5: the book checker...",
+            f"goose_tools: the Goose tools are installed in {self.dir / 't'}"])
+        self.assertIn("go: downloading", (self.dir / "t/install-logs/goose.log").read_text())
+
+    def test_a_failed_build_shows_the_end_of_its_log_and_where_the_log_is(self):
+        r = self.run_tools({"12-join": "echo 'internal/deal/x.go:186: not enough arguments'; exit 1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("internal/deal/x.go:186: not enough arguments", r.stderr)
+        self.assertIn(f"goose_tools: install failed while building the join tool (steps/12-join.setup.sh); the full log is "
+                      f"{self.dir / 't/install-logs/12-join.log'}. Fix what it names, then run the command again.", r.stderr)
+        self.assertNotIn("4 of 5", r.stderr)
 
 
 class PreflightTest(unittest.TestCase):
