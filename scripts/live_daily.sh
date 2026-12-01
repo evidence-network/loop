@@ -243,11 +243,14 @@ cleanup() {
     kill_tree "$CHILD"
     # A roll cut off by a signal rolls itself back in its EXIT trap: the lock stays until that has finished.
     if [ "$ROLLING" = 1 ]; then
+      # Cut off mid-roll: its own rollback runs, but nothing here proves it finished, so the lock stays for a person to clear after looking.
+      KEEP_LOCK=1
       local w=0
       while other_run > /dev/null && [ "$w" -lt "$ROLL_GRACE" ]; do sleep 1; w=$((w + 1)); done
       if other_run > /dev/null; then
-        KEEP_LOCK=1
         log "the lab roll was still running after ${ROLL_GRACE}s: the lab's state is unknown, $LOCK stays, a person must look (kit under $LAB_DIR/roll/)"
+      else
+        log "the run was stopped during the lab roll; its rollback has ended, $LOCK stays until a person has checked the lab (kit under $LAB_DIR/roll/)"
       fi
     fi
   fi

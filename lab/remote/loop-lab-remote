@@ -206,7 +206,8 @@ case "$verb" in
     part="$d.partial-$$"
     python3 -I -c "$put_staged_py" "$part" || { rm -rf "$part"; exit 1; }
     if ! marker_ok "$part"; then rm -rf "$part"; echo "loop-lab-remote: put-staged: the tar does not match its marker: nothing placed" >&2; exit 1; fi
-    mv "$part" "$d" || { rm -rf "$part"; exit 1; }
+    # rename(2): it fails when a concurrent put-staged has already placed a (non-empty) $d, never moving this one into it.
+    python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$part" "$d" || { rm -rf "$part"; echo "loop-lab-remote: put-staged: cannot place $d (another put-staged placed it first?)" >&2; exit 1; }
     echo "put-staged: $d placed here and verified"
     ;;
   node-start | node-id | mirror | node-launch)
