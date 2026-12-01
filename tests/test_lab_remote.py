@@ -423,7 +423,9 @@ class PutStagedTest(RemoteBase):
         self.env_file.write_text(self.env_file.read_text() + f"LAB_STAGE_DIR={self.tmp / 'rstage'}\n")
 
     def tar_of(self, d):
-        return subprocess.run(["tar", "-C", str(d), "-cf", "-", "."], capture_output=True, check=True).stdout
+        # As lab.sh put-staged tars: macOS tar otherwise adds AppleDouble ._* members for files with xattrs, which the marker check refuses (loop#551).
+        return subprocess.run(["tar", "-C", str(d), "-cf", "-", "."], capture_output=True, check=True,
+                              env={**os.environ, "COPYFILE_DISABLE": "1"}).stdout
 
     def put(self, data, dest=None, sha=None):
         e = clean_env({"SSH_ORIGINAL_COMMAND": f"put-staged {dest or self.dest} {sha or self.sha}", "LOOP_LAB_REMOTE_ENV": str(self.env_file)})
