@@ -68,9 +68,15 @@ class Console(BaseHTTPRequestHandler):
         self.send({"ok": True, "result": dict(policy)})
 
 
+# The id /v1/models lists: "lab-model", or what <LAB_DIR>/fake-model-id holds (an HF ref's id carries an @revision the
+# advertised name in run/model-name lacks, loop#543).
+MODEL_ID_FILE = os.path.join(home, "..", "..", "fake-model-id")
+
+
 class Api(Console):
     def do_GET(self):
-        self.send({"data": [{"id": "lab-model"}]} if self.path == "/v1/models" else {}, 200 if self.path == "/v1/models" else 404)
+        mid = open(MODEL_ID_FILE).read().strip() if os.path.exists(MODEL_ID_FILE) else "lab-model"
+        self.send({"data": [{"id": mid}]} if self.path == "/v1/models" else {}, 200 if self.path == "/v1/models" else 404)
 
 
 servers = [LocalHTTPServer(("127.0.0.1", int(console_port)), Console), LocalHTTPServer(("127.0.0.1", int(api_port)), Api)]

@@ -275,6 +275,16 @@ class RollTest(LabRoot):
         self.assertEqual((self.lab / "build.json").read_text(), json.dumps(BUILD))
         self.assertIsNone(self.witness.poll())
 
+    def test_the_routing_wait_uses_the_id_lab_1_lists_not_the_saved_advertised_name(self):
+        # loop#543: with an HF ref, /v1/models lists the id with its @revision and run/model-name holds the advertised name
+        # without it; a roll that waited for the saved name timed out on lab-2 (live run 46695699472) and on its rollback too.
+        (self.lab / "fake-model-id").write_text("o/r:q4@rev1\n")
+        (self.lab / "run" / "model-name").write_text("o/r:q4\n")
+        r = self.roll(LAB_MODEL_REF="o/r/m.gguf")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("rolled onto", r.stdout)
+        self.assertEqual((self.lab / "run" / "model-name").read_text(), "o/r:q4\n")  # the request name is not changed
+
     def test_a_roll_moves_every_node_to_the_staged_build_and_keeps_the_mesh_and_policies(self):
         r = self.roll()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
