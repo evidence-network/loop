@@ -90,13 +90,21 @@ if [ -z "${LOOP_DEPS:-}" ]; then
   export LOOP_DEPS="$work/deps.json"
 fi
 
+# One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,
+# which outlives this run, and its end is shown only when it fails.
+logs=$LOOP_TOOLS/install-logs
+mkdir -p "$logs" || exit 1
 n=0
 for s in goose 01-seal 12-join capsule-cli 02-book; do
   n=$((n + 1))
-  echo "goose_tools: installing $s ($n of 5)" >&2
-  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$work/$s.log" 2>&1; then
-    tail -n 20 "$work/$s.log" >&2
-    echo "goose_tools: the $s setup failed (steps/$s.setup.sh, output above); fix that, then run this again" >&2
+  case $s in
+    goose) what="the Goose node" ;; 01-seal) what="the record checker" ;; 12-join) what="the join tool" ;;
+    capsule-cli) what="the history card checker" ;; 02-book) what="the book checker" ;;
+  esac
+  echo "Building the demo's tools, $n of 5: $what..." >&2
+  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
+    tail -n 20 "$logs/$s.log" >&2
+    echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again." >&2
     exit 1
   fi
 done
