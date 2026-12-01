@@ -156,9 +156,14 @@ class LoopTest(unittest.TestCase):
     def test_goose_without_its_tools_says_not_checked_for_all_twelve_and_cites_what_each_waits_on(self):
         r = self.loop("--ecosystem", "goose", "--strict", "--no-install", env={"LOOP_TOOLS": str(self.dir / "no-tools")})
         self.assertEqual(r.returncode, 4, r.stderr)  # nothing ran: not a pass, not a silent exit 0
-        self.assertEqual(r.stdout.splitlines()[:12], [f"{n} {self.GOOSE_NAMES[n]} NOT_CHECKED" for n in
-                                                      "01 02 03 04 05 06 07 09 10 11 12 08".split()])
+        # The Goose rehearsal's step list is in plain words, in step order (scripts/goose_summary.py, loop#549); the
+        # results are the findings.
+        steps = [x for x in r.stdout.splitlines() if x[:2].isdigit()]
+        self.assertEqual([x.split(":")[0] for x in steps], [f"{n} {self.GOOSE_NAMES[n]}" for n in sorted(self.GOOSE_NAMES)])
+        self.assertTrue(all(": not checked" in x for x in steps), steps)
+        self.assertNotIn("NOT_CHECKED", r.stdout)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
+        self.assertEqual({self.finding(f"{n}-{d}", out)["result"] for n, d in self.GOOSE_NAMES.items()}, {"NOT_CHECKED"})
         run = json.loads((out / "run.json").read_text())
         self.assertEqual((run["ecosystem"], len(run["steps"])), ("goose", 12))
         owners = {n: self.finding(f"{n}-{d}", out)["not_checked"][0]["issue"] for n, d in self.GOOSE_NAMES.items()}
@@ -342,7 +347,10 @@ class LoopTest(unittest.TestCase):
                       timeout=1500)  # the rehearsal waits for the nodes' cadence tick and asks within PT2M
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-1][:5], "DONE:")
-        results = dict(line.split()[::2] for line in r.stdout.splitlines()[:12])
+        out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
+        results = {n: self.finding(f"{n}-{d}", out)["result"] for n, d in self.GOOSE_NAMES.items()}
+        self.assertIn("What this run checked: the purchase (steps 05 and 06 passed) and the seller's history card (steps 07 "
+                      "and 12 passed).", r.stdout)
         # 01 passes on the capsule the Goose node sealed (loop_seal), 03 on the commitments the nodes signed
         # (loop_advertise); 06 reads the nodes' payer and payee legs against the mock rail
         self.assertEqual(results.pop("01"), "PASS")
@@ -355,7 +363,6 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(results.pop("06"), "PASS")  # on the payer and payee legs and each node's signed settlement count
         self.assertEqual(results.pop("07"), "PASS")  # on the asks the nodes answered by polling their mailboxes
         self.assertEqual(set(results.values()), {"NOT_CHECKED"})
-        out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         self.assertEqual(sorted(self.finding("01-seal", out)["pinned"]), ["aac-go", "goose-g1"])  # the Goose node sealed it
         nodes = json.loads((out / "03-advertise" / "verification.json").read_text())["nodes"]
         self.assertEqual({n["inputs"] for n in nodes}, {"signed by the node"})  # the harness signed neither

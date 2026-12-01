@@ -72,17 +72,24 @@ class GooseSummaryTest(unittest.TestCase):
         with mock.patch.object(goose_summary.history_cards, "card_checkpoints", return_value=cps):
             code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
         self.assertEqual(code, 0, text)
-        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens for 0.50 USD, "
-                      "paid by the buyer (key bbbbbbbbbbbb…) to the seller (key 555555555555…).", text)
+        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens for 0.50 USD (simulated), "
+                      "paid by the buyer to the seller (both Goose nodes this simulated run started; seller's key starts "
+                      "555555555555).", text)
         self.assertIn("The seller's history card (the seller's own statement): 3 checkpoints (signed summaries of its "
                       "log) since Nov 29, 2026, the latest covering 6 log entries, no witness receipts.", text)
         self.assertNotIn("deal-cadence", text)  # no stream token in the lines a person reads; it is on the page
         self.assertNotIn("fee", text.lower())
         self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
         page = (self.out / "status.html").read_text()
-        for want in ("inference: 1k tokens", "0.50 USD", BUYER, SELLER, "history_card/2", "deal-cadence/abc",
-                     "simulated payment, no money moved", "What it says (the seller&#x27;s own statement)"):
+        for want in ("inference: 1k tokens", "0.50 USD (simulated)", "history_card/2", "deal-cadence/abc",
+                     "simulated payment, no money moved", "What it says (the seller&#x27;s own statement)",
+                     # loop#548: each side named in plain words, its full key beside it as the exact identifier
+                     "<th>Paid by</th><td>the buyer, a Goose node this simulated run started</td>",
+                     f"<th>Buyer&#x27;s key (its exact identifier)</th><td><code>{BUYER}</code>",
+                     "<th>Paid to</th><td>the seller, a Goose node this simulated run started</td>",
+                     f"<th>Seller&#x27;s key (its exact identifier)</th><td><code>{SELLER}</code>"):
             self.assertIn(want, page)
+        self.assertNotIn("(key)", page)
 
     def test_a_failed_install_says_the_purchase_never_started(self):
         log = self.root / "install.log"
@@ -191,3 +198,62 @@ class GooseSummaryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StepLinesTest(unittest.TestCase):
+    """The step list in plain words (loop#549): in step order, what each passed step checked, what each unchecked step
+    leaves unchecked, a failed step's log, and whether the purchase and the card were checked, from the steps that passed."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.root = Path(self._t.name)
+        self.out = self.root / "out"
+
+    def summary(self, results):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = goose_summary.main(["--out", str(self.out), "--state", "ran", "--work", str(work_dir(self.root)),
+                                       "--results", str(results), "--driven", DRIVEN])
+        return code, buf.getvalue()
+
+    def test_a_full_run_lists_every_step_in_order_in_plain_words(self):
+        code, text = self.summary(results_file(self.root))
+        self.assertEqual(code, 0, text)
+        lines = text.splitlines()
+        steps = [x for x in lines if x[:3] in {f"{n:02d} " for n in range(1, 13)}]
+        self.assertEqual([x[:2] for x in steps], ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"])
+        self.assertIn("01 seal: checked: a record the buyer's node signed checks out in a separate checker", steps)
+        self.assertIn("08 verify: not checked yet: nobody outside this run has re-checked its results from its records "
+                      "alone (not built for Goose yet)", steps)
+        self.assertIn("09 dispute: not checked: a Goose node cannot raise a dispute over a deal yet, so none was tried", steps)
+        self.assertNotIn("NOT_CHECKED", text)
+        self.assertNotIn(" PASS", text)
+        self.assertIn("What this run checked: the purchase (steps 05 and 06 passed) and the seller's history card (steps 07 "
+                      "and 12 passed).", lines)
+        page = (self.out / "status.html").read_text()
+        self.assertIn("<li>08 verify: not checked yet: nobody outside this run has re-checked", page)
+        self.assertIn("What this run checked: the purchase (steps 05 and 06 passed)", page)
+
+    def test_a_failed_or_malformed_step_says_what_failed_and_where_its_log_is(self):
+        log = self.out / "12-join" / "loop-step.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("boom\n")
+        code, text = self.summary(results_file(self.root, **{"12": "FAIL", "05": "MALFORMED"}))
+        self.assertEqual(code, 3)
+        self.assertIn(f"12 join: failed: each node joined, and a stranger's request for its history card was answered with a "
+                      f"card that checks out \u2014 see {log}", text)
+        self.assertIn(f"05 deal: failed: both sides signed their half of the same deal and each holds the other's \u2014 see "
+                      f"{self.out / '05-deal' / 'finding.json'}", text)
+        self.assertIn("What this run checked: the purchase was not checked (step 05 did not pass) and the seller's history "
+                      "card was not checked (step 12 did not pass).", text)
+
+    def test_a_step_that_did_not_run_is_never_said_to_be_checked(self):
+        res = self.root / "results.txt"
+        res.write_text("01 seal PASS\n05 deal PASS\n")
+        lines = goose_summary.checked_line([tuple(x.split()) for x in res.read_text().splitlines()])
+        self.assertEqual(lines, "What this run checked: the purchase was not checked (step 06 did not pass) and the seller's "
+                                "history card was not checked (steps 07 and 12 did not pass).")
+        # A step with no plain sentence of its own that was not checked still says where the reason is.
+        line = goose_summary.step_line("03", "advertise", "NOT_CHECKED", self.out)
+        self.assertEqual(line, f"03 advertise: not checked in this run (the reason is in {self.out / '03-advertise' / 'finding.json'})")

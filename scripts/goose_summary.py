@@ -44,10 +44,6 @@ def money(minor, currency, decimals):
     return f"{minor / 10 ** decimals:.{decimals}f} {currency}"
 
 
-def short(key):
-    return f"{key[:12]}…" if isinstance(key, str) and len(key) > 12 else str(key)
-
-
 # What a deal that closed leaves in the run: the seller's payment leg, its delivery and each side's closing statement.
 CLOSED = ("seller-leg.json", "seller-delivery.json", "buyer-statement.json", "seller-statement.json")
 
@@ -116,31 +112,95 @@ def card_text(c):
 
 CARD_LABEL = "The seller's history card (the seller's own statement)"
 
+# What each step checks, in plain words, for the step list a person reads (loop#549; wording approved by Sherlock2,
+# buzz://message?channel=054513b2-0a66-4c1e-885e-2af75c56233c&id=6e8f3444a1d1597a16dbb314ba1354dc9c996916da6fd49e1a1e6ca9bfc187f7).
+# A passed step says "checked: <check>", a failed one "failed: <the same check>"; the four steps the Goose run gives no input
+# say what that leaves unchecked.
+CHECKS = {
+    "01": "a record the buyer's node signed checks out in a separate checker",
+    "02": "the record sits in the node's log, under a signed summary that checks out",
+    "03": "each node's published statement of what it discloses was fetched back and checks out",
+    "04": "the buyer recorded its decision to deal before the deal, and the deal kept to it",
+    "05": "both sides signed their half of the same deal and each holds the other's",
+    "06": "the simulated payment is final, and both sides' payment records name it",
+    "07": "each node asked the other for records; each request was recorded before it was sent and answered, refused or "
+          "marked unanswered in time",
+    "12": "each node joined, and a stranger's request for its history card was answered with a card that checks out",
+}
+UNCHECKED = {
+    "08": "not checked yet: nobody outside this run has re-checked its results from its records alone (not built for Goose yet)",
+    "09": "not checked: a Goose node cannot raise a dispute over a deal yet, so none was tried",
+    "10": "not checked: no ruling on a dispute, since none can be raised yet",
+    "11": "not checked: the public report page is not built from Goose runs yet",
+}
+# The parts of the run a person asks about, and the steps that must have passed for each to count as checked.
+PARTS = (("the purchase", ("05", "06")), ("the seller's history card", ("07", "12")))
+
+
+def step_line(nn, name, res, out):
+    """One step in plain words; a failed step names its log (the step's own output, else its finding)."""
+    if res == "PASS":
+        what = f"checked: {CHECKS[nn]}" if nn in CHECKS else "checked"
+    elif res in ("FAIL", "MALFORMED"):
+        d = Path(out) / f"{nn}-{name}"
+        log = d / "loop-step.log" if (d / "loop-step.log").is_file() else d / "finding.json"
+        what = f"failed: {CHECKS.get(nn, 'its check')} \u2014 see {log}"
+    elif res == "NOT_CHECKED" and nn in UNCHECKED:
+        what = UNCHECKED[nn]
+    else:
+        what = f"not checked in this run (the reason is in {Path(out) / f'{nn}-{name}' / 'finding.json'})"
+    return f"{nn} {name}: {what}"
+
+
+def checked_line(results):
+    """Whether the purchase and the seller's card were checked, said only from the steps that passed in this run."""
+    have = {nn: res for nn, _, res in results}
+    said = []
+    for part, steps in PARTS:
+        missing = [nn for nn in steps if have.get(nn) != "PASS"]
+        if not missing:
+            said.append(f"{part} (steps {steps[0]} and {steps[1]} passed)")
+        else:
+            which = " and ".join(missing)
+            said.append(f"{part} was not checked (step{'s' if len(missing) > 1 else ''} {which} did not pass)")
+    return "What this run checked: " + " and ".join(said) + "."
+
+
+def in_order(results):
+    return sorted(results, key=lambda r: r[0])
+
 
 def table(rows):
     return "<table>" + "".join(f"<tr><th>{html.escape(k)}</th><td>{v}</td></tr>" for k, v in rows) + "</table>"
 
 
-def page(headline, closing, receipt, cards, results):
+# The rehearsal's two nodes have no name in any record they write; the run only gives them roles, so the receipt names each
+# by its role and gives its full key as the exact identifier (loop#548).
+NODE = "a Goose node this simulated run started"
+
+
+def page(headline, closing, receipt, cards, results, out):
     e = html.escape
     parts = [f"<h1>{e(headline)}</h1>", f"<p class=end>{e(closing)}</p>"]
     if receipt:
         parts += ["<h2>Receipt</h2>", table([
-            ("Bought", e(receipt["item"])), ("Amount paid", e(receipt["amount"])),
-            ("Paid by the buyer (key)", f"<code>{e(receipt['buyer'])}</code>"),
-            ("Paid to the seller (key)", f"<code>{e(receipt['seller'])}</code>"),
+            ("Bought", e(receipt["item"])), ("Amount paid", e(receipt["amount"] + " (simulated)")),
+            ("Paid by", e(f"the buyer, {NODE}")),
+            ("Buyer's key (its exact identifier)", f"<code>{e(receipt['buyer'])}</code>"),
+            ("Paid to", e(f"the seller, {NODE}")),
+            ("Seller's key (its exact identifier)", f"<code>{e(receipt['seller'])}</code>"),
             ("Payment", "simulated payment, no money moved"),
             ("Settlement", f"<code>{e(receipt['settlement_id'])}</code>"), ("Deal", f"<code>{e(receipt['deal_id'])}</code>")])]
     if cards.get("seller"):
         c = cards["seller"]
         parts += ["<h2>The seller's history card</h2>",
                   "<p>What the buyer's counterparty answered when asked for its history card.</p>",
-                  table([("Seller (key)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
+                  table([("Seller's key (its exact identifier)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
                          ("What it says (the seller's own statement)", e(card_text(c))), ("Card", e(c["derivation"])),
                          ("Evidence stream", f"<code>{e(c['stream'])}</code>")])]
     if results:
-        parts += ["<h2>Steps</h2>", "<table>" + "".join(
-            f"<tr><th>{e(nn)} {e(name)}</th><td>{e(res)}</td></tr>" for nn, name, res in results) + "</table>"]
+        parts += ["<h2>Steps</h2>", f"<p>{e(checked_line(results))}</p>", "<ul>" + "".join(
+            f"<li>{e(step_line(nn, name, res, out))}</li>" for nn, name, res in in_order(results)) + "</ul>"]
     css = ("body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}"
            "th{text-align:left;padding-right:1rem;vertical-align:top}code{word-break:break-all}.end{font-weight:600}")
     return f"<!doctype html><meta charset=utf-8><title>Goose loop run</title><style>{css}</style>" + "".join(parts)
@@ -234,10 +294,13 @@ def main(argv=None):
         closing = f"DONE: a simulated purchase happened and {what}."
         headline, code = "The purchase happened", 0
     a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results))
+    (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results, a.out))
+    if results:  # loop.sh prints no raw step list for the Goose rehearsal; this is the one a person reads (loop#549)
+        out += [step_line(nn, name, res, a.out) for nn, name, res in in_order(results)] + ["", checked_line(results)]
     if receipt:
-        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought {receipt['item']} for {receipt['amount']}, "
-                    f"paid by the buyer (key {short(receipt['buyer'])}) to the seller (key {short(receipt['seller'])})."]
+        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought {receipt['item']} for {receipt['amount']} "
+                    f"(simulated), paid by the buyer to the seller (both Goose nodes this simulated run started; seller's key "
+                    f"starts {receipt['seller'][:12]})."]
         c = cards["seller"]
         if c:
             out += [f"{CARD_LABEL}: {card_text(c)}."]
