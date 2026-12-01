@@ -196,9 +196,6 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertIn("&lt;script&gt;", page)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class StepLinesTest(unittest.TestCase):
     """The step list in plain words (loop#549): in step order, what each passed step checked, what each unchecked step
@@ -257,3 +254,7 @@ class StepLinesTest(unittest.TestCase):
         # A step with no plain sentence of its own that was not checked still says where the reason is.
         line = goose_summary.step_line("03", "advertise", "NOT_CHECKED", self.out)
         self.assertEqual(line, f"03 advertise: not checked in this run (the reason is in {self.out / '03-advertise' / 'finding.json'})")
+
+
+if __name__ == "__main__":
+    unittest.main()
