@@ -23,7 +23,7 @@ is a write, so it is never sent to another node.
 | Part | Holds | Fails | NOT_CHECKED |
 |---|---|---|---|
 | doctor's `probe_checkpoints`, `probe_history_card` | `match` | `mismatch` | the plugin's `NOT_CHECKED` (no checkpoint yet), or no such finding |
-| doctor's `policy_in_commitment` | `present` | `missing` for a served commitment that does not verify or advertises another policy | `missing` because no commitment is served yet |
+| doctor's `policy_in_commitment` | `present` | `missing` for a served commitment that does not verify or advertises another policy | the plugin's `NOT_CHECKED` (no commitment is served yet), or no such finding |
 | join's commitment | verifies with step 03's checker, policy bytes included, under the listed `key_id`, for the listed `node_id` | any of those does not hold | join returns none |
 | the nodes/ entry against that commitment (loop#161) | the entry's `stranger_safe` is the signed policy's, and the commitment advertises each question it covers (`checkpoints`; `full_history` with derivation `history_card/1`) | a difference: the listing misstates what the node signs | no verified commitment this run: the answers are matched against the entry alone |
 | the reporter's answers | verify under the listed key; a refusal only of a subject the **signed** policy does not list as stranger-safe | an answer under another key, one that does not verify, or a refusal of a subject the signed policy lists for a withholding or unnamed reason (`policy_declined`, `not_authorized`, `retention_expired` and request-blaming reasons are NOT_CHECKED; a refusal under another key fails; steps/refusal.py) | no verifiable answer |

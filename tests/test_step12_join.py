@@ -977,11 +977,23 @@ class PluginToolsTest(Tmp):
         self.assertIn("alice: doctor policy_in_commitment: missing (the commitment served", fails[0])
 
     def test_no_commitment_served_yet_is_not_checked(self):
-        fails, nc, _, _ = self.tools(doctor=probe_state("policy_in_commitment", "missing",
+        fails, nc, _, _ = self.tools(doctor=probe_state("policy_in_commitment", "NOT_CHECKED",
                                                         "no commitment is served: no checkpoint yet"))
         self.assertEqual(fails, [])
+        whats = self.whats(nc)
         self.assertIn("alice: the commitment the node serves on commitment/1, carrying the policy it answers under",
-                      self.whats(nc))
+                      whats)
+        self.assertIn("doctor: no commitment is served: no checkpoint yet",
+                      [n["why"] for n in nc if "commitment/1" in n["what"]])
+
+    def test_a_missing_policy_in_commitment_is_a_fail_whatever_its_detail(self):
+        # The state decides, not the detail: plugins before v0.1.13 said `missing` with this text, which no
+        # supported version sends.
+        fails, nc, _, _ = self.tools(doctor=probe_state("policy_in_commitment", "missing",
+                                                        "no commitment is served: no checkpoint yet"))
+        self.assertEqual(fails, ["alice: doctor policy_in_commitment: missing (no commitment is served: no checkpoint yet)"])
+        self.assertNotIn("alice: the commitment the node serves on commitment/1, carrying the policy it answers under",
+                         self.whats(nc))
 
     def test_a_join_commitment_altered_after_signing_is_a_fail(self):
         fails, _, _, _ = self.tools(join=commitment_change(lambda pair: pair["commitment"].update(
