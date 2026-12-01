@@ -55,8 +55,9 @@ Then:
 ```
 
 One command, once the machine list above is installed. The first time, and whenever a dependency's `main` has moved since, it installs the Goose tools (a few minutes, longer when it has to download Go and Rust; `scripts/goose_tools.sh` does the same on its own, and `scripts/goose_tools.sh --check` installs nothing and prints nothing: it exits 0 when the Goose tools are installed, 1 when they are not). It then runs a simulated purchase between a buyer and a seller (2 to 3 minutes; it is a
-simulated payment, no money moves), checks each step, and ends with whether a purchase happened, what was bought and for
-how much, which keys paid and were paid, what the seller's history card says (the seller's own statement, not recounted by
+simulated payment, no money moves), checks each step, and ends with each step in plain words (what it checked, or what is left unchecked), whether the
+purchase and the seller's history card were checked, whether a purchase happened, what was bought and for how much, who
+paid and was paid (the buyer and the seller, each with its key), what the seller's history card says (the seller's own statement, not recounted by
 the run), the page to open (`status.html` in the run's findings folder), and one closing line:
 
 - `DONE` (exit 0): the purchase happened and every step that runs on Goose passed; the other steps are not wired for Goose yet.

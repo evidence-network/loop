@@ -420,7 +420,8 @@ for base in ran:
     print(nn, name, r["result"] if ok else "MALFORMED")
 PY
 )
-echo "$summary"
+# The Goose rehearsal's list is printed in plain words by scripts/goose_summary.py below (loop#549); every other run prints it here.
+{ [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; } || echo "$summary"
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   # What a person reads last: built from the rehearsal's files, which the exit trap deletes.
   printf '%s\n' "$summary" > "$goose_work/results.txt"
