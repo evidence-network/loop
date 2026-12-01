@@ -50,6 +50,16 @@ class RepointTest(unittest.TestCase):
         backups = list(self.tmp.glob("labenv.sh.pre-*"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), OLD)
+        self.assertEqual(oct(backups[0].stat().st_mode & 0o777), "0o640")
+        # The line lab.sh roll keeps for a person if a later proof fails.
+        self.assertIn(f"rollback: mv {backups[0]} {self.env}", r.stdout)
+
+    def test_a_file_that_fails_to_source_is_restored(self):
+        self.env.write_text(OLD + "exit 1\n")
+        text = self.env.read_text()
+        r = self.run_it()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.env.read_text(), text)
 
     def test_a_missing_variable_changes_nothing(self):
         r = self.run_it({k: v for k, v in NEW.items() if k != "CAPSULES_SRC"})

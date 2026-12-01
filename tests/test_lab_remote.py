@@ -460,6 +460,15 @@ class PutStagedTest(RemoteBase):
         self.assertEqual(self.put(self.tar_of(self.src)[:900]).returncode, 1)
         self.assertEqual(list(self.dest.parent.glob("*")), [])
 
+    def test_an_interrupted_put_leaves_nothing_under_the_staged_name_and_the_retry_succeeds(self):
+        self.assertEqual(self.put(self.tar_of(self.src)[:900]).returncode, 1)
+        self.assertFalse(self.dest.exists())
+        stale = self.dest.parent / "ml-1-cap2.partial-1"  # a cut-off earlier attempt
+        stale.mkdir(parents=True, exist_ok=True)
+        r = self.put(self.tar_of(self.src))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.dest / "capsules").read_text(), "caps\n")
+
     def test_a_path_outside_lab_stage_dir_or_without_it_set_is_refused(self):
         self.assertEqual(self.put(self.tar_of(self.src), dest=self.tmp / "elsewhere" / "x").returncode, 2)
         self.assertEqual(self.put(self.tar_of(self.src), dest=f"{self.tmp}/rstage/../x").returncode, 2)

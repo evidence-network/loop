@@ -458,12 +458,16 @@ class LiveDailyTest(unittest.TestCase):
             self.assertNotIn("exchange", self.cmds())
             self.assertNotIn("put-src", self.cmds())
             self.assertEqual(list((self.clone / "findings").iterdir()), [])
-            self.assert_untouched()
+            # A rollback that did not finish, or a state nobody knows, keeps the lock: no run starts on that lab. Any other stop frees it.
+            keeps = env.get("STUB_ROLL_RC") in ("3", "9")
+            self.assertEqual((self.lab / "run" / "LIVE_RUN").exists(), keeps, env)
+            self.assertEqual(git("status", "--porcelain", cwd=self.clone), "")
+            (self.lab / "run" / "LIVE_RUN").unlink(missing_ok=True)
 
     def test_a_roll_that_leaves_the_check_failing_stops_the_run(self):
         r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,1"))
         self.assertEqual(r.returncode, 5, r.stderr)
-        self.assertIn("pin drift", r.stderr)
+        self.assertIn("lab roll done", r.stderr)  # the roll's own proof passed: named as a staged lab, not a previous one
         self.assertNotIn("running", self.cmds())
 
     def test_drift_without_a_stage_dir_or_with_roll_off_or_too_little_time_stops_before_touching_the_lab(self):

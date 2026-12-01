@@ -210,6 +210,7 @@ if ! (set -o noclobber; printf '{"pid": %d, "started": "%s"}\n' "$$" "$STARTED_A
 fi
 CHILD=""
 ROLLING=0
+KEEP_LOCK=0 # set when a roll leaves the lab in a state only a person should judge: the lock then stays, so no run starts on it
 POP_TOUCHED=0
 OWN_OUT=0
 OWN_GOUT=0
@@ -244,12 +245,15 @@ cleanup() {
     if [ "$ROLLING" = 1 ]; then
       local w=0
       while other_run > /dev/null && [ "$w" -lt "$ROLL_GRACE" ]; do sleep 1; w=$((w + 1)); done
-      other_run > /dev/null && log "the lab roll was still running after ${ROLL_GRACE}s: the lab's state is unknown, a person must look (kit under $LAB_DIR/roll/)"
+      if other_run > /dev/null; then
+        KEEP_LOCK=1
+        log "the lab roll was still running after ${ROLL_GRACE}s: the lab's state is unknown, $LOCK stays, a person must look (kit under $LAB_DIR/roll/)"
+      fi
     fi
   fi
   leave_clone
   [ "$POP_TOUCHED" = 1 ] && git -C "$ROOT" checkout -q -- "$POP"
-  rm -f "$LOCK"
+  [ "$KEEP_LOCK" = 1 ] || rm -f "$LOCK"
 }
 trap cleanup EXIT
 trap 'log "stopped by a signal"; exit 143' INT TERM HUP
@@ -285,13 +289,14 @@ roll_lab() {
     0) log "lab rolled onto $staged (see $LAB_DIR/logs/live-roll.log)" ;;
     1) refuse 5 "lab roll failed and rolled back: every node is on its previous build (see $LAB_DIR/logs/live-roll.log)" ;;
     2) refuse 5 "lab roll refused before it changed anything: the lab is on its previous build (see $LAB_DIR/logs/live-roll.log)" ;;
-    3) refuse 5 "lab roll failed and its rollback did not finish: a person must look (see $LAB_DIR/logs/live-roll.log and the kit under $LAB_DIR/roll/)" ;;
-    124 | 137) refuse 5 "lab roll timed out (exit $rc): the lab's state is unknown, a person must look (see $LAB_DIR/logs/live-roll.log and the kit under $LAB_DIR/roll/)" ;;
-    *) refuse 5 "lab roll exited $rc: the lab's state is unknown, a person must look (see $LAB_DIR/logs/live-roll.log)" ;;
+    3) KEEP_LOCK=1; refuse 5 "lab roll failed and its rollback did not finish: $LOCK stays, a person must look (see $LAB_DIR/logs/live-roll.log and the kit under $LAB_DIR/roll/)" ;;
+    124 | 137) KEEP_LOCK=1; refuse 5 "lab roll timed out (exit $rc): the lab's state is unknown, $LOCK stays, a person must look (see $LAB_DIR/logs/live-roll.log and the kit under $LAB_DIR/roll/)" ;;
+    *) KEEP_LOCK=1; refuse 5 "lab roll exited $rc: the lab's state is unknown, $LOCK stays, a person must look (see $LAB_DIR/logs/live-roll.log)" ;;
   esac
-  # roll repointed the env file at the staged build: this run reads the new one.
+  # roll repointed the env file at the staged build and proved it (check and running, twice): this run reads the new one. A failure from
+  # here on is no mixed build (the roll is done), but the lab now runs the staged build, so it is named as such.
   # shellcheck disable=SC1090
-  . "$LOOP_LIVE_ENV" > /dev/null || refuse 2 "sourcing LOOP_LIVE_ENV after the roll failed"
+  . "$LOOP_LIVE_ENV" > /dev/null || refuse 5 "lab roll done, but sourcing LOOP_LIVE_ENV afterwards failed: the lab runs the staged build $staged, a person must look"
   cd "$ROOT" || exit 2
 }
 
@@ -336,6 +341,7 @@ if [ "$rc" = 1 ]; then
   # The guard after the roll: the lab must now match versions.lock.
   bounded "$LAB_SH" check > /dev/null
   rc=$?
+  [ "$rc" = 0 ] || refuse 5 "lab roll done (the roll's own check and running passed), but lab.sh check then exited $rc: the lab runs the staged build, a person must look (see $LAB_DIR/build.json)"
 fi
 [ "$rc" = 0 ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json)"
 # The second host's copy of lab/ and scripts/ is made from this commit first: `running` compares its lab/lab.sh with ours, and a

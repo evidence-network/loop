@@ -14,6 +14,7 @@ failure it puts the old file back and exits 1. On success it prints the backup's
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -37,9 +38,18 @@ def rewrite(text, want):
 
 def sourced(path):
     """The five values a fresh bash reads from the file."""
-    script = ". " + shlex.quote(path) + " > /dev/null 2>&1; " + "; ".join(f'printf "%s\\n" "${{{k}-}}"' for k in KEYS)
+    # As live_daily.sh sources it (no -u there, but an unset name must read as a difference, and a failing source is a failure).
+    script = "set -u; . " + shlex.quote(path) + " > /dev/null 2>&1 || exit 1; " + "; ".join(f'printf "%s\\n" "${{{k}-}}"' for k in KEYS)
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k not in KEYS})  # the roll's own exports must not mask the file
-    return dict(zip(KEYS, r.stdout.split("\n")))
+    return dict(zip(KEYS, r.stdout.split("\n"))) if r.returncode == 0 else {}
+
+
+def write_private(path, text, mode):
+    """A new file that is never readable by more than its final mode, not even before its content is written."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), mode)
+        f.write(text)
 
 
 def repoint(path, env=os.environ):
@@ -51,21 +61,25 @@ def repoint(path, env=os.environ):
     old = open(path).read()
     mode = os.stat(path).st_mode & 0o777
     backup = path + ".pre-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    with open(backup, "w") as f:
-        f.write(old)
-    os.chmod(backup, mode)
+    write_private(backup, old, mode)
     tmp = path + ".repoint.tmp"
-    with open(tmp, "w") as f:
-        f.write(rewrite(old, want))
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
-    got = sourced(path)
-    bad = [k for k in KEYS if got.get(k) != want[k]]
-    if bad:
-        os.replace(backup, path)  # the old file, as it was
-        sys.stderr.write("live_env_repoint: sourcing the new file reads another " + ", ".join(bad) + "; the old file is back\n")
-        return 1
+    write_private(tmp, rewrite(old, want), mode)
+    # From the replace to the proof, a signal must not leave a new file nobody proved: it is held until the file is proved or put back.
+    held = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        os.replace(tmp, path)
+        got = sourced(path)
+        bad = [k for k in KEYS if got.get(k) != want[k]]
+        if bad:
+            os.replace(backup, path)  # the old file, as it was
+            sys.stderr.write("live_env_repoint: sourcing the new file reads another " + ", ".join(bad or KEYS) + "; the old file is back\n")
+            return 1
+    finally:
+        for sig, h in held.items():
+            signal.signal(sig, h)
+    # The line `lab.sh roll` keeps (repoint.out) for a person when a later proof fails, as asg-live-env prints its own.
     print(f"live_env_repoint: {path} now names the staged build (previous file: {backup})")
+    print(f"rollback: mv {shlex.quote(backup)} {shlex.quote(path)}")
     return 0
 
 
