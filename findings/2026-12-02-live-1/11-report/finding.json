@@ -1,0 +1,24 @@
+{
+  "asserts": "the report page renders only from step 08's manifest, step 10's Results and the deal and settlement records they cite, every number on it has a denominator, none of its data is a score, and its byte digest is sealed in the reporting node's book",
+  "detail": "run 2026-12-02-live-1: no page rendered.  On live, step 10's Results are under the live judge key: the judge key is held on the lab host by the lab operator account that also runs the nodes: same operator, not an independent judge.",
+  "finished": "2026-12-02T11:54:38Z",
+  "name": "report",
+  "not_checked": [
+    {
+      "issue": "evidence-network/loop#157",
+      "what": "the report over step 10's Results: 05-deal: the pinned pack's own evaluator",
+      "why": "step 10 is NOT_CHECKED, so there is no Result to report: it does not load here (ModuleNotFoundError: No module named 'rfc8785')"
+    },
+    {
+      "issue": "evidence-network/loop#157",
+      "what": "the report over step 10's Results: 05-deal: come_through.served_named_model (Model it reports running matches the model requested (its own record, or a referee's ruling)), recomputed from model_attestation",
+      "why": "step 10 is NOT_CHECKED, so there is no Result to report: a record carries model_attestation and this pack has no recomputation for it yet"
+    }
+  ],
+  "pinned": {},
+  "population": "live",
+  "proof": [],
+  "result": "NOT_CHECKED",
+  "started": "2026-12-02T11:54:38Z",
+  "step": "11"
+}
