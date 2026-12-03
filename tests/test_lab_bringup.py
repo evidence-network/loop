@@ -1688,13 +1688,15 @@ class StageReuseTest(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, tmp, True)
         snap = json.loads(Path(os.environ["LOOP_DEPS"]).read_text())
         by = {d["name"]: d for d in snap["dependencies"]}
-        mesh, cap = by["mesh-llm"]["sha"], by["capsules"]["sha"]
-        d = tmp / "stage" / f"ml-{mesh[:12]}-cap{cap[:12]}"
-        d.mkdir(parents=True)
-        for f in ("mesh-llm", "capsules"):
+        mesh, cap, pay = by["mesh-llm"]["sha"], by["capsules"]["sha"], by["pay-lightning"]["sha"]
+        # The key names pay-lightning too (loop#565): a dir staged before it moved is not reused.
+        d = tmp / "stage" / f"ml-{mesh[:12]}-cap{cap[:12]}-pl{pay[:12]}"
+        (d / "pay-lightning").mkdir(parents=True)
+        for f in ("mesh-llm", "capsules", "pay-lightning/pay-lightning", "pay-lightning.tar.gz"):
             (d / f).write_text("binary\n")
         (d / "mesh-llm.commit").write_text(mesh + "\n")
         (d / "capsules.commit").write_text(cap + "\n")
+        (d / "pay-lightning" / "pay-lightning.commit").write_text(pay + "\n")
         old = dict(snap, dependencies=[dict(x, sha="1" * 40) if x["name"] == "capsule-cli" else x for x in snap["dependencies"]])
         (d / "deps.json").write_text(json.dumps(old))
         marker = subprocess.run(["bash", "-c", "find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs shasum -a 256"], cwd=d,
@@ -1711,6 +1713,9 @@ class StageReuseTest(unittest.TestCase):
         self.assertIn(f"export LOOP_DEPS={now}", r.stdout)
         self.assertNotIn(str(d / "deps.json"), r.stdout)
         self.assertIn(f"export MESH_LLM_BIN={d}/mesh-llm", r.stdout)
+        self.assertIn(f"export PAY_LIGHTNING_BIN={d}/pay-lightning/pay-lightning", r.stdout)
+        self.assertIn(f"export PAY_LIGHTNING_ARCHIVE={d}/pay-lightning.tar.gz", r.stdout)
+        self.assertIn(f"export PAY_LIGHTNING_SRC={tmp}/stage/src/pay-lightning-{pay}", r.stdout)
 
 
 if __name__ == "__main__":

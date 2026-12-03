@@ -39,7 +39,7 @@ os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "lab"))
 import roll  # noqa: E402
-from test_lab_bringup import BUILD, LabRoot  # noqa: E402
+from test_lab_bringup import BUILD, LabRoot, new_tree  # noqa: E402
 
 HAS_PROC = Path("/proc/self/exe").exists()
 NODES = ("lab-1", "lab-2", "lab-3")
@@ -54,6 +54,10 @@ mkdir -p "$home/.local/share/capsules" "$home/.mesh-llm"
 printf '%064d\n' 7 > "$home/.local/share/capsules/self-peer-id"
 [ -f "$home/.mesh-llm/key" ] || echo "key-$name-$RANDOM$RANDOM" > "$home/.mesh-llm/key"
 caps=$(sed -n 's/^command = "\(.*\)"$/\1/p' "$cfg")
+# A newer payment plugin migrates its ledger at start and leaves a WAL beside it (loop#565).
+if grep -q "^pay: migrate" "$stage/behave" 2> /dev/null && [ -f "$home/payments/payments.sqlite3" ]; then
+  printf v7 >> "$home/payments/payments.sqlite3"; printf wal > "$home/payments/payments.sqlite3-wal"
+fi
 "$caps" -c 'sleep 60; :' &
 "$home/.mesh-llm/plugins/installed/pay-lightning/pay-lightning" -c 'sleep 60; :' &
 "$home/.mesh-llm/plugins/installed/lexe-wallet/lexe-wallet" -c 'sleep 60; :' &
@@ -62,8 +66,20 @@ trap 'pkill -P $$ 2> /dev/null; exit 0' TERM
 wait
 '''
 
+PLUGINS = r'''# the fake `mesh-llm plugins install --name N --version V --archive A` and `plugins enable N` (this file is ./plugins)
+verb=$1; shift
+case $verb in enable) exit 0 ;; install) ;; *) exit 2 ;; esac
+while [ $# -gt 0 ]; do case $1 in --name) name=$2; shift 2 ;; --version) ver=$2; shift 2 ;; --archive) a=$2; shift 2 ;; *) shift ;; esac; done
+case " ${PLUGINS_FAIL:-} " in *" $(basename "$HOME") "*) echo "planted install failure" >&2; exit 1 ;; esac
+t=$(mktemp -d) && tar -xzf "$a" -C "$t" || exit 1
+rm -rf "$HOME/.mesh-llm/plugins/installed/$name" && mkdir -p "$HOME/.mesh-llm/plugins/installed" "$HOME/.mesh-llm/plugins/$name" || exit 1
+mv "$t/$name" "$HOME/.mesh-llm/plugins/installed/$name" && rm -rf "$t"
+printf '{"name": "%s", "installed_version": "%s"}\n' "$name" "$ver" > "$HOME/.mesh-llm/plugins/$name/plugin-install.json"
+'''
+
 REPOINT = r'''#!/bin/bash
 echo "$*" >> "$REPOINT_LOG"
+echo "keys: $LAB_REPOINT_KEYS" >> "$REPOINT_LOG.keys"
 case "${REPOINT_MODE:-ok}" in
   ok) echo "LIVE_ENV /home/looplab/env now abc123 (was backed up to /home/looplab/env.pre-1; rollback: mv /home/looplab/env.pre-1 /home/looplab/env)" ;;
   fail) echo "refused: LIVE_RUN exists"; exit 3 ;;
@@ -71,6 +87,7 @@ case "${REPOINT_MODE:-ok}" in
   break-old) rm -f "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
   replace-old) printf x >> "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
   break-kit) rm -f $REPOINT_BREAK/lab-2.sh; echo "refused"; exit 3 ;;
+  break-paykit) rm -rf $REPOINT_BREAK/pay.lab-2/installed; echo "refused"; exit 3 ;;
 esac
 '''
 
@@ -221,6 +238,7 @@ class RollTest(LabRoot):
         self.pay = self.bash_copy(self.tmp / "bin" / "pay-lightning", b"pay")
         self.lexe = self.bash_copy(self.tmp / "bin" / "lexe-wallet", b"lexe")
         (self.root / "serve").write_text(SERVE)  # the tmux windows run in this directory: `mesh-llm serve` runs it
+        (self.root / "plugins").write_text(PLUGINS)  # and lab.sh runs here: `mesh-llm plugins install` runs this one
         repoint = self.tmp / "bin" / "asg-live-env"
         repoint.write_text(REPOINT)
         repoint.chmod(0o755)
@@ -428,6 +446,128 @@ class RollTest(LabRoot):
         self.assertEqual((s["sha"]["lab-1"], s["sha"]["lab-3"]), (self.before["sha"]["lab-1"], self.before["sha"]["lab-3"]))
         self.assertEqual(s["policy"]["lab-1"], self.before["policy"]["lab-1"])
         self.assertIsNone(self.witness.poll())
+
+    # --- the payment plugin (loop#565) ---
+    def with_pay(self, same=False):
+        """A lock with a pay-lightning row, a staged dir that carries its package, and a ledger and wallet in each paying node."""
+        tree = new_tree(self.tmp / "pay-lightning", 1)[0]
+        lock = self.root / "versions.lock"
+        lock.write_text(lock.read_text() + f"pay-lightning Mesh-LLM/ln-payments-plugin {tree}\n")
+        (self.tmp / "stage" / "src" / f"pay-lightning-{tree}").symlink_to(self.tmp / "pay-lightning")
+        pkg = self.tmp / "pkg"
+        if same:
+            (pkg / "pay-lightning").mkdir(parents=True)
+            shutil.copy(self.pay, pkg / "pay-lightning" / "pay-lightning")
+        else:
+            self.bash_copy(pkg / "pay-lightning" / "pay-lightning", b"paynew")
+        (pkg / "pay-lightning" / "plugin.toml").write_text('name = "pay-lightning"\nversion = "0.2.0-test"\n')
+        (pkg / "pay-lightning" / "plugin-manifest.json").write_text("{}\n")
+        subprocess.run(["tar", "-czf", str(self.new / "pay-lightning.tar.gz"), "-C", str(pkg), "pay-lightning"], check=True)
+        shutil.copytree(pkg / "pay-lightning", self.new / "pay-lightning")
+        (self.new / "pay-lightning" / "pay-lightning.commit").write_text(tree + "\n")
+        self.mark(self.new)
+        self.ledger = {}
+        for n in NODES:
+            home = self.lab / "nodes" / n
+            (home / "payments" / "wallets").mkdir(parents=True)
+            (home / "payments" / "wallets" / "seed").write_text("secret")
+            (home / "payments" / "payments.sqlite3").write_text(f"v6 {n}")
+            (home / "payments" / "payment.json").write_text("{}")
+            (home / ".mesh-llm" / "payments").symlink_to("../payments")
+            self.ledger[n] = {f.name: f.read_bytes() for f in (home / "payments").iterdir() if f.is_file()}
+        return sha(self.new / "pay-lightning" / "pay-lightning")
+
+    def installed(self, n):
+        return self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "installed" / "pay-lightning" / "pay-lightning"
+
+    def assert_old_pay_and_ledger(self):
+        for n in NODES:
+            self.assertEqual(sha(self.installed(n)), sha(self.pay), n)
+            self.assertFalse((self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "pay-lightning").exists(), n)  # no registration was there
+            got = {f.name: f.read_bytes() for f in (self.lab / "nodes" / n / "payments").iterdir() if f.is_file()}
+            self.assertEqual(got, self.ledger[n], n)  # byte for byte, and no WAL the newer plugin left
+
+    def test_a_roll_installs_the_staged_pay_lightning_on_every_paying_node_and_keeps_the_old_one(self):
+        new_pay = self.with_pay()
+        r = self.roll()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kit, = (self.lab / "roll").iterdir()
+        self.assertEqual((kit / "pay.old.sha").read_text().strip(), sha(self.pay))
+        for n in NODES:
+            self.assertEqual(sha(self.installed(n)), new_pay)
+            reg = self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "pay-lightning" / "plugin-install.json"
+            self.assertEqual(json.loads(reg.read_text())["installed_version"], "0.2.0-test")
+            self.assertTrue((kit / f"pay.{n}" / "saved").exists())
+            self.assertEqual(sha(kit / f"pay.{n}" / "installed" / "pay-lightning"), sha(self.pay))
+            self.assertEqual((kit / f"pay.{n}" / "ledger" / "payments.sqlite3").read_text(), f"v6 {n}")
+            self.assertEqual([p for p in (kit / f"pay.{n}").rglob("*") if "wallets" in p.parts or p.name == "seed"], [])
+        self.assertIn("PAY_LIGHTNING_BIN PAY_LIGHTNING_ARCHIVE PAY_LIGHTNING_SRC", Path(f"{self.repoint_log}.keys").read_text())
+        self.assertEqual(self.run_lab("running", MESH_LLM_BIN=str(self.new / "mesh-llm"), CAPSULES_BIN=str(self.new / "capsules"),
+                                      PAY_LIGHTNING_BIN=str(self.new / "pay-lightning" / "pay-lightning")).returncode, 0)
+
+    def test_a_node_already_on_the_staged_pay_lightning_is_not_reinstalled(self):
+        self.with_pay(same=True)
+        r = self.roll()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("already has the staged pay-lightning: not reinstalled", r.stdout)
+        kit, = (self.lab / "roll").iterdir()
+        self.assertEqual(list(kit.glob("pay.lab-*")), [])
+
+    def test_a_staged_dir_without_pay_lightning_is_refused_when_the_lock_has_the_row(self):
+        self.with_pay()
+        shutil.rmtree(self.new / "pay-lightning")
+        (self.new / "pay-lightning.tar.gz").unlink()
+        self.mark(self.new)
+        r = self.roll()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("holds no staged pay-lightning", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+        self.assert_old_pay_and_ledger()
+
+    def test_a_roll_that_fails_after_the_install_puts_the_old_plugin_and_ledger_back(self):
+        self.with_pay()
+        self.behave("lab-3: exit")
+        r = self.roll()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("rolled back", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+        self.assert_old_pay_and_ledger()
+
+    def test_an_install_that_fails_rolls_back_every_node(self):
+        self.with_pay()
+        r = self.roll(PLUGINS_FAIL="lab-3")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("cannot install the staged pay-lightning for lab-3", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+        self.assert_old_pay_and_ledger()
+
+    def test_a_ledger_the_newer_plugin_changed_is_restored_kept_and_named_for_a_person(self):
+        # The newer plugin migrated the ledger and may have settled something before the rollback: the old binary needs the
+        # snapshot, and what the newer one wrote is kept for a person to compare (exit 3), never thrown away.
+        self.with_pay()
+        self.behave("pay: migrate", "lab-3: exit")
+        r = self.roll()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("a person must compare them", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+        self.assert_old_pay_and_ledger()
+        kit, = (self.lab / "roll").iterdir()
+        self.assertEqual((kit / "pay.lab-1" / "ledger.after" / "payments.sqlite3").read_text(), "v6 lab-1v7")
+        self.assertTrue((kit / "pay.lab-1" / "ledger.after" / "payments.sqlite3-wal").exists())
+
+    def test_a_node_whose_pay_lightning_cannot_be_restored_is_not_started_and_blocks_the_next_roll(self):
+        self.with_pay()
+        r = self.roll(REPOINT_MODE="break-paykit", REPOINT_BREAK=str(self.lab / "roll" / "*"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("lab-2 will not be started", r.stderr)
+        self.assertTrue((self.lab / "run" / "lab-2.pay-restore-failed").exists())
+        self.assertFalse((self.lab / "run" / "lab-2.pid").exists() and subprocess.run(
+            ["kill", "-0", (self.lab / "run" / "lab-2.pid").read_text().strip()]).returncode == 0)
+        s1 = self.exe_sha("lab-1")
+        self.assertEqual(s1, self.before["sha"]["lab-1"])
+        r = self.roll()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("could not restore lab-2's pay-lightning", r.stderr)
 
 
 if __name__ == "__main__":

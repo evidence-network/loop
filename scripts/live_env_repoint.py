@@ -6,10 +6,11 @@
 `lab.sh roll` ends with `$ASG_LIVE_ENV repoint <env file>`, the step that makes the daily run's own environment name the new
 build. asg-agent-team-ethan's asg-live-env does that from a laptop over gcloud and refuses while a live run holds the lab,
 so inside live_daily.sh (which holds LIVE_RUN and runs on the lab host) the roll is told to use this script instead
-(ASG_LIVE_ENV). It rewrites MESH_LLM_BIN, MESH_LLM_RUNTIME, MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC in ENV_FILE to the
-values roll exported (the staged dir's), keeping every other line and the file's mode, after saving the old file as
-ENV_FILE.pre-<UTC time>. It then sources the new file in a fresh bash and compares the five values it reads; on any
-failure it puts the old file back and exits 1. On success it prints the backup's name. Nothing is started or paid.
+(ASG_LIVE_ENV). It rewrites the build variables roll names in LAB_REPOINT_KEYS (by default MESH_LLM_BIN, MESH_LLM_RUNTIME,
+MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC; a staged dir with pay-lightning adds PAY_LIGHTNING_BIN, PAY_LIGHTNING_ARCHIVE and
+PAY_LIGHTNING_SRC, loop#565) in ENV_FILE to the values roll exported (the staged dir's), keeping every other line and the file's
+mode, after saving the old file as ENV_FILE.pre-<UTC time>. It then sources the new file in a fresh bash and compares the values
+it reads; on any failure it puts the old file back and exits 1. On success it prints the backup's name. Nothing is started or paid.
 """
 import os
 import re
@@ -20,6 +21,17 @@ import sys
 import time
 
 KEYS = ("MESH_LLM_BIN", "MESH_LLM_RUNTIME", "MESH_LLM_SRC", "CAPSULES_BIN", "CAPSULES_SRC")
+PAY_KEYS = ("PAY_LIGHTNING_BIN", "PAY_LIGHTNING_ARCHIVE", "PAY_LIGHTNING_SRC")
+
+
+def keys(env=os.environ):
+    """The variables this roll moves: the list roll passes (LAB_REPOINT_KEYS), never an inherited value the roll did not set."""
+    named = tuple(env.get("LAB_REPOINT_KEYS", "").split()) or KEYS
+    unknown = [k for k in named if k not in KEYS + PAY_KEYS]
+    if unknown or not set(KEYS) <= set(named):
+        raise ValueError("LAB_REPOINT_KEYS must name " + ", ".join(KEYS) + " and only those or " + ", ".join(PAY_KEYS)
+                         + (": not " + ", ".join(unknown) if unknown else ""))
+    return named
 
 
 def rewrite(text, want):
@@ -42,13 +54,13 @@ def default_signals():
         signal.signal(sig, signal.SIG_DFL)
 
 
-def sourced(path):
-    """The five values a fresh bash reads from the file."""
+def sourced(path, names=KEYS):
+    """The values of `names` a fresh bash reads from the file."""
     # As live_daily.sh sources it (no -u there, but an unset name must read as a difference, and a failing source is a failure).
-    script = "set -u; . " + shlex.quote(path) + " > /dev/null 2>&1 || exit 1; " + "; ".join(f'printf "%s\\n" "${{{k}-}}"' for k in KEYS)
-    r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, preexec_fn=default_signals, env={k: v for k, v in os.environ.items() if k not in KEYS})  # the roll's own exports must not mask the file
+    script = "set -u; . " + shlex.quote(path) + " > /dev/null 2>&1 || exit 1; " + "; ".join(f'printf "%s\\n" "${{{k}-}}"' for k in names)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, preexec_fn=default_signals, env={k: v for k, v in os.environ.items() if k not in KEYS + PAY_KEYS})  # the roll's own exports must not mask the file
     out = r.stdout.decode("utf-8", "replace").split("\n")
-    return dict(zip(KEYS, out)) if r.returncode == 0 else {}
+    return dict(zip(names, out)) if r.returncode == 0 else {}
 
 
 def write_private(path, text, mode):
@@ -60,7 +72,12 @@ def write_private(path, text, mode):
 
 
 def repoint(path, env=os.environ):
-    want = {k: env.get(k, "") for k in KEYS}
+    try:
+        names = keys(env)
+    except ValueError as e:
+        sys.stderr.write(f"live_env_repoint: {e}\n")
+        return 2
+    want = {k: env.get(k, "") for k in names}
     missing = [k for k, v in want.items() if not v]
     if missing:
         sys.stderr.write("live_env_repoint: the roll did not export " + ", ".join(missing) + "\n")
@@ -76,13 +93,13 @@ def repoint(path, env=os.environ):
     try:
         os.replace(tmp, path)
         try:
-            got = sourced(path)
+            got = sourced(path, names)
         except Exception:  # a hung or broken proof is a failed proof, whatever it raised
             got = {}
-        bad = [k for k in KEYS if got.get(k) != want[k]]
+        bad = [k for k in names if got.get(k) != want[k]]
         if bad:
             os.replace(backup, path)  # the old file, as it was
-            sys.stderr.write("live_env_repoint: sourcing the new file reads another " + ", ".join(bad or KEYS) + "; the old file is back\n")
+            sys.stderr.write("live_env_repoint: sourcing the new file reads another " + ", ".join(bad) + "; the old file is back\n")
             return 1
         # The line `lab.sh roll` keeps (repoint.out) for a person when a later proof fails, as asg-live-env prints its own;
         # printed before the signals come back, so a TERM cannot land between the new file and the line that names it.

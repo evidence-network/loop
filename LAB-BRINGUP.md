@@ -66,11 +66,11 @@ The lab host build and the capsules plugin are what `versions.lock` resolves to 
 - `mesh-llm`: the newest `lab/asg-YYYY-MM-DD` branch of `ethanyzhang/mesh-llm`, which the daily asg-lab-rebuild pushes (mesh-llm main plus the
   open PRs the lab needs, each squashed to one commit whose message carries the PR's head SHA);
 - `capsules`: `Mesh-LLM/capsules-plugin` main;
-- `pay-lightning`: `Mesh-LLM/ln-payments-plugin` main, with every `pay-lightning-pr-*` pin (fixed: each is an unmerged PR) merged on it, and
+- `pay-lightning`: `Mesh-LLM/ln-payments-plugin` main (since 2026-12-02 main carries every fix the lab once merged on its own tree, loop#565), and
   `lexe-wallet` (fixed), the wallet plugin it binds. A host build after mesh-llm#2654 has no payments of its own, so every node that pays or
   is paid needs both installed before it starts; set `LAB_PAY_PLUGIN=pay-lightning`.
 
-`lab/lab.sh stage` builds the first two from source at the resolved commits and stages them. On the host that will run the nodes (or the build
+`lab/lab.sh stage` builds mesh-llm, capsules and (when the lock has the row) pay-lightning from source at the resolved commits and stages them. On the host that will run the nodes (or the build
 host, then copied with its marker intact):
 
 ```sh
@@ -78,12 +78,13 @@ export LAB_STAGE_DIR=/path/with/30GiB/free      # staged builds and their source
 eval "$(lab/lab.sh stage)"                      # prints the export lines below, builds only when the staged dir is absent
 ```
 
-It needs `just`, `cargo` and `pnpm`; fetches the two commits (a snapshot of the whole run, resolved once: `LOOP_DEPS`, or `$LAB_DIR/deps.json`
+It needs `just`, `cargo` and `pnpm`; fetches the commits (a snapshot of the whole run, resolved once: `LOOP_DEPS`, or `$LAB_DIR/deps.json`
 when none was set); builds as asg-lab-rebuild does (release builds, 4 jobs, nice and ionice); stages `mesh-llm`, `native-runtimes/`, `capsules` and
-the plugin archive into `$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>` with a marker (`.asg-lab-rebuild`, the sha256 of every file) and a
-**build stamp** next to each binary: `mesh-llm.commit` and `capsules.commit`, each one line holding the full commit the binary was built from. A
-staged dir that exists is verified against its marker and reused, never written into. It starts, stops and installs into no node. The payment
-plugin has no stage command yet: whoever builds that tree writes `PAY_LIGHTNING_BIN.commit` the same way.
+the plugin archive, and pay-lightning's own package (`just package` in its tree: `pay-lightning.tar.gz`, the archive a node installs, and that
+archive's `pay-lightning/` unpacked beside it) into `$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>[-pl<pay-lightning 12 hex>]` with a marker (`.asg-lab-rebuild`, the sha256 of every file) and a
+**build stamp** next to each binary: `mesh-llm.commit`, `capsules.commit` and `pay-lightning/pay-lightning.commit`, each one line holding the
+full commit the binary was built from. A staged dir that exists is verified against its marker and reused, never written into. It starts, stops
+and installs into no node. It prints `PAY_LIGHTNING_BIN`, `PAY_LIGHTNING_SRC` and `PAY_LIGHTNING_ARCHIVE` too when it staged pay-lightning.
 
 Rolling the nodes onto the staged build is one command, the lab roll, run on the driver host with the lab's environment (the same `LAB_*` settings
 `start` used, so a lab with `LAB_TWINS`, two hosts or paying nodes names them again):
@@ -95,7 +96,13 @@ lab/lab.sh roll "$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>" <live env
 It verifies the staged dir against its marker and `check`s it, refuses unless every node is up and each paying node's pay-lightning policy reads, and records
 the pre-roll state and a rollback kit under `$LAB_DIR/roll/<UTC time>-<dir name>/` (each node's launcher, config, build mark, `build.json`, the policy, the
 invite token's sha256 and the old binaries' sha256; mode 700). It stops the nodes (never the witness or the relay), points each node's saved launcher and
-`config.toml` at the staged dir's `mesh-llm`, `native-runtimes/` and `capsules` and nothing else, and starts them again from those files: no new mesh and no new
+`config.toml` at the staged dir's `mesh-llm`, `native-runtimes/` and `capsules` and nothing else, and starts them again from those files. Before that, with
+the lab's current build proved by `running` on both hosts, and with each paying node stopped and no plugin process of it left, a staged dir that holds
+pay-lightning is installed into each paying node that does not already run that binary (`mesh-llm plugins install --archive`, as the wallet setup does),
+after the kit keeps that node's installed plugin, its registration and its payment ledger files (never the wallets directory). A rollback puts them
+back; a ledger the newer plugin had already changed (it may migrate the schema and settle at start) is restored from the kit, kept beside it as
+`ledger.after` and named, and the roll then exits 3 so a person compares the two. A node whose plugin cannot be restored is not started
+(`$LAB_DIR/run/<node>.pay-restore-failed`), and no roll starts until a person removes that file: no new mesh and no new
 invite token, each node keeping its HOME, mesh key, plugin key and book. It restores each recorded pay-lightning policy (`mode` and `daily_budget_msat` only, since the restart resets it to
 `free_only`) and reads it back, runs `check` and `running`, and ends with `bin/asg-live-env repoint <live env file>` (asg-agent-team-ethan; `ASG_LIVE_ENV` names
 another path), whose done check is the last proof, then `check` and `running` again. With a second host the staged dir must exist there at the same path
@@ -121,7 +128,7 @@ export MESH_LLM_RUNTIME=/path/to/native-runtimes   # if the build keeps its runt
 export CAPSULES_BIN=/path/to/capsules          # the plugin binary
 export CAPSULES_SRC=/path/to/capsules/source   # the git tree it was built from
 export LAB_PAY_PLUGIN=pay-lightning            # with a host build that has no node payments (see above)
-export PAY_LIGHTNING_SRC=/path/to/ln-payments-plugin   # its tree (main plus the pinned PR), BIN the built pay-lightning,
+export PAY_LIGHTNING_SRC=/path/to/ln-payments-plugin   # its tree (the resolved main), BIN the built pay-lightning,
 export PAY_LIGHTNING_BIN=/path/to/pay-lightning        # LEXE_PLUGIN the wallet plugin binary: check records their sha256
 export LEXE_PLUGIN=/path/to/lexe-wallet
 export LAB_MODEL=/path/to/model.gguf           # any small GGUF chat model; lab-1 serves it
@@ -139,8 +146,9 @@ It resolves versions.lock's floating rows (once; `LOOP_DEPS`) and checks, with g
 - the mesh-llm tree is **at** the newest lab branch's head (`git rev-parse HEAD` equals the resolved commit), the binary's stamp
   (`$MESH_LLM_BIN.commit`) names that commit, and the tree has no uncommitted changes to tracked files;
 - the capsules tree is at the resolved `capsules` commit, with no uncommitted changes, and `$CAPSULES_BIN.commit` names it;
-- when the lock names `pay-lightning`, the pay-lightning tree contains the resolved main and every `pay-lightning-pr-*` pin (a PR merged as one
-  commit counts when its head is in a commit message above the base), and `$PAY_LIGHTNING_BIN.commit` exists;
+- when the lock names `pay-lightning`, the pay-lightning tree contains the resolved main and every `pay-lightning-pr-*` pin if the lock has any
+  (a PR merged as one commit counts when its head is in a commit message above the base; none is left since loop#565, and `stage` builds plain
+  main), and `$PAY_LIGHTNING_BIN.commit` names the tree's head;
 - a fixed row (a tag or SHA, as a test lock or a pin) is checked as before: a tag resolves in its tree, a `mesh-llm` SHA is contained in the tree.
 
 A missing stamp, or one that names another commit, fails naming the binary and both commits: git proves what a tree is at, not what a binary
@@ -179,7 +187,8 @@ Start the lab with `LAB_PAYMENTS` naming those nodes as before (the config gets 
 configured), then set each node's buyer policy once, with the node running:
 `lab/bin/lab-wallet-setup.sh 1 --policy 20000` (lab-1 and lab-3 20000 msat a day, lab-2 9000), and read a wallet with
 `lab/bin/lab-wallet-setup.sh 1 --balance`. A second host needs the same installs (run the script there as the lab user) and
-`LAB_PAY_PLUGIN`, `PAY_LIGHTNING_BIN` and `LEXE_PLUGIN` in its `~/.loop-lab-remote.env`. `lab/lab.sh running` then also
+`LAB_PAY_PLUGIN`, `PAY_LIGHTNING_BIN` and `LEXE_PLUGIN` in its `~/.loop-lab-remote.env` (a roll's `roll-apply` points `PAY_LIGHTNING_BIN` and
+`PAY_LIGHTNING_ARCHIVE` there at the staged dir when it holds pay-lightning). `lab/lab.sh running` then also
 compares each paying node's pay-lightning and wallet plugin processes with those two files (the installed copy comes from the
 archive, so only the running process says which bytes it is), on both hosts; a node that runs another build fails it.
 

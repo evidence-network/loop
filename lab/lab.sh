@@ -483,31 +483,44 @@ refresh_mirror() {
 }
 
 # --- stage ------------------------------------------------------------------------------------
-# cmd_stage: build the run's resolved mesh-llm and capsules commits where lab.sh runs, as asg-lab-rebuild builds them for the demo
+# cmd_stage: build the run's resolved mesh-llm and capsules commits (and pay-lightning's, when versions.lock has that row: loop#565) where
+# lab.sh runs, as asg-lab-rebuild builds them for the demo
 # nodes (scheduled-tasks/asg-lab-rebuild step 2.3): release builds, 4 parallel jobs, nice and ionice, from trees fetched at the
-# resolved commits. The staged directory D = $LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex> is immutable and described by its marker
-# (.asg-lab-rebuild: sha256 of every file); one that exists is verified and reused, never written into. It holds mesh-llm and its
-# native-runtimes/, the capsules binary and the plugin archive, and a BIN.commit stamp next to each binary (what `check` reads). The
-# source trees stay beside it ($LAB_STAGE_DIR/src/<name>-<commit>) as MESH_LLM_SRC and CAPSULES_SRC. Nothing here touches a node.
+# resolved commits. The staged directory D = $LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>[-pl<pay-lightning 12 hex>] is immutable and
+# described by its marker (.asg-lab-rebuild: sha256 of every file); one that exists is verified and reused, never written into. It holds
+# mesh-llm and its native-runtimes/, the capsules binary and the plugin archive, pay-lightning's installable archive (pay-lightning.tar.gz,
+# its own `just package`) and that archive's pay-lightning/ unpacked, and a BIN.commit stamp next to each binary (what `check` reads). The
+# source trees stay beside it ($LAB_STAGE_DIR/src/<name>-<commit>) as MESH_LLM_SRC, CAPSULES_SRC and PAY_LIGHTNING_SRC. Nothing here
+# touches a node: `roll` installs the archive on the paying nodes.
 # just_has RECIPE: 0 the justfile in the current directory has that recipe, 1 it has not, 2 just could not list them (never read as "no").
 just_has() { local s; s=$(just --summary 2> /dev/null) || return 2; case " $s " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 stage_marker() { (cd "$1" && find . -type f ! -name .asg-lab-rebuild | LC_ALL=C sort | xargs sha256sum); }
+# has_row NAME: versions.lock has a row for NAME (fixed or floating).
+has_row() { awk -v n="$1" '$1 == n { f = 1 } END { exit !f }' "$ROOT/versions.lock"; }
 cmd_stage() {
   ensure_deps
   : "${LAB_STAGE_DIR:?set LAB_STAGE_DIR: where the staged builds and their source trees go}"
-  local mesh_line cap_line mesh_repo mesh_sha cap_repo cap_sha d src
+  local mesh_line cap_line mesh_repo mesh_sha cap_repo cap_sha pay_line="" pay_repo="" pay_sha="" d src
   mesh_line=$(python3 -B "$ROOT/steps/finding.py" pin mesh-llm) || die "stage: mesh-llm does not resolve"
   cap_line=$(python3 -B "$ROOT/steps/finding.py" pin capsules) || die "stage: capsules does not resolve"
   mesh_repo=${mesh_line% *} mesh_sha=${mesh_line#* } cap_repo=${cap_line% *} cap_sha=${cap_line#* }
-  d="$LAB_STAGE_DIR/ml-${mesh_sha:0:12}-cap${cap_sha:0:12}" src="$LAB_STAGE_DIR/src"
+  # The payment plugin floats like the others (loop#565): a staged dir keyed without it would be reused after pay-lightning moved.
+  if has_row pay-lightning; then
+    pay_line=$(python3 -B "$ROOT/steps/finding.py" pin pay-lightning) || die "stage: pay-lightning does not resolve"
+    pay_repo=${pay_line% *} pay_sha=${pay_line#* }
+    [ "$DRY" = 1 ] || is_sha "$pay_sha" || die "stage: pay-lightning resolves to $pay_sha, not a commit"
+  fi
+  d="$LAB_STAGE_DIR/ml-${mesh_sha:0:12}-cap${cap_sha:0:12}${pay_sha:+-pl${pay_sha:0:12}}" src="$LAB_STAGE_DIR/src"
   if [ "$DRY" = 1 ]; then
-    echo "  stage mesh-llm $mesh_repo $mesh_sha and capsules $cap_repo $cap_sha into $d"
+    echo "  stage mesh-llm $mesh_repo $mesh_sha and capsules $cap_repo $cap_sha${pay_sha:+ and pay-lightning $pay_repo $pay_sha} into $d"
     say git -C "$src/mesh-llm-$mesh_sha" fetch --depth 1 "https://github.com/$mesh_repo" "$mesh_sha"
     say git -C "$src/capsules-$cap_sha" fetch --depth 1 "https://github.com/$cap_repo" "$cap_sha"
+    [ -z "$pay_sha" ] || say git -C "$src/pay-lightning-$pay_sha" fetch --depth 1 "https://github.com/$pay_repo" "$pay_sha"
     echo "  (in the mesh-llm tree) CARGO_BUILD_JOBS=4 CMAKE_BUILD_PARALLEL_LEVEL=4 nice -n 19 ionice -c3 just release-build && (just runtime release cpu, only when `just --summary` lists a runtime recipe)"
     echo "  (in the capsules tree) CARGO_BUILD_JOBS=4 nice -n 19 ionice -c3 cargo build --locked --release --manifest-path crates/evidence-plugin/Cargo.toml;"
     echo "    (cd web-ui && pnpm install --frozen-lockfile && pnpm build); scripts/package.sh <version>-main.<commit 7> x86_64-unknown-linux-gnu <binary> <dir>"
-    echo "  > $d/{mesh-llm,native-runtimes/,capsules,mesh-llm.commit,capsules.commit,.asg-lab-rebuild}"
+    [ -z "$pay_sha" ] || echo "  (in the pay-lightning tree) CARGO_BUILD_JOBS=4 nice -n 19 ionice -c3 just package; its archive and the archive's pay-lightning/ unpacked"
+    echo "  > $d/{mesh-llm,native-runtimes/,capsules,mesh-llm.commit,capsules.commit,.asg-lab-rebuild}${pay_sha:+ and pay-lightning.tar.gz, pay-lightning/, pay-lightning/pay-lightning.commit}"
     return 0
   fi
   if [ -e "$d" ]; then
@@ -520,7 +533,8 @@ cmd_stage() {
     local free; free=$(df -Pk "$LAB_STAGE_DIR" | awk 'NR == 2 { print int($4 / 1048576) }')
     [ "${free:-0}" -ge 30 ] || die "stage: ${free:-0} GiB free in $LAB_STAGE_DIR, need 30 GiB"
     ( ROOT="$ROOT"; . "$ROOT/steps/deps.sh"
-      fetch_dep "$mesh_repo" "$mesh_sha" "$src/mesh-llm-$mesh_sha" && fetch_dep "$cap_repo" "$cap_sha" "$src/capsules-$cap_sha" ) \
+      fetch_dep "$mesh_repo" "$mesh_sha" "$src/mesh-llm-$mesh_sha" && fetch_dep "$cap_repo" "$cap_sha" "$src/capsules-$cap_sha" \
+        && { [ -z "$pay_sha" ] || fetch_dep "$pay_repo" "$pay_sha" "$src/pay-lightning-$pay_sha"; } ) \
       || die "stage: cannot fetch the resolved commits"
     local part="$d.partial-$$" capver
     rm -rf "$part"; mkdir -p "$part" || die "stage: cannot make $part"
@@ -539,6 +553,20 @@ cmd_stage() {
        && (cd web-ui && pnpm install --frozen-lockfile && pnpm build) \
        && scripts/package.sh "$capver" x86_64-unknown-linux-gnu crates/evidence-plugin/target/release/capsules "$part") \
       || { rm -rf "$part"; die "stage: the capsules plugin build failed (commit $cap_sha)"; }
+    if [ -n "$pay_sha" ]; then
+      # The plugin's own packaging (its Justfile: the release binary, its --manifest, plugin.toml), the archive a node installs with
+      # `mesh-llm plugins install --archive` (lab/bin/lab-wallet-setup.sh). The archive's pay-lightning/ is unpacked beside it, so the
+      # binary `check` and `running` read is byte for byte the one the nodes get.
+      local pt="$src/pay-lightning-$pay_sha" pa
+      (cd "$pt" && rm -f dist/pay-lightning-v*.tar.gz && CARGO_BUILD_JOBS=4 nice -n 19 ionice -c3 just package > /dev/null) \
+        || { rm -rf "$part"; die "stage: the pay-lightning build failed (commit $pay_sha)"; }
+      [ -z "$(git -C "$pt" status --porcelain --untracked-files=no)" ] || { rm -rf "$part"; die "stage: the pay-lightning build changed tracked files in $pt (Cargo.lock?): check would refuse it"; }
+      pa=$(compgen -G "$pt/dist/pay-lightning-v*.tar.gz") && [ "$(printf '%s\n' "$pa" | wc -l)" = 1 ] \
+        || { rm -rf "$part"; die "stage: the pay-lightning package left not exactly one dist/pay-lightning-v*.tar.gz in $pt"; }
+      cp "$pa" "$part/pay-lightning.tar.gz" && tar -xzf "$part/pay-lightning.tar.gz" -C "$part" && [ -x "$part/pay-lightning/pay-lightning" ] \
+        || { rm -rf "$part"; die "stage: cannot stage the pay-lightning archive"; }
+      printf '%s\n' "$pay_sha" > "$part/pay-lightning/pay-lightning.commit"
+    fi
     install -m 0755 "$src/mesh-llm-$mesh_sha/target/release/mesh-llm" "$part/mesh-llm" \
       && cp -R "$runtime" "$part/native-runtimes" \
       && install -m 0755 "$src/capsules-$cap_sha/crates/evidence-plugin/target/release/capsules" "$part/capsules" \
@@ -557,6 +585,8 @@ cmd_stage() {
   printf 'export %s\n' "LOOP_DEPS=$LOOP_DEPS"
   printf 'export %s\n' "MESH_LLM_BIN=$d/mesh-llm" "MESH_LLM_SRC=$src/mesh-llm-$mesh_sha" "MESH_LLM_RUNTIME=$d/native-runtimes" \
     "CAPSULES_BIN=$d/capsules" "CAPSULES_SRC=$src/capsules-$cap_sha"
+  [ -z "$pay_sha" ] || printf 'export %s\n' "PAY_LIGHTNING_BIN=$d/pay-lightning/pay-lightning" "PAY_LIGHTNING_SRC=$src/pay-lightning-$pay_sha" \
+    "PAY_LIGHTNING_ARCHIVE=$d/pay-lightning.tar.gz"
 }
 
 # --- check ------------------------------------------------------------------------------------
@@ -1811,12 +1841,108 @@ stop_nodes() {
     rm -f "$(pidfile "$n")"
   done
 }
+# --- the payment plugin in a roll (loop#565) ---
+# A staged dir that holds pay-lightning (stage, when versions.lock has the row) also moves each paying node's installed plugin: the
+# node runs its own copy under .mesh-llm/plugins/installed/, which `mesh-llm plugins install --archive` writes together with its
+# registration (.mesh-llm/plugins/pay-lightning/plugin-install.json). A newer plugin may migrate the payment ledger one way (schema 6 to
+# 7 at Mesh-LLM/ln-payments-plugin 720c81d; the older binary refuses a newer schema), so before the install, with the node stopped and
+# no plugin process left, the kit keeps both plugin directories and the ledger files (never the wallets directory or a key).
+PAY_LEDGER_FILES=(payments.sqlite3 payments.sqlite3-wal payments.sqlite3-shm plugin-tickets.sqlite plugin-tickets.sqlite-wal plugin-tickets.sqlite-shm payment.json)
+pay_inst() { echo "$(home_of "$1")/.mesh-llm/plugins/installed/pay-lightning"; }
+pay_meta() { echo "$(home_of "$1")/.mesh-llm/plugins/pay-lightning"; }
+pay_ledger() { echo "$(home_of "$1")/.mesh-llm/payments"; }
+pay_restore_flag() { echo "$LAB_DIR/run/$1.pay-restore-failed"; }
+# pay_quiet NODE: no process runs a plugin installed in NODE's home (a host killed with KILL can leave its children for a moment).
+pay_quiet() {
+  local base _ p e busy
+  base="$(home_of "$1")/.mesh-llm/plugins/installed/"
+  for _ in $(seq 60); do
+    busy=0
+    for p in /proc/[0-9]*; do e=$(readlink "$p/exe" 2> /dev/null) || continue; case $e in "$base"*) busy=1 ;; esac; done
+    [ "$busy" = 0 ] && return 0
+    sleep 0.5
+  done
+  echo "lab.sh: $1: a plugin process from $base still runs" >&2
+  return 1
+}
+# roll_pay_install KIT STAGED_DIR: on this host's stopped paying nodes, keep each one's plugin and ledger in the kit, then install the
+# staged archive. A node already running the staged binary is left alone: the plugin's manifest is the binary's own output
+# (its Justfile: `pay-lightning --manifest`), so the same binary means the same package.
+roll_pay_install() {
+  local kit=$1 D=$2 n k f ver want
+  [ "$PAY_PLUGIN" = pay-lightning ] && [ -f "$D/pay-lightning.tar.gz" ] || return 0
+  ver=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' "$D/pay-lightning/plugin.toml" | head -n 1)
+  [ -n "$ver" ] || { echo "lab.sh: $D/pay-lightning/plugin.toml names no version" >&2; return 1; }
+  want=$(sha256sum < "$D/pay-lightning/pay-lightning" | cut -d' ' -f1)
+  for n in "${MINE[@]}"; do
+    pays "$n" || continue
+    if [ -f "$(pay_inst "$n")/pay-lightning" ] && [ "$(sha256sum < "$(pay_inst "$n")/pay-lightning" | cut -d' ' -f1)" = "$want" ]; then
+      echo "roll: $n already has the staged pay-lightning: not reinstalled"; continue
+    fi
+    pay_quiet "$n" || return 1
+    k="$kit/pay.$n"
+    rm -rf "$k" && mkdir -p "$k/ledger" && chmod 700 "$k" || return 1
+    cp -a "$(pay_inst "$n")" "$k/installed" || return 1
+    if [ -d "$(pay_meta "$n")" ]; then cp -a "$(pay_meta "$n")" "$k/meta" || return 1; else : > "$k/meta.absent"; fi
+    for f in "${PAY_LEDGER_FILES[@]}"; do
+      [ ! -e "$(pay_ledger "$n")/$f" ] || cp -p "$(pay_ledger "$n")/$f" "$k/ledger/$f" || return 1
+    done
+    : > "$k/saved"  # the snapshot is whole: only now may the install change anything
+    echo "roll: $n's pay-lightning install and ledger kept in $k"
+    HOME=$(home_of "$n") MESH_LLM_NO_DEFAULT_PLUGINS=1 "$D/mesh-llm" plugins install --name pay-lightning --version "$ver" \
+      --archive "$D/pay-lightning.tar.gz" > "$k/install.log" 2>&1 \
+      && HOME=$(home_of "$n") "$D/mesh-llm" plugins enable pay-lightning >> "$k/install.log" 2>&1 \
+      || { echo "lab.sh: cannot install the staged pay-lightning for $n (see $k/install.log)" >&2; return 1; }
+    echo "roll: $n: pay-lightning $ver installed"
+  done
+}
+# roll_pay_restore KIT: put back each kept plugin and ledger (nodes stopped). A ledger the newer plugin changed is kept beside the
+# snapshot as ledger.after and named: what it did between its start and the rollback is not known here, so a person compares the two
+# (exit 3). A node whose restore fails is flagged, and launch_saved will not start it.
+roll_pay_restore() {
+  local kit=$1 n k f ok rc=0 moved
+  for n in "${MINE[@]}"; do
+    k="$kit/pay.$n"
+    [ -f "$k/saved" ] || continue
+    ok=1 moved=0
+    pay_quiet "$n" || ok=0
+    if [ "$ok" = 1 ]; then
+      for f in "${PAY_LEDGER_FILES[@]}"; do
+        if [ -e "$(pay_ledger "$n")/$f" ] || [ -e "$k/ledger/$f" ]; then
+          { [ -e "$(pay_ledger "$n")/$f" ] && [ -e "$k/ledger/$f" ] && cmp -s "$(pay_ledger "$n")/$f" "$k/ledger/$f"; } || moved=1
+        fi
+      done
+      if [ "$moved" = 1 ]; then
+        mkdir -p "$k/ledger.after" || ok=0
+        for f in "${PAY_LEDGER_FILES[@]}"; do [ ! -e "$(pay_ledger "$n")/$f" ] || cp -p "$(pay_ledger "$n")/$f" "$k/ledger.after/$f" || ok=0; done
+      fi
+    fi
+    if [ "$ok" = 1 ]; then
+      rm -rf "$(pay_inst "$n")" && cp -a "$k/installed" "$(pay_inst "$n")" || ok=0
+      if [ -d "$k/meta" ]; then rm -rf "$(pay_meta "$n")" && cp -a "$k/meta" "$(pay_meta "$n")" || ok=0; else rm -rf "$(pay_meta "$n")" || ok=0; fi
+      for f in "${PAY_LEDGER_FILES[@]}"; do
+        if [ -e "$k/ledger/$f" ]; then cp -p "$k/ledger/$f" "$(pay_ledger "$n")/$f" || ok=0; else rm -f "$(pay_ledger "$n")/$f" || ok=0; fi
+      done
+    fi
+    if [ "$ok" = 0 ]; then
+      : > "$(pay_restore_flag "$n")"; rc=1
+      echo "lab.sh: cannot restore $n's pay-lightning and ledger from $k: $n will not be started" >&2
+    elif [ "$moved" = 1 ]; then
+      rc=1
+      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them" >&2
+    else
+      echo "roll: $n's pay-lightning and ledger restored from $k"
+    fi
+  done
+  return "$rc"
+}
 # What a roll keeps of this host's nodes: launcher, config, build mark, and (driver) build.json, the served model name and the
 # invite token's sha256 (never the token). The old binaries must exist: they are what a rollback starts.
 roll_save_files() { # KIT
   local kit=$1 n b r c sha
   mkdir -p "$(roll_dir)" "$kit" && chmod 700 "$(roll_dir)" "$kit"
   for n in "${MINE[@]}"; do
+    [ ! -e "$(pay_restore_flag "$n")" ] || die "roll: an earlier roll could not restore $n's pay-lightning ($(pay_restore_flag "$n")): a person must look first"
     [ -s "$LAB_DIR/run/$n.sh" ] && [ -s "$(home_of "$n")/config.toml" ] || die "roll: $n has no saved launcher and config.toml: it was not started by lab.sh start"
     { read -r b; read -r r; read -r c; } < <(roll_paths "$n") || die "roll: cannot read $n's build paths from its launcher and config"
     [ -x "$b" ] && [ -x "$c" ] && { [ "$r" = - ] || [ -d "$r" ]; } || die "roll: $n's current build is gone ($b, $r, $c): a rollback could not start it"
@@ -1837,6 +1963,7 @@ roll_restore_files() { # KIT: every node is tried; fails when any copy failed
     { cp -p "$kit/$n.sh" "$LAB_DIR/run/$n.sh" && cp -p "$kit/$n.config.toml" "$(home_of "$n")/config.toml"; } || { echo "lab.sh: cannot restore $n's launcher and config from $kit" >&2; rc=1; continue; }
     if [ -f "$kit/$n.build.json" ]; then cp -p "$kit/$n.build.json" "$LAB_DIR/run/$n.build.json" || rc=1; fi
   done
+  roll_pay_restore "$kit" || rc=1
   if [ "${#ONLY[@]}" = 0 ]; then
     if [ -f "$kit/build.json" ]; then cp -p "$kit/build.json" "$LAB_DIR/build.json" || rc=1; else rm -f "$LAB_DIR/build.json"; fi
     if [ -f "$kit/model-name" ]; then cp -p "$kit/model-name" "$LAB_DIR/run/model-name" || rc=1; fi
@@ -1865,6 +1992,7 @@ cmd_roll_save() {
 }
 cmd_roll_apply() {
   roll_only roll-apply; roll_kit_id "${1:-}"; [ -f "$(roll_dir)/$1/${MINE[0]}.sh" ] || die "roll-apply: no kit $1 here"
+  roll_pay_install "$(roll_dir)/$1" "${2:-}" || die "roll-apply: cannot install the staged pay-lightning on ${MINE[*]}"
   CAPSULES_BIN="${2:-}/capsules"; roll_apply_files "${2:-}" || die "roll-apply: cannot point ${MINE[*]} at ${2:-}"; echo "roll-apply: ${MINE[*]} point at ${2:-}"
 }
 cmd_roll_restore() {
@@ -1880,6 +2008,7 @@ cmd_node_launch() { # NAME: the saved launcher, as `start` would run it (mark th
 }
 launch_saved() { # NAME
   local p n=$1
+  [ ! -e "$(pay_restore_flag "$n")" ] || { echo "lab.sh: $n is not started: a roll could not restore its pay-lightning ($(pay_restore_flag "$n")); a person must look" >&2; return 1; }
   for p in "$(api_port "$n")" "$(console_port "$n")" "$(bind_port "$n")"; do
     [ "$DRY" = 1 ] || port_free "$p" || die "port $p is in use: $n is not stopped"
   done
@@ -1969,7 +2098,8 @@ roll_exit() {
   # The old bytes, on both hosts: `running` against the sha256 values recorded in the kit before the stop (the same bytes on both hosts, as
   # `running` already assumes; a binary replaced since then is not certified), so a node whose plugin did not come back is named.
   local om oc; om=$(sed -n 1p "$ROLL_KIT/lab-1.old.paths") oc=$(sed -n 3p "$ROLL_KIT/lab-1.old.paths")
-  (MESH_LLM_BIN=$om CAPSULES_BIN=$oc LAB_EXPECT_MESH_SHA256=$(sed -n 1p "$ROLL_KIT/lab-1.old.sha") LAB_EXPECT_CAPSULES_SHA256=$(sed -n 2p "$ROLL_KIT/lab-1.old.sha") cmd_running) || { echo "lab.sh: ROLLBACK: not every node runs its recorded build" >&2; bad=1; }
+  local op=""; [ ! -f "$ROLL_KIT/pay.old.sha" ] || op=$(cat "$ROLL_KIT/pay.old.sha")
+  (MESH_LLM_BIN=$om CAPSULES_BIN=$oc LAB_EXPECT_PAY_SHA256=$op LAB_EXPECT_MESH_SHA256=$(sed -n 1p "$ROLL_KIT/lab-1.old.sha") LAB_EXPECT_CAPSULES_SHA256=$(sed -n 2p "$ROLL_KIT/lab-1.old.sha") cmd_running) || { echo "lab.sh: ROLLBACK: not every node runs its recorded build" >&2; bad=1; }
   echo "$ROLL_STATE: failed at '$ROLL_STEP': $why" > "$ROLL_KIT/state"
   if [ "$ROLL_ENV_TOUCHED" = 1 ]; then
     echo "lab.sh: the live env file WAS repointed and is NOT restored; repoint printed its rollback line in $ROLL_REPOINT_OUT. Restore it by hand." >&2
@@ -2004,6 +2134,7 @@ cmd_roll() {
     for n in "${MINE[@]}"; do say kill -TERM "<pid in $(pidfile "$n")>"; done
     [ "${#REMOTE[@]}" = 0 ] || rcmd stop
     echo "  (the witness, the relay and the tunnel are not touched)"
+    has_row pay-lightning && echo "  each stopped paying node (${PAYS[*]-}): keep its pay-lightning install and ledger in the kit, then mesh-llm plugins install --archive $D/pay-lightning.tar.gz (not when it already runs that binary)"
     for n in "${MINE[@]}"; do echo "  rewrite $LAB_DIR/run/$n.sh and $(home_of "$n")/config.toml: build paths only"; done
     [ "${#REMOTE[@]}" = 0 ] || rcmd roll-apply "$kitid" "$D"
     for n in "${NODES[@]}"; do
@@ -2024,15 +2155,28 @@ cmd_roll() {
   [ -x "$D/mesh-llm" ] && [ -x "$D/capsules" ] && [ -d "$D/native-runtimes" ] || die "roll: $D lacks mesh-llm, capsules or native-runtimes"
   mesh_sha=$(tr -d '[:space:]' < "$D/mesh-llm.commit" 2> /dev/null) cap_sha=$(tr -d '[:space:]' < "$D/capsules.commit" 2> /dev/null)
   is_sha "$mesh_sha" && is_sha "$cap_sha" || die "roll: $D has no mesh-llm.commit and capsules.commit stamps"
+  # The lab as it runs now, before this roll points anything at D: the pre-roll `running` below and the rollback's proof read these.
+  local old_mesh=${MESH_LLM_BIN:-} old_cap=${CAPSULES_BIN:-} old_pay=${PAY_LIGHTNING_BIN:-} pay_sha=""
   export MESH_LLM_BIN="$D/mesh-llm" MESH_LLM_RUNTIME="$D/native-runtimes" CAPSULES_BIN="$D/capsules"
   export MESH_LLM_SRC="${D%/*}/src/mesh-llm-$mesh_sha" CAPSULES_SRC="${D%/*}/src/capsules-$cap_sha"
   [ -d "$MESH_LLM_SRC" ] && [ -d "$CAPSULES_SRC" ] || die "roll: the source trees $MESH_LLM_SRC and $CAPSULES_SRC are not beside $D"
+  local keys="MESH_LLM_BIN MESH_LLM_RUNTIME MESH_LLM_SRC CAPSULES_BIN CAPSULES_SRC"
+  # A lock with a pay-lightning row: the staged dir carries the plugin (stage), and check reads it from these (loop#565).
+  if has_row pay-lightning; then
+    pay_sha=$(tr -d '[:space:]' < "$D/pay-lightning/pay-lightning.commit" 2> /dev/null) || pay_sha=""
+    [ -x "$D/pay-lightning/pay-lightning" ] && [ -f "$D/pay-lightning.tar.gz" ] && [ -f "$D/pay-lightning/plugin.toml" ] && is_sha "$pay_sha" \
+      || die "roll: versions.lock has a pay-lightning row but $D holds no staged pay-lightning (pay-lightning.tar.gz, pay-lightning/ and its .commit stamp): stage it again"
+    export PAY_LIGHTNING_BIN="$D/pay-lightning/pay-lightning" PAY_LIGHTNING_ARCHIVE="$D/pay-lightning.tar.gz" PAY_LIGHTNING_SRC="${D%/*}/src/pay-lightning-$pay_sha"
+    [ -d "$PAY_LIGHTNING_SRC" ] || die "roll: the source tree $PAY_LIGHTNING_SRC is not beside $D"
+    keys="$keys PAY_LIGHTNING_BIN PAY_LIGHTNING_ARCHIVE PAY_LIGHTNING_SRC"
+  fi
   command -v "$repoint" > /dev/null 2>&1 || die "roll: $repoint is not found (asg-agent-team-ethan bin/asg-live-env; ASG_LIVE_ENV names another path)"
   ensure_tunnel || die "the remote nodes are not reachable"
   for n in lab-1 lab-2 lab-3 lab-4; do
     if ! is_remote "$n" && [ -e "$LAB_DIR/run/$n.sh" ]; then in_list "$n" "${NODES[@]}" || die "roll: $n has a saved launcher but is not in this lab's nodes (LAB_TWINS?): refusing a roll that would leave it behind"; fi
   done
   for n in "${MINE[@]}"; do [ -e "$LAB_DIR/run/$n.sh" ] || die "roll: $n has no saved launcher: it never ran here"; done
+  for n in "${MINE[@]}"; do [ ! -e "$(pay_restore_flag "$n")" ] || die "roll: an earlier roll could not restore $n's pay-lightning ($(pay_restore_flag "$n")): a person must look first"; done
   for n in "${NODES[@]}"; do node_up "$n" || die "roll: $n's console does not answer: every node must be up before a roll"; done
   [ -s "$(token_file)" ] || die "roll: no invite token at $(token_file)"
   mkdir -p "$(roll_dir)" && chmod 700 "$(roll_dir)"
@@ -2044,6 +2188,11 @@ cmd_roll() {
     cmd_put_src  # the second host runs this tree's lab.sh for the roll verbs, and `running` compares it with this one
     rcmd roll-save "$kitid" "$D" "$(sha256sum < "$D/.asg-lab-rebuild" | cut -d' ' -f1)" || die "roll: cannot save ${REMOTE[*]}'s files on $REMOTE_SSH"
   fi
+  # Every node runs the build the rollback would return to, on both hosts (after put-src: the second host's `running` compares its
+  # lab.sh with this one), and every paying node one pay-lightning: its sha256 is what the rollback's proof expects again.
+  roll_step "lab.sh running on the current build"
+  (MESH_LLM_BIN=$old_mesh CAPSULES_BIN=$old_cap PAY_LIGHTNING_BIN=$old_pay cmd_running) || die "roll: the lab does not run its current build cleanly (lab.sh running): not rolling"
+  if [ "${#ROLL_PAY[@]}" -gt 0 ]; then sha256sum < "$old_pay" | cut -d' ' -f1 > "$ROLL_KIT/pay.old.sha" || die "roll: cannot read the current PAY_LIGHTNING_BIN"; fi
   for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do
     pay_policy_read "$n" > "$ROLL_KIT/policy.$n.json" || die "roll: cannot read $n's pay-lightning policy: not rolling"
     echo "$n: recorded policy $(cat "$ROLL_KIT/policy.$n.json")"
@@ -2058,6 +2207,8 @@ cmd_roll() {
   [ "${#REMOTE[@]}" = 0 ] || ROLL_REMOTE_TOUCHED=1
   stop_nodes
   [ "${#REMOTE[@]}" = 0 ] || rcmd stop || die "roll: cannot stop ${REMOTE[*]} on $REMOTE_SSH"
+  roll_step "install the staged pay-lightning on this host's paying nodes"
+  roll_pay_install "$ROLL_KIT" "$D" || die "roll: cannot install the staged pay-lightning"
   roll_step "point the nodes at $D"
   roll_apply_files "$D" || die "roll: cannot rewrite the nodes' launchers and configs"
   [ "${#REMOTE[@]}" = 0 ] || rcmd roll-apply "$kitid" "$D" || die "roll: cannot point ${REMOTE[*]} at $D"
@@ -2067,7 +2218,7 @@ cmd_roll() {
   roll_proof
   roll_step "asg-live-env repoint $envfile"
   ROLL_REPOINT_OUT="$ROLL_KIT/repoint.out"
-  if "$repoint" repoint "$envfile" > "$ROLL_REPOINT_OUT" 2>&1; then ROLL_ENV_TOUCHED=1; else
+  if LAB_REPOINT_KEYS=$keys "$repoint" repoint "$envfile" > "$ROLL_REPOINT_OUT" 2>&1; then ROLL_ENV_TOUCHED=1; else
     grep -q 'rollback: mv' "$ROLL_REPOINT_OUT" && ROLL_ENV_TOUCHED=1
     cat "$ROLL_REPOINT_OUT" >&2; die "roll: asg-live-env repoint failed"
   fi

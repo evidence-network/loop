@@ -218,6 +218,23 @@ class RollVerbsTest(RemoteBase):
         for n in ("lab-2", "lab-4"):
             self.assertEqual(((self.rlab / "run" / f"{n}.sh").read_text(), (self.rlab / "nodes" / n / "config.toml").read_text()), before[n])
 
+    def test_roll_apply_points_the_env_files_pay_lightning_at_a_staged_dir_that_has_it(self):
+        # loop#565: this host's own `running` and wallet setup read PAY_LIGHTNING_BIN and PAY_LIGHTNING_ARCHIVE from its env file.
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
+        r = self.wrapper(f"roll-apply {self.KID} /stage/ml-new")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("PAY_LIGHTNING_BIN=/stage", self.env_file.read_text())  # no pay-lightning in the staged dir: not touched
+        p = self.tmp / "stage" / "pay"
+        (p / "pay-lightning").mkdir(parents=True)
+        (p / "pay-lightning" / "pay-lightning").write_text("x")
+        r = self.wrapper(f"roll-apply {self.KID} {p}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        env = self.env_file.read_text()
+        self.assertIn(f"PAY_LIGHTNING_BIN={p}/pay-lightning/pay-lightning", env)
+        self.assertIn(f"PAY_LIGHTNING_ARCHIVE={p}/pay-lightning.tar.gz", env)
+        self.assertEqual(self.wrapper(f"roll-restore {self.KID}").returncode, 0)
+        self.assertEqual(self.env_file.read_text(), self.old_env)
+
     def test_a_node_without_a_launcher_or_a_build_that_is_gone_is_refused_and_nothing_is_written_to_the_env_file(self):
         (self.rlab / "run" / "lab-4.sh").unlink()
         r = self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}")
