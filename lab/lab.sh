@@ -2101,10 +2101,15 @@ roll_exit() {
   roll_restore_files "$ROLL_KIT" || bad=1
   if [ "${#REMOTE[@]}" -gt 0 ]; then
     rcmd stop || { echo "lab.sh: ROLLBACK: cannot stop ${REMOTE[*]} on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
-    # A restore that failed for one node still lets the others start (the wrapper restores every node it can); `running` names the one that is wrong.
+    # A failed restore on the second host still lets its other nodes start; `running` names what is wrong.
     local held
     if [ "$remote_ok" = 1 ]; then
-      held=$(rcmd roll-restore "$(basename "$ROLL_KIT")") || { echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }
+      # Fail closed: when the second host's restore did not report success (a failure, or a connection lost before its answer), none of
+      # its paying nodes is started, since one of them may sit on a restored snapshot its newer plugin had moved past.
+      if ! held=$(rcmd roll-restore "$(basename "$ROLL_KIT")"); then
+        echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH: its paying nodes are not started" >&2; bad=1
+        for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do ! is_remote "$n" || PAY_HELD+=("$n"); done
+      fi
       printf '%s\n' "$held" | grep -v '^pay-hold: ' || true
       for n in $(printf '%s\n' "$held" | sed -n 's/^pay-hold: //p'); do PAY_HELD+=("$n"); done
     fi
