@@ -928,6 +928,7 @@ start_node() { # NAME EXTRA_ARGS...
     [ "$TWINS" = 1 ] && die "$name is running with its earlier setup: lab.sh stop, then start with LAB_TWINS=1"
     echo "$name already running (pid $(pid_of "$name"))"; return 0
   fi
+  pay_unflagged "$name" || exit 1
   local p
   for p in "$(api_port "$name")" "$(console_port "$name")" "$(bind_port "$name")"; do
     [ "$DRY" = 1 ] || port_free "$p" || die "port $p is in use: pick another LAB_PORT_BASE"
@@ -937,9 +938,15 @@ start_node() { # NAME EXTRA_ARGS...
   mark_build "$name"  # before the launch: the mark's time is never later than the node's first decision
   launch_window "$name"
 }
+# pay_unflagged NAME: a roll left this node's payment ledger for a person (loop#565): no start of any kind runs it, and nothing of it is
+# rewritten, until they remove the file.
+pay_unflagged() {
+  [ ! -e "$LAB_DIR/run/$1.pay-restore-failed" ] || { echo "lab.sh: $1 is not started: a roll left its pay-lightning and ledger for a person ($LAB_DIR/run/$1.pay-restore-failed); see that file" >&2; return 1; }
+}
 # launch_window NAME: run the node's saved launcher in its own tmux window (start_node's tail; `roll` starts the saved launchers too).
 launch_window() { # NAME
   local name=$1
+  pay_unflagged "$name" || return 1
   # tmux runs the launcher through bash, never by its bare path, with bash's own stderr in the
   # node's log: a bare path dies before its first line where the file cannot be executed (a
   # noexec mount, a lost mode bit), and the window closes with an empty log and nothing said.
@@ -1865,20 +1872,35 @@ pay_quiet() {
   echo "lab.sh: $1: a plugin process from $base still runs" >&2
   return 1
 }
+# pay_current NODE STAGED_DIR VERSION: NODE already has the staged package: the same binary, and a registration (what the host reads
+# to bind and grant the plugin) that names its version, its manifest, this install path and is enabled. A registration from another
+# archive under the same binary (a binary copied in by hand) is not current.
+pay_current() {
+  [ -f "$(pay_inst "$1")/pay-lightning" ] && [ -f "$(pay_meta "$1")/plugin-install.json" ] || { echo "roll: $1 has no installed pay-lightning registration"; return 1; }
+  [ "$(sha256sum < "$(pay_inst "$1")/pay-lightning" | cut -d' ' -f1)" = "$(sha256sum < "$2/pay-lightning/pay-lightning" | cut -d' ' -f1)" ] || { echo "roll: $1 runs another pay-lightning binary"; return 1; }
+  python3 -B -c '
+import json, sys
+node, reg_path, manifest_path, version, path = sys.argv[1:]
+try:
+    reg, manifest = json.load(open(reg_path)), json.load(open(manifest_path))
+except (OSError, ValueError) as e:
+    sys.exit(f"roll: {node}: cannot read its pay-lightning registration: {e}")
+bad = [k for k, ok in (("manifest", reg.get("manifest") == manifest), ("installed_version", reg.get("installed_version") == version),
+                       ("enabled", reg.get("enabled") is True), ("install_path", reg.get("install_path") == path)) if not ok]
+if bad:
+    print(f"roll: {node} has the staged binary under another registration ({" and ".join(bad)} differ)")
+sys.exit(1 if bad else 0)' "$1" "$(pay_meta "$1")/plugin-install.json" "$2/pay-lightning/plugin-manifest.json" "$3" "$(pay_inst "$1")"
+}
 # roll_pay_install KIT STAGED_DIR: on this host's stopped paying nodes, keep each one's plugin and ledger in the kit, then install the
-# staged archive. A node already running the staged binary is left alone: the plugin's manifest is the binary's own output
-# (its Justfile: `pay-lightning --manifest`), so the same binary means the same package.
+# staged archive. A node that already has the staged package (pay_current) is left alone.
 roll_pay_install() {
-  local kit=$1 D=$2 n k f ver want
+  local kit=$1 D=$2 n k f ver
   [ "$PAY_PLUGIN" = pay-lightning ] && [ -f "$D/pay-lightning.tar.gz" ] || return 0
   ver=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' "$D/pay-lightning/plugin.toml" | head -n 1)
   [ -n "$ver" ] || { echo "lab.sh: $D/pay-lightning/plugin.toml names no version" >&2; return 1; }
-  want=$(sha256sum < "$D/pay-lightning/pay-lightning" | cut -d' ' -f1)
   for n in "${MINE[@]}"; do
     pays "$n" || continue
-    if [ -f "$(pay_inst "$n")/pay-lightning" ] && [ "$(sha256sum < "$(pay_inst "$n")/pay-lightning" | cut -d' ' -f1)" = "$want" ]; then
-      echo "roll: $n already has the staged pay-lightning: not reinstalled"; continue
-    fi
+    if pay_current "$n" "$D" "$ver"; then echo "roll: $n already has the staged pay-lightning package: not reinstalled"; continue; fi
     pay_quiet "$n" || return 1
     k="$kit/pay.$n"
     rm -rf "$k" && mkdir -p "$k/ledger" && chmod 700 "$k" || return 1
@@ -1887,7 +1909,7 @@ roll_pay_install() {
     for f in "${PAY_LEDGER_FILES[@]}"; do
       [ ! -e "$(pay_ledger "$n")/$f" ] || cp -p "$(pay_ledger "$n")/$f" "$k/ledger/$f" || return 1
     done
-    : > "$k/saved"  # the snapshot is whole: only now may the install change anything
+    : > "$k/saved" || return 1  # the snapshot is whole: only now may the install change anything
     echo "roll: $n's pay-lightning install and ledger kept in $k"
     HOME=$(home_of "$n") MESH_LLM_NO_DEFAULT_PLUGINS=1 "$D/mesh-llm" plugins install --name pay-lightning --version "$ver" \
       --archive "$D/pay-lightning.tar.gz" > "$k/install.log" 2>&1 \
@@ -1897,8 +1919,8 @@ roll_pay_install() {
   done
 }
 # roll_pay_restore KIT: put back each kept plugin and ledger (nodes stopped). A ledger the newer plugin changed is kept beside the
-# snapshot as ledger.after and named: what it did between its start and the rollback is not known here, so a person compares the two
-# (exit 3). A node whose restore fails is flagged, and launch_saved will not start it.
+# snapshot as ledger.after: what it did between its start and the rollback (a migration, a settlement) is not known here, so the node
+# is flagged like one whose restore failed, and no start runs it (launch_window) until a person has compared the two and removed the flag.
 roll_pay_restore() {
   local kit=$1 n k f ok rc=0 moved
   for n in "${MINE[@]}"; do
@@ -1929,7 +1951,8 @@ roll_pay_restore() {
       echo "lab.sh: cannot restore $n's pay-lightning and ledger from $k: $n will not be started" >&2
     elif [ "$moved" = 1 ]; then
       rc=1
-      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them" >&2
+      printf '%s\n' "the newer pay-lightning changed this ledger before the rollback: snapshot restored from $k/ledger, its ledger kept in $k/ledger.after" > "$(pay_restore_flag "$n")"
+      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them, then remove $(pay_restore_flag "$n"); $n is not started" >&2
     else
       echo "roll: $n's pay-lightning and ledger restored from $k"
     fi
@@ -2008,7 +2031,6 @@ cmd_node_launch() { # NAME: the saved launcher, as `start` would run it (mark th
 }
 launch_saved() { # NAME
   local p n=$1
-  [ ! -e "$(pay_restore_flag "$n")" ] || { echo "lab.sh: $n is not started: a roll could not restore its pay-lightning ($(pay_restore_flag "$n")); a person must look" >&2; return 1; }
   for p in "$(api_port "$n")" "$(console_port "$n")" "$(bind_port "$n")"; do
     [ "$DRY" = 1 ] || port_free "$p" || die "port $p is in use: $n is not stopped"
   done
@@ -2083,13 +2105,17 @@ roll_exit() {
     [ "$remote_ok" = 0 ] || rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }
   fi
   STARTED=()
+  local up
   for n in "${NODES[@]}"; do
+    up=1
     if is_remote "$n"; then
-      [ "$remote_ok" = 0 ] || rcmd node-launch "$n" || bad=1
+      { [ "$remote_ok" = 1 ] && rcmd node-launch "$n"; } || up=0
     else
       local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n"); CAPSULES_BIN=$c
-      launch_saved "$n" || bad=1
+      launch_saved "$n" || up=0
     fi
+    # A node that did not launch (a flagged ledger, say) is not waited on: the others still come back.
+    [ "$up" = 1 ] || { bad=1; continue; }
     [ "$n" != lab-1 ] || { wait_for 600 "lab-1 (old build) has loaded the model" model_ready && route_name_from_lab1; } || bad=1
     roll_wait_node "$n" || bad=1
   done
@@ -2167,8 +2193,9 @@ cmd_roll() {
     [ -x "$D/pay-lightning/pay-lightning" ] && [ -f "$D/pay-lightning.tar.gz" ] && [ -f "$D/pay-lightning/plugin.toml" ] && is_sha "$pay_sha" \
       || die "roll: versions.lock has a pay-lightning row but $D holds no staged pay-lightning (pay-lightning.tar.gz, pay-lightning/ and its .commit stamp): stage it again"
     export PAY_LIGHTNING_BIN="$D/pay-lightning/pay-lightning" PAY_LIGHTNING_ARCHIVE="$D/pay-lightning.tar.gz" PAY_LIGHTNING_SRC="${D%/*}/src/pay-lightning-$pay_sha"
+    PAY_LIGHTNING_SHA256=$(sha256sum < "$D/pay-lightning.tar.gz" | cut -d' ' -f1); export PAY_LIGHTNING_SHA256  # what lab-wallet-setup.sh checks the archive against
     [ -d "$PAY_LIGHTNING_SRC" ] || die "roll: the source tree $PAY_LIGHTNING_SRC is not beside $D"
-    keys="$keys PAY_LIGHTNING_BIN PAY_LIGHTNING_ARCHIVE PAY_LIGHTNING_SRC"
+    keys="$keys PAY_LIGHTNING_BIN PAY_LIGHTNING_ARCHIVE PAY_LIGHTNING_SHA256 PAY_LIGHTNING_SRC"
   fi
   command -v "$repoint" > /dev/null 2>&1 || die "roll: $repoint is not found (asg-agent-team-ethan bin/asg-live-env; ASG_LIVE_ENV names another path)"
   ensure_tunnel || die "the remote nodes are not reachable"

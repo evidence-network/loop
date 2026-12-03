@@ -7,8 +7,8 @@
 build. asg-agent-team-ethan's asg-live-env does that from a laptop over gcloud and refuses while a live run holds the lab,
 so inside live_daily.sh (which holds LIVE_RUN and runs on the lab host) the roll is told to use this script instead
 (ASG_LIVE_ENV). It rewrites the build variables roll names in LAB_REPOINT_KEYS (by default MESH_LLM_BIN, MESH_LLM_RUNTIME,
-MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC; a staged dir with pay-lightning adds PAY_LIGHTNING_BIN, PAY_LIGHTNING_ARCHIVE and
-PAY_LIGHTNING_SRC, loop#565) in ENV_FILE to the values roll exported (the staged dir's), keeping every other line and the file's
+MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC; a staged dir with pay-lightning adds PAY_LIGHTNING_BIN, PAY_LIGHTNING_ARCHIVE,
+PAY_LIGHTNING_SHA256 and PAY_LIGHTNING_SRC, loop#565) in ENV_FILE to the values roll exported (the staged dir's), keeping every other line and the file's
 mode, after saving the old file as ENV_FILE.pre-<UTC time>. It then sources the new file in a fresh bash and compares the values
 it reads; on any failure it puts the old file back and exits 1. On success it prints the backup's name. Nothing is started or paid.
 """
@@ -21,7 +21,7 @@ import sys
 import time
 
 KEYS = ("MESH_LLM_BIN", "MESH_LLM_RUNTIME", "MESH_LLM_SRC", "CAPSULES_BIN", "CAPSULES_SRC")
-PAY_KEYS = ("PAY_LIGHTNING_BIN", "PAY_LIGHTNING_ARCHIVE", "PAY_LIGHTNING_SRC")
+PAY_KEYS = ("PAY_LIGHTNING_BIN", "PAY_LIGHTNING_ARCHIVE", "PAY_LIGHTNING_SHA256", "PAY_LIGHTNING_SRC")
 
 
 def keys(env=os.environ):

@@ -158,8 +158,10 @@ path, d = sys.argv[1:]
 want = {"MESH_LLM_BIN": d + "/mesh-llm", "MESH_LLM_RUNTIME": d + "/native-runtimes", "CAPSULES_BIN": d + "/capsules"}
 # A staged dir with the payment plugin (loop#565): roll-apply installed it on the paying nodes here, so `running` and the
 # wallet setup on this host read the same files.
-if os.path.isfile(d + "/pay-lightning/pay-lightning"):
-    want.update({"PAY_LIGHTNING_BIN": d + "/pay-lightning/pay-lightning", "PAY_LIGHTNING_ARCHIVE": d + "/pay-lightning.tar.gz"})
+if os.path.isfile(d + "/pay-lightning/pay-lightning") and os.path.isfile(d + "/pay-lightning.tar.gz"):
+    import hashlib
+    want.update({"PAY_LIGHTNING_BIN": d + "/pay-lightning/pay-lightning", "PAY_LIGHTNING_ARCHIVE": d + "/pay-lightning.tar.gz",
+                 "PAY_LIGHTNING_SHA256": hashlib.sha256(open(d + "/pay-lightning.tar.gz", "rb").read()).hexdigest()})
 lines, seen = open(path).read().split("\n"), set()
 for i, l in enumerate(lines):
     m = re.match(r"^(export\s+)?([A-Z_]+)=", l)
