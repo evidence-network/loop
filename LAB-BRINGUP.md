@@ -102,9 +102,9 @@ pay-lightning is installed into each paying node that does not already have that
 version, its manifest and its install path, enabled (`mesh-llm plugins install --archive` then `plugins enable`, as the wallet setup does),
 after the kit keeps that node's installed plugin, its registration and its payment ledger files (never the wallets directory). A rollback puts them
 back; a ledger the newer plugin had already changed (it may migrate the schema and settle at start) is restored from the kit, kept beside it as
-`ledger.after`, and the roll exits 3. That node, and any node whose plugin cannot be restored, is flagged
-(`$LAB_DIR/run/<node>.pay-restore-failed`): no `start`, `node-start` or roll runs it until a person has compared the two ledgers and removed
-that file. The roll makes no new mesh and no new
+`ledger.after`. The rollback does not start that node, nor one whose plugin cannot be restored (`pay-hold: <node>` in the roll log), and
+the roll exits 3, so `live_daily.sh` keeps its `LIVE_RUN` lock and no later run starts on the lab before a person has compared the two
+ledgers. The roll makes no new mesh and no new
 invite token, each node keeping its HOME, mesh key, plugin key and book. It restores each recorded pay-lightning policy (`mode` and `daily_budget_msat` only, since the restart resets it to
 `free_only`) and reads it back, runs `check` and `running`, and ends with `bin/asg-live-env repoint <live env file>` (asg-agent-team-ethan; `ASG_LIVE_ENV` names
 another path), whose done check is the last proof, then `check` and `running` again. With a second host the staged dir must exist there at the same path

@@ -84,14 +84,6 @@ exec env -i PATH="$PATH" HOME="$HOME" SSH_ORIGINAL_COMMAND="$cmd" LOOP_LAB_REMOT
 
 
 class DryRunTest(RemoteBase):
-    def test_start_refuses_a_node_a_roll_left_for_a_person_and_rewrites_nothing_of_it(self):
-        (self.lab / "run").mkdir(parents=True)
-        (self.lab / "run" / "lab-1.pay-restore-failed").write_text("ledger kept for a person\n")
-        r = self.lab_sh("--dry-run", "start")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("lab-1 is not started: a roll left its pay-lightning and ledger for a person", r.stderr)
-        self.assertNotIn("lab-1.sh", r.stdout)  # no launcher written
-
     def test_start_sends_the_token_and_starts_each_remote_node_through_the_wrapper_only(self):
         r = self.lab_sh("--dry-run", "start")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -247,7 +239,7 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual(self.wrapper(f"roll-restore {self.KID}").returncode, 0)
         self.assertEqual(self.env_file.read_text(), self.old_env)
 
-    def test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(self, unwritable_flag=False):
+    def test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(self, held=False):
         # loop#565: the second host's paying node gets the staged pay-lightning inside roll-apply; an installer that changed the
         # plugin and then failed leaves the env file as it was, and roll-restore puts the plugin, registration and ledger back.
         with self.env_file.open("a") as f:
@@ -281,13 +273,13 @@ class RollVerbsTest(RemoteBase):
         self.assertIn("cannot install the staged pay-lightning for lab-2", r.stderr)
         self.assertEqual((inst / "pay-lightning").read_text(), "broken\n")
         self.assertEqual(self.env_file.read_text(), self.old_env)  # nothing written before the install succeeded
-        if unwritable_flag:
-            # The flag goes first: when it cannot be written, nothing is restored (the node keeps the staged plugin on its own
-            # ledger, never the old plugin beside a ledger that moved on), and the restore fails.
-            (self.rlab / "run" / "lab-2.pay-restore-failed").mkdir(parents=True)
+        if held:
+            # A restore run again on a kit that already keeps a changed ledger for a person leaves the node as it is and names it.
+            (self.rlab / "roll" / self.KID / "pay.lab-2" / "ledger.after").mkdir()
             r = self.wrapper(f"roll-restore {self.KID}")
             self.assertNotEqual(r.returncode, 0)
-            self.assertIn("lab-2's pay-lightning and ledger are not restored", r.stderr)
+            self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
+            self.assertIn("lab-2's ledger is already kept for a person", r.stderr)
             self.assertEqual((inst / "pay-lightning").read_text(), "broken\n")
             return
         r = self.wrapper(f"roll-restore {self.KID}")
@@ -295,11 +287,11 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual((inst / "pay-lightning").read_text(), "old")
         self.assertEqual((home / ".mesh-llm" / "plugins" / "pay-lightning" / "plugin-install.json").read_text(), '{"installed_version": "old"}')
         self.assertEqual((home / "payments" / "payments.sqlite3").read_text(), "ledger")
-        self.assertFalse((self.rlab / "run" / "lab-2.pay-restore-failed").exists())
+        self.assertNotIn("pay-hold", r.stdout)
         self.assertEqual(self.env_file.read_text(), self.old_env)
 
-    def test_a_restore_whose_flag_cannot_be_written_changes_nothing(self):
-        self.test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(unwritable_flag=True)
+    def test_a_restore_run_again_keeps_a_node_a_person_has_not_released(self):
+        self.test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(held=True)
 
     def test_a_node_without_a_launcher_or_a_build_that_is_gone_is_refused_and_nothing_is_written_to_the_env_file(self):
         (self.rlab / "run" / "lab-4.sh").unlink()

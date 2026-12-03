@@ -576,7 +576,8 @@ class RollTest(LabRoot):
 
     def test_a_ledger_the_newer_plugin_changed_is_restored_kept_and_its_node_left_for_a_person(self):
         # lab-3's newer plugin migrated its ledger (and could have settled) before the rollback: the snapshot goes back so the old
-        # binary could open it, the changed ledger is kept, and lab-3 is not started until a person has compared the two (exit 3).
+        # binary could open it, the changed ledger is kept, and this rollback does not start lab-3 (exit 3: live_daily keeps its lock, so
+        # no later run starts on the lab before a person has compared the two).
         self.with_pay()
         self.behave("lab-3: migrate", "lab-3: nopolicy")
         r = self.roll()
@@ -588,27 +589,22 @@ class RollTest(LabRoot):
         after = kit / "pay.lab-3" / "ledger.after"
         self.assertTrue((after / "payments.sqlite3-wal").exists())
         self.assertFalse((kit / "pay.lab-1" / "ledger.after").exists())
-        self.assertTrue((self.lab / "run" / "lab-3.pay-restore-failed").exists())
+        self.assertIn("pay-hold: lab-3", r.stdout.splitlines())
         s = {n: self.exe_sha(n) for n in ("lab-1", "lab-2")}
         self.assertEqual(s, {n: self.before["sha"][n] for n in ("lab-1", "lab-2")})
         pid = self.lab / "run" / "lab-3.pid"
         self.assertFalse(pid.exists() and subprocess.run(["kill", "-0", pid.read_text().strip()]).returncode == 0)
-        r = self.run_lab("roll", str(self.new), "labenv-test.sh")
-        self.assertEqual(r.returncode, 2, r.stderr)
 
-    def test_a_node_whose_pay_lightning_cannot_be_restored_is_not_started_and_blocks_the_next_roll(self):
+    def test_a_node_whose_pay_lightning_cannot_be_restored_is_not_started(self):
         self.with_pay()
         r = self.roll(REPOINT_MODE="break-paykit", REPOINT_BREAK=str(self.lab / "roll" / "*"))
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("lab-2 will not be started", r.stderr)
-        self.assertTrue((self.lab / "run" / "lab-2.pay-restore-failed").exists())
+        self.assertIn("lab-2 is not started", r.stderr)
+        self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
         self.assertFalse((self.lab / "run" / "lab-2.pid").exists() and subprocess.run(
             ["kill", "-0", (self.lab / "run" / "lab-2.pid").read_text().strip()]).returncode == 0)
         s1 = self.exe_sha("lab-1")
         self.assertEqual(s1, self.before["sha"]["lab-1"])
-        r = self.roll()
-        self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("could not restore lab-2's pay-lightning", r.stderr)
 
 
 if __name__ == "__main__":

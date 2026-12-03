@@ -928,7 +928,6 @@ start_node() { # NAME EXTRA_ARGS...
     [ "$TWINS" = 1 ] && die "$name is running with its earlier setup: lab.sh stop, then start with LAB_TWINS=1"
     echo "$name already running (pid $(pid_of "$name"))"; return 0
   fi
-  pay_unflagged "$name" || exit 1
   local p
   for p in "$(api_port "$name")" "$(console_port "$name")" "$(bind_port "$name")"; do
     [ "$DRY" = 1 ] || port_free "$p" || die "port $p is in use: pick another LAB_PORT_BASE"
@@ -938,15 +937,9 @@ start_node() { # NAME EXTRA_ARGS...
   mark_build "$name"  # before the launch: the mark's time is never later than the node's first decision
   launch_window "$name"
 }
-# pay_unflagged NAME: a roll left this node's payment ledger for a person (loop#565): no start of any kind runs it, and nothing of it is
-# rewritten, until they remove the file.
-pay_unflagged() {
-  [ ! -e "$LAB_DIR/run/$1.pay-restore-failed" ] || { echo "lab.sh: $1 is not started: a roll left its pay-lightning and ledger for a person ($LAB_DIR/run/$1.pay-restore-failed); see that file" >&2; return 1; }
-}
 # launch_window NAME: run the node's saved launcher in its own tmux window (start_node's tail; `roll` starts the saved launchers too).
 launch_window() { # NAME
   local name=$1
-  pay_unflagged "$name" || return 1
   # tmux runs the launcher through bash, never by its bare path, with bash's own stderr in the
   # node's log: a bare path dies before its first line where the file cannot be executed (a
   # noexec mount, a lost mode bit), and the window closes with an empty log and nothing said.
@@ -1854,11 +1847,11 @@ stop_nodes() {
 # registration (.mesh-llm/plugins/pay-lightning/plugin-install.json). A newer plugin may migrate the payment ledger one way (schema 6 to
 # 7 at Mesh-LLM/ln-payments-plugin 720c81d; the older binary refuses a newer schema), so before the install, with the node stopped and
 # no plugin process left, the kit keeps both plugin directories and the ledger files (never the wallets directory or a key).
+PAY_HELD=()  # nodes this rollback must not start (roll_pay_restore)
 PAY_LEDGER_FILES=(payments.sqlite3 payments.sqlite3-wal payments.sqlite3-shm plugin-tickets.sqlite plugin-tickets.sqlite-wal plugin-tickets.sqlite-shm payment.json)
 pay_inst() { echo "$(home_of "$1")/.mesh-llm/plugins/installed/pay-lightning"; }
 pay_meta() { echo "$(home_of "$1")/.mesh-llm/plugins/pay-lightning"; }
 pay_ledger() { echo "$(home_of "$1")/.mesh-llm/payments"; }
-pay_restore_flag() { echo "$LAB_DIR/run/$1.pay-restore-failed"; }
 # pay_quiet NODE: no process runs a plugin installed in NODE's home (a host killed with KILL can leave its children for a moment).
 pay_quiet() {
   local base _ p e busy
@@ -1920,19 +1913,19 @@ roll_pay_install() {
   done
 }
 # roll_pay_restore KIT: put back each kept plugin and ledger (nodes stopped). A ledger the newer plugin changed is kept beside the
-# snapshot as ledger.after: what it did between its start and the rollback (a migration, a settlement) is not known here, so the node
-# is flagged like one whose restore failed, and no start runs it (launch_window) until a person has compared the two and removed the flag.
-# The flag is written before anything is restored and removed only after a clean restore, so a flag that cannot be written leaves the
-# node untouched (the staged plugin on its own ledger, never the old plugin's snapshot beside a ledger that moved on), and one that
-# cannot be removed keeps the node down.
+# snapshot as ledger.after: what it did between its start and the rollback (a migration, a settlement) is not known here. Such a node,
+# and one whose restore failed, is held: named on stdout (`pay-hold: NODE`, which the driver also reads from the second host's
+# roll-restore) and not started by this rollback, whose non-zero result ends the roll with exit 3; live_daily then keeps its LIVE_RUN
+# lock, so no later run starts on the lab before a person has compared the two ledgers. A kit that already holds ledger.after (the
+# restore run again) holds the node the same way.
 roll_pay_restore() {
-  local kit=$1 n k f ok rc=0 moved flag
+  local kit=$1 n k f ok rc=0 moved
   for n in "${MINE[@]}"; do
     k="$kit/pay.$n"
     [ -f "$k/saved" ] || continue
-    flag=$(pay_restore_flag "$n")
-    if ! { mkdir -p "${flag%/*}" && printf '%s\n' "a roll is restoring this node's pay-lightning and ledger from $k" > "$flag"; }; then
-      rc=1; echo "lab.sh: cannot write $flag: $n's pay-lightning and ledger are not restored (it keeps the staged plugin and its own ledger)" >&2
+    if [ -e "$k/ledger.after" ]; then
+      rc=1; PAY_HELD+=("$n"); echo "pay-hold: $n"
+      echo "lab.sh: $n's ledger is already kept for a person in $k/ledger.after: $n is left as it is and not started" >&2
       continue
     fi
     ok=1 moved=0
@@ -1956,17 +1949,13 @@ roll_pay_restore() {
       done
     fi
     if [ "$ok" = 0 ]; then
-      rc=1
-      printf '%s\n' "the restore from $k failed: see the roll log" > "$flag" || true  # the flag exists already: only its text is lost
-      echo "lab.sh: cannot restore $n's pay-lightning and ledger from $k: $n will not be started" >&2
+      rc=1; PAY_HELD+=("$n"); echo "pay-hold: $n"
+      echo "lab.sh: cannot restore $n's pay-lightning and ledger from $k: $n is not started" >&2
     elif [ "$moved" = 1 ]; then
-      rc=1
-      printf '%s\n' "the newer pay-lightning changed this ledger before the rollback: snapshot restored from $k/ledger, its ledger kept in $k/ledger.after" > "$flag" || true
-      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them, then remove $flag; $n is not started" >&2
-    elif rm -f "$flag"; then
-      echo "roll: $n's pay-lightning and ledger restored from $k"
+      rc=1; PAY_HELD+=("$n"); echo "pay-hold: $n"
+      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them; $n is not started" >&2
     else
-      rc=1; echo "lab.sh: $n's pay-lightning and ledger restored from $k, but $flag cannot be removed: $n is not started" >&2
+      echo "roll: $n's pay-lightning and ledger restored from $k"
     fi
   done
   return "$rc"
@@ -1977,7 +1966,6 @@ roll_save_files() { # KIT
   local kit=$1 n b r c sha
   mkdir -p "$(roll_dir)" "$kit" && chmod 700 "$(roll_dir)" "$kit"
   for n in "${MINE[@]}"; do
-    [ ! -e "$(pay_restore_flag "$n")" ] || die "roll: an earlier roll could not restore $n's pay-lightning ($(pay_restore_flag "$n")): a person must look first"
     [ -s "$LAB_DIR/run/$n.sh" ] && [ -s "$(home_of "$n")/config.toml" ] || die "roll: $n has no saved launcher and config.toml: it was not started by lab.sh start"
     { read -r b; read -r r; read -r c; } < <(roll_paths "$n") || die "roll: cannot read $n's build paths from its launcher and config"
     [ -x "$b" ] && [ -x "$c" ] && { [ "$r" = - ] || [ -d "$r" ]; } || die "roll: $n's current build is gone ($b, $r, $c): a rollback could not start it"
@@ -2114,19 +2102,26 @@ roll_exit() {
   if [ "${#REMOTE[@]}" -gt 0 ]; then
     rcmd stop || { echo "lab.sh: ROLLBACK: cannot stop ${REMOTE[*]} on $REMOTE_SSH" >&2; bad=1; remote_ok=0; }
     # A restore that failed for one node still lets the others start (the wrapper restores every node it can); `running` names the one that is wrong.
-    [ "$remote_ok" = 0 ] || rcmd roll-restore "$(basename "$ROLL_KIT")" || { echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }
+    local held
+    if [ "$remote_ok" = 1 ]; then
+      held=$(rcmd roll-restore "$(basename "$ROLL_KIT")") || { echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH" >&2; bad=1; }
+      printf '%s\n' "$held" | grep -v '^pay-hold: ' || true
+      for n in $(printf '%s\n' "$held" | sed -n 's/^pay-hold: //p'); do PAY_HELD+=("$n"); done
+    fi
   fi
   STARTED=()
   local up
   for n in "${NODES[@]}"; do
     up=1
     if is_remote "$n"; then
-      { [ "$remote_ok" = 1 ] && rcmd node-launch "$n"; } || up=0
+      { [ "$remote_ok" = 1 ] && ! in_list "$n" "${PAY_HELD[@]+"${PAY_HELD[@]}"}" && rcmd node-launch "$n"; } || up=0
+    elif in_list "$n" "${PAY_HELD[@]+"${PAY_HELD[@]}"}"; then
+      up=0
     else
       local b r c; { read -r b; read -r r; read -r c; } < <(roll_paths "$n"); CAPSULES_BIN=$c
       launch_saved "$n" || up=0
     fi
-    # A node that did not launch (a flagged ledger, say) is not waited on: the others still come back.
+    # A node that did not launch (one held by roll_pay_restore, say) is not waited on: the others still come back.
     [ "$up" = 1 ] || { bad=1; continue; }
     [ "$n" != lab-1 ] || { wait_for 600 "lab-1 (old build) has loaded the model" model_ready && route_name_from_lab1; } || bad=1
     roll_wait_node "$n" || bad=1
@@ -2215,7 +2210,6 @@ cmd_roll() {
     if ! is_remote "$n" && [ -e "$LAB_DIR/run/$n.sh" ]; then in_list "$n" "${NODES[@]}" || die "roll: $n has a saved launcher but is not in this lab's nodes (LAB_TWINS?): refusing a roll that would leave it behind"; fi
   done
   for n in "${MINE[@]}"; do [ -e "$LAB_DIR/run/$n.sh" ] || die "roll: $n has no saved launcher: it never ran here"; done
-  for n in "${MINE[@]}"; do [ ! -e "$(pay_restore_flag "$n")" ] || die "roll: an earlier roll could not restore $n's pay-lightning ($(pay_restore_flag "$n")): a person must look first"; done
   for n in "${NODES[@]}"; do node_up "$n" || die "roll: $n's console does not answer: every node must be up before a roll"; done
   [ -s "$(token_file)" ] || die "roll: no invite token at $(token_file)"
   mkdir -p "$(roll_dir)" && chmod 700 "$(roll_dir)"
