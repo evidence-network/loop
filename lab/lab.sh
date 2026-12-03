@@ -1888,7 +1888,8 @@ except (OSError, ValueError) as e:
 bad = [k for k, ok in (("manifest", reg.get("manifest") == manifest), ("installed_version", reg.get("installed_version") == version),
                        ("enabled", reg.get("enabled") is True), ("install_path", reg.get("install_path") == path)) if not ok]
 if bad:
-    print(f"roll: {node} has the staged binary under another registration ({" and ".join(bad)} differ)")
+    names = " and ".join(bad)
+    print(f"roll: {node} has the staged binary under another registration ({names} differ)")
 sys.exit(1 if bad else 0)' "$1" "$(pay_meta "$1")/plugin-install.json" "$2/pay-lightning/plugin-manifest.json" "$3" "$(pay_inst "$1")"
 }
 # roll_pay_install KIT STAGED_DIR: on this host's stopped paying nodes, keep each one's plugin and ledger in the kit, then install the
@@ -1921,11 +1922,19 @@ roll_pay_install() {
 # roll_pay_restore KIT: put back each kept plugin and ledger (nodes stopped). A ledger the newer plugin changed is kept beside the
 # snapshot as ledger.after: what it did between its start and the rollback (a migration, a settlement) is not known here, so the node
 # is flagged like one whose restore failed, and no start runs it (launch_window) until a person has compared the two and removed the flag.
+# The flag is written before anything is restored and removed only after a clean restore, so a flag that cannot be written leaves the
+# node untouched (the staged plugin on its own ledger, never the old plugin's snapshot beside a ledger that moved on), and one that
+# cannot be removed keeps the node down.
 roll_pay_restore() {
-  local kit=$1 n k f ok rc=0 moved
+  local kit=$1 n k f ok rc=0 moved flag
   for n in "${MINE[@]}"; do
     k="$kit/pay.$n"
     [ -f "$k/saved" ] || continue
+    flag=$(pay_restore_flag "$n")
+    if ! { mkdir -p "${flag%/*}" && printf '%s\n' "a roll is restoring this node's pay-lightning and ledger from $k" > "$flag"; }; then
+      rc=1; echo "lab.sh: cannot write $flag: $n's pay-lightning and ledger are not restored (it keeps the staged plugin and its own ledger)" >&2
+      continue
+    fi
     ok=1 moved=0
     pay_quiet "$n" || ok=0
     if [ "$ok" = 1 ]; then
@@ -1947,14 +1956,17 @@ roll_pay_restore() {
       done
     fi
     if [ "$ok" = 0 ]; then
-      : > "$(pay_restore_flag "$n")"; rc=1
+      rc=1
+      printf '%s\n' "the restore from $k failed: see the roll log" > "$flag" || true  # the flag exists already: only its text is lost
       echo "lab.sh: cannot restore $n's pay-lightning and ledger from $k: $n will not be started" >&2
     elif [ "$moved" = 1 ]; then
       rc=1
-      printf '%s\n' "the newer pay-lightning changed this ledger before the rollback: snapshot restored from $k/ledger, its ledger kept in $k/ledger.after" > "$(pay_restore_flag "$n")"
-      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them, then remove $(pay_restore_flag "$n"); $n is not started" >&2
-    else
+      printf '%s\n' "the newer pay-lightning changed this ledger before the rollback: snapshot restored from $k/ledger, its ledger kept in $k/ledger.after" > "$flag" || true
+      echo "lab.sh: $n's ledger was restored from the snapshot in $k/ledger; the newer plugin's ledger is kept in $k/ledger.after: a person must compare them, then remove $flag; $n is not started" >&2
+    elif rm -f "$flag"; then
       echo "roll: $n's pay-lightning and ledger restored from $k"
+    else
+      rc=1; echo "lab.sh: $n's pay-lightning and ledger restored from $k, but $flag cannot be removed: $n is not started" >&2
     fi
   done
   return "$rc"

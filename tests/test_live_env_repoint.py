@@ -70,6 +70,16 @@ class RepointTest(unittest.TestCase):
         self.assertEqual(out[:3], list(pay.values()))
         self.assertNotIn("/old/pay", self.env.read_text())
 
+    def test_a_name_with_digits_is_replaced_in_place_roll_after_roll(self):
+        # PAY_LIGHTNING_SHA256 holds digits: two rolls leave one line for it, holding the second value.
+        self.env.write_text(OLD + "export PAY_LIGHTNING_SHA256=old\n")
+        keys = " ".join([*NEW, "PAY_LIGHTNING_SHA256"])
+        for value in ("a" * 64, "b" * 64):
+            r = self.run_it({**NEW, "PAY_LIGHTNING_SHA256": value, "LAB_REPOINT_KEYS": keys})
+            self.assertEqual(r.returncode, 0, r.stderr)
+        lines = [l for l in self.env.read_text().splitlines() if "PAY_LIGHTNING_SHA256=" in l]
+        self.assertEqual(lines, ["export PAY_LIGHTNING_SHA256=" + "b" * 64])
+
     def test_a_named_pay_lightning_value_the_roll_did_not_export_changes_nothing(self):
         r = self.run_it({**NEW, "LAB_REPOINT_KEYS": " ".join([*NEW, "PAY_LIGHTNING_BIN"])})
         self.assertEqual(r.returncode, 1)

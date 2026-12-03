@@ -164,7 +164,7 @@ if os.path.isfile(d + "/pay-lightning/pay-lightning") and os.path.isfile(d + "/p
                  "PAY_LIGHTNING_SHA256": hashlib.sha256(open(d + "/pay-lightning.tar.gz", "rb").read()).hexdigest()})
 lines, seen = open(path).read().split("\n"), set()
 for i, l in enumerate(lines):
-    m = re.match(r"^(export\s+)?([A-Z_]+)=", l)
+    m = re.match(r"^(export\s+)?([A-Z_][A-Z0-9_]*)=", l)
     if m and m.group(2) in want:
         lines[i] = (m.group(1) or "") + m.group(2) + "=" + shlex.quote(want[m.group(2)]); seen.add(m.group(2))
 text = "\n".join(lines)

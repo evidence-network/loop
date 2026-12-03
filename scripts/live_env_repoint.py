@@ -37,7 +37,7 @@ def keys(env=os.environ):
 def rewrite(text, want):
     lines, seen = text.split("\n"), set()
     for i, line in enumerate(lines):
-        m = re.match(r"^(export\s+)?([A-Z_]+)=", line)
+        m = re.match(r"^(export\s+)?([A-Z_][A-Z0-9_]*)=", line)
         if m and m.group(2) in want:
             lines[i] = (m.group(1) or "") + m.group(2) + "=" + shlex.quote(want[m.group(2)])
             seen.add(m.group(2))

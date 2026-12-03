@@ -242,10 +242,12 @@ class RollVerbsTest(RemoteBase):
         self.assertIn(f"PAY_LIGHTNING_BIN={p}/pay-lightning/pay-lightning", env)
         self.assertIn(f"PAY_LIGHTNING_ARCHIVE={p}/pay-lightning.tar.gz", env)
         self.assertIn(f"PAY_LIGHTNING_SHA256={hashlib.sha256(b'archive').hexdigest()}", env)  # what lab-wallet-setup.sh checks
+        self.assertEqual(self.wrapper(f"roll-apply {self.KID} {p}").returncode, 0)  # a second roll replaces the line, never adds one
+        self.assertEqual(self.env_file.read_text().count("PAY_LIGHTNING_SHA256="), 1)
         self.assertEqual(self.wrapper(f"roll-restore {self.KID}").returncode, 0)
         self.assertEqual(self.env_file.read_text(), self.old_env)
 
-    def test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(self):
+    def test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(self, unwritable_flag=False):
         # loop#565: the second host's paying node gets the staged pay-lightning inside roll-apply; an installer that changed the
         # plugin and then failed leaves the env file as it was, and roll-restore puts the plugin, registration and ledger back.
         with self.env_file.open("a") as f:
@@ -279,6 +281,15 @@ class RollVerbsTest(RemoteBase):
         self.assertIn("cannot install the staged pay-lightning for lab-2", r.stderr)
         self.assertEqual((inst / "pay-lightning").read_text(), "broken\n")
         self.assertEqual(self.env_file.read_text(), self.old_env)  # nothing written before the install succeeded
+        if unwritable_flag:
+            # The flag goes first: when it cannot be written, nothing is restored (the node keeps the staged plugin on its own
+            # ledger, never the old plugin beside a ledger that moved on), and the restore fails.
+            (self.rlab / "run" / "lab-2.pay-restore-failed").mkdir(parents=True)
+            r = self.wrapper(f"roll-restore {self.KID}")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("lab-2's pay-lightning and ledger are not restored", r.stderr)
+            self.assertEqual((inst / "pay-lightning").read_text(), "broken\n")
+            return
         r = self.wrapper(f"roll-restore {self.KID}")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((inst / "pay-lightning").read_text(), "old")
@@ -286,6 +297,9 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual((home / "payments" / "payments.sqlite3").read_text(), "ledger")
         self.assertFalse((self.rlab / "run" / "lab-2.pay-restore-failed").exists())
         self.assertEqual(self.env_file.read_text(), self.old_env)
+
+    def test_a_restore_whose_flag_cannot_be_written_changes_nothing(self):
+        self.test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(unwritable_flag=True)
 
     def test_a_node_without_a_launcher_or_a_build_that_is_gone_is_refused_and_nothing_is_written_to_the_env_file(self):
         (self.rlab / "run" / "lab-4.sh").unlink()
