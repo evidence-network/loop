@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Step 02 Book's driver over the pinned evidencebook crate.
 //!
-//!   loop-step02-book book   --key PEM --book-id ID --book-dir DIR --out DIR --time RFC3339 [--note TEXT]
+//!   loop-step02-book book   --key PEM --book-id ID --book-dir DIR --out DIR --time YYYY-MM-DDTHH:MM:SSZ [--note TEXT]
 //!   loop-step02-book reseal  --key PEM --record FILE
 //!   loop-step02-book witness --key PEM --url URL --checkpoint FILE
 //!   loop-step02-book verify  --pub PEM --book-id ID --dir DIR [--witnesses FILE]
@@ -57,8 +57,9 @@
 
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use evidencebook::ask::Entry;
 use evidencebook::canonical::json_digest;
-use evidencebook::record::{EpistemicType, Header, HEADER_VERSION};
+use evidencebook::record::{EpistemicType, Header};
 use evidencebook::served_summary::{summary_value, Coverage, Labels};
 use evidencebook::substrate::{
     record_id_from_hex, verify_inclusion, Checkpoint, CllSubstrate, InclusionEvidence, RecordId,
@@ -164,25 +165,16 @@ fn seal(key: &SigningKey, header: Value, id: &RecordId) -> Value {
     })
 }
 
-fn header(book_id: &str, seq: u64, time: &str, note: &str) -> Header {
-    Header {
-        version: HEADER_VERSION,
-        book_id: book_id.to_string(),
-        seq,
+// `seal::header` rather than a `Header` literal: the pinned crate and evidencebook main give `Header` different members.
+// `time` is whole-second UTC (finding.py `now`), which it writes unchanged.
+fn header(book_id: &str, seq: u64, time: &str, note: &str) -> Result<Header, String> {
+    let entry = Entry {
         record_type: RECORD_TYPE.to_string(),
         epistemic_type: EpistemicType::ProducerClaim,
-        committed_at: time.to_string(),
-        event_time_claim: None,
-        payload_commitments: Vec::new(),
-        retention_state: None,
         links: Vec::new(),
-        subject_ref: None,
-        principal_ref: None,
-        counterparty_ref: None,
-        correlation: BTreeMap::new(),
-        statement: Some(json!({ "note": note })),
-        reproduction: None,
-    }
+        statement: json!({ "note": note }),
+    };
+    evidencebook::seal::header(book_id, seq, time, &entry).map_err(|e| e.to_string())
 }
 
 fn book(f: &Flags) -> Result<(), String> {
@@ -200,8 +192,8 @@ fn book(f: &Flags) -> Result<(), String> {
     if log.leaf_count().map_err(|e| e.to_string())? != 0 {
         return Err(format!("{}: the book is not new", book_dir.display()));
     }
-    let (opening_id, _) = sealed_record(&key, &header(book_id, 1, time, "book opened"))?;
-    let (id, record) = sealed_record(&key, &header(book_id, 2, time, note))?;
+    let (opening_id, _) = sealed_record(&key, &header(book_id, 1, time, "book opened")?)?;
+    let (id, record) = sealed_record(&key, &header(book_id, 2, time, note)?)?;
     log.append_leaf(&opening_id).map_err(|e| e.to_string())?;
     let position = log.append_leaf(&id).map_err(|e| e.to_string())?;
     assert_eq!(position, POSITION);
