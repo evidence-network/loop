@@ -2,7 +2,7 @@
 //! Step 05 Deal and push's driver over the pinned evidencebook crate.
 //!
 //!   loop-step05-deal deal   --a-key PEM --b-key PEM --a-name N --b-name N --population P
-//!                           --deal-id ID --time RFC3339-UTC --a-policy V --b-policy V --work DIR --out DIR
+//!                           --deal-id ID --time YYYY-MM-DDTHH:MM:SSZ --a-policy V --b-policy V --work DIR --out DIR
 //!                           [--declarations FILE] [--a-accept VIA] [--b-accept VIA]
 //!                           [--plant wrong-checkpoint]
 //!   loop-step05-deal declare --controller-key PEM --evidence-key PEM --time RFC3339 --not-after RFC3339

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Step 02 Book's driver over the pinned evidencebook crate.
 //!
-//!   loop-step02-book book   --key PEM --book-id ID --book-dir DIR --out DIR --time RFC3339-UTC [--note TEXT]
+//!   loop-step02-book book   --key PEM --book-id ID --book-dir DIR --out DIR --time YYYY-MM-DDTHH:MM:SSZ [--note TEXT]
 //!   loop-step02-book reseal  --key PEM --record FILE
 //!   loop-step02-book witness --key PEM --url URL --checkpoint FILE
 //!   loop-step02-book verify  --pub PEM --book-id ID --dir DIR [--witnesses FILE]
