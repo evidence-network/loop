@@ -2,7 +2,7 @@
 //! Step 05 Deal and push's driver over the pinned evidencebook crate.
 //!
 //!   loop-step05-deal deal   --a-key PEM --b-key PEM --a-name N --b-name N --population P
-//!                           --deal-id ID --time RFC3339 --a-policy V --b-policy V --work DIR --out DIR
+//!                           --deal-id ID --time RFC3339-UTC --a-policy V --b-policy V --work DIR --out DIR
 //!                           [--declarations FILE] [--a-accept VIA] [--b-accept VIA]
 //!                           [--plant wrong-checkpoint]
 //!   loop-step05-deal declare --controller-key PEM --evidence-key PEM --time RFC3339 --not-after RFC3339
@@ -77,8 +77,9 @@
 
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use evidencebook::ask::Entry;
 use evidencebook::canonical::json_digest;
-use evidencebook::record::{EpistemicType, Header, Link, LinkType, HEADER_VERSION};
+use evidencebook::record::{EpistemicType, Header, Link, LinkType};
 use evidencebook::substrate::{
     record_id_from_hex, verify_inclusion, Checkpoint, CllSubstrate, InclusionEvidence, RecordId,
     CHECKPOINT_KIND,
@@ -206,25 +207,16 @@ fn seal(key: &SigningKey, header: &Header) -> Result<(RecordId, String, Value), 
     Ok((id, id_hex, record))
 }
 
-fn header(book_id: &str, seq: u64, time: &str, record_type: &str) -> Header {
-    Header {
-        version: HEADER_VERSION,
-        book_id: book_id.to_string(),
-        seq,
+// `seal::header` rather than a `Header` literal: the pinned crate and evidencebook main give `Header` different members.
+// `time` is whole-second UTC (finding.py `now`), which it writes unchanged.
+fn header(book_id: &str, seq: u64, time: &str, record_type: &str) -> Result<Header, String> {
+    let entry = Entry {
         record_type: record_type.to_string(),
         epistemic_type: EpistemicType::ProducerClaim,
-        committed_at: time.to_string(),
-        event_time_claim: None,
-        payload_commitments: Vec::new(),
-        retention_state: None,
         links: Vec::new(),
-        subject_ref: None,
-        principal_ref: None,
-        counterparty_ref: None,
-        correlation: BTreeMap::new(),
-        statement: None,
-        reproduction: None,
-    }
+        statement: Value::Null,
+    };
+    evidencebook::seal::header(book_id, seq, time, &entry).map_err(|e| e.to_string())
 }
 
 /// One side's book while the deal runs.
@@ -248,7 +240,7 @@ impl Book {
         Ok(Book { name: name.into(), book_id: book_id.into(), key, log, seq: 0, time: time.into() })
     }
 
-    fn next_header(&mut self, record_type: &str) -> Header {
+    fn next_header(&mut self, record_type: &str) -> Result<Header, String> {
         self.seq += 1;
         header(&self.book_id, self.seq, &self.time, record_type)
     }
@@ -450,7 +442,7 @@ fn deal(f: &Flags) -> Result<(), String> {
         let key = signing_key(need(f, &format!("{s}-key"))?)?;
         let book_id = format!("{population}-{name}-deal");
         let mut book = Book::open(&name, &book_id, key, &work.join(&name), time)?;
-        let h = book.next_header("book_opened");
+        let h = book.next_header("book_opened")?;
         book.append(&h)?;
         let open = book.checkpoint()?;
         let side_out = out.join(&name);
@@ -484,7 +476,7 @@ fn deal(f: &Flags) -> Result<(), String> {
             &work.join("other"),
             time,
         )?;
-        let h = other.next_header("book_opened");
+        let h = other.next_header("book_opened")?;
         other.append(&h)?;
         cites[0] = other.checkpoint()?;
     }
@@ -494,7 +486,7 @@ fn deal(f: &Flags) -> Result<(), String> {
     let keys = [sides[1].book.pub_hex(), sides[0].book.pub_hex()];
     for (i, side) in sides.iter_mut().enumerate() {
         let role = if i == 0 { "requester" } else { "provider" };
-        let mut h = side.book.next_header(HALF_TYPE);
+        let mut h = side.book.next_header(HALF_TYPE)?;
         h.counterparty_ref = Some(keys[i].clone());
         h.correlation.insert("deal_id".into(), deal_id.into());
         h.correlation.insert("request_digest".into(), request_digest.clone());
@@ -571,7 +563,7 @@ fn deal(f: &Flags) -> Result<(), String> {
                      "inclusion_proof": proof })
             .to_string(),
         )?;
-        let mut h = rx.book.next_header(CITING_TYPE);
+        let mut h = rx.book.next_header(CITING_TYPE)?;
         h.links.push(Link { link_type: LinkType::Cites, target: foreign_id.clone() });
         h.counterparty_ref = Some(key_hex(&sender));
         h.correlation.insert("deal_id".into(), deal_id.into());
