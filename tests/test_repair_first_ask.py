@@ -5,6 +5,7 @@ refusal is taken away the way the 2026-11-20..22 days lacked it.
 Run: python3 -B -m unittest tests.test_repair_first_ask -v
 """
 import contextlib
+import datetime as dt
 import io
 import os
 import shutil
@@ -153,7 +154,51 @@ class RepairTest(unittest.TestCase):
     def test_days_before_the_rule_began_are_refused(self):
         code, out = self.run_repair(first="2026-11-18", last="2026-11-19")
         self.assertEqual(code, 1)
-        self.assertIn("2026-11-19", out)
+        self.assertIn("2026-11-20", out)
+
+
+# The three nodes of the already published day 2026-11-19 (loop-data 8c28a74): its run began at 00:35:50Z, 40 minutes before
+# loop#460 merged (01:15:23Z), so it asked history_card/1 only and never had a refused /2 ask to keep (loop#575).
+PUBLISHED_1119 = ("16a607c33006dd4243cb2347c4bdbaa5129a590b5257eea62ac5047abcf87864",
+                  "2b800a2158c380666493fe83faddccfd882fae61af37639a168c6361704f03ac",
+                  "91abddbcdf24bfa5920edb467fa125a4506f8a7bad204880b68f92675f62e2d9")
+
+
+class BeforeTheRuleTest(unittest.TestCase):
+    def setUp(self):
+        self.h = retry.OfflineRetryTest("run_day")
+        self.h.setUp()
+        self.addCleanup(self.h.tearDown)
+        self.h.setup_nodes({nid: dict(REFUSES) for nid in PUBLISHED_1119})
+
+    def as_old_reporter_made_it(self, day):
+        """The day as a reporter that never asked /2 first left it: a /1 request and no kept refusal anywhere."""
+        self.h.run_day(day)
+        for nid in PUBLISHED_1119:
+            node = self.h.out / day / nid
+            (node / FIRST_ASK).unlink()
+            for a in layout.attempts(node):
+                (a / FIRST_ASK).unlink()
+
+    def test_the_published_day_of_the_three_nodes_passes_the_window_check(self):
+        self.as_old_reporter_made_it("2026-11-19")
+        self.assertEqual(check_reports.check(self.h.out, through=dt.date(2026, 11, 19))[0], [])
+
+    def test_the_next_day_without_the_refusal_is_still_refused_for_each_of_the_three_nodes(self):
+        self.as_old_reporter_made_it("2026-11-20")
+        errs = [e for e in check_reports.check(self.h.out, through=dt.date(2026, 11, 20))[0] if "history_card was asked as /1" in e]
+        self.assertEqual(len(errs), 3, errs)
+        self.assertEqual(sorted(e.split(":")[0].split("/")[1] for e in errs), sorted(PUBLISHED_1119))
+
+    def test_the_repair_leaves_the_published_day_alone_and_refuses_to_start_before_the_rule(self):
+        self.as_old_reporter_made_it("2026-11-19")
+        before = {str(p): p.read_bytes() for p in sorted(self.h.out.rglob("*")) if p.is_file()}
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = repair.main(["repair_first_ask.py", str(self.h.out), "--from", "2026-11-19", "--to", "2026-11-19", "--apply"])
+        self.assertEqual(code, 1)
+        self.assertIn("2026-11-20", err.getvalue())
+        self.assertEqual({str(p): p.read_bytes() for p in sorted(self.h.out.rglob("*")) if p.is_file()}, before)
 
 
 if __name__ == "__main__":

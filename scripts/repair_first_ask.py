@@ -3,7 +3,7 @@
 
 Usage: repair_first_ask.py REPORTS_DIR --from YYYY-MM-DD --to YYYY-MM-DD [--held-dir DIR] [--apply]
 
-From 2026-11-19 a settled history_card/1 request means the reporter asked /2 first and was refused: the signed refusal is
+From 2026-11-20 a settled history_card/1 request means the reporter asked /2 first and was refused: the signed refusal is
 kept beside it (loop#460). Days 2026-11-20 to 2026-11-22 reached the reporter node's checkout settled without that file.
 `daily_report.settle` copies it from the attempt that counted (the first that answered, else the first tried); this does
 the same for a day already on disk, from the bytes the attempt holds, and asks no node:
