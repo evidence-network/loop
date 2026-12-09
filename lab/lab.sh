@@ -518,7 +518,7 @@ cmd_stage() {
     command -v just > /dev/null && command -v cargo > /dev/null && command -v pnpm > /dev/null || die "stage: needs just, cargo and pnpm"
     mkdir -p "$src" || die "stage: cannot make $src"
     local free; free=$(df -Pk "$LAB_STAGE_DIR" | awk 'NR == 2 { print int($4 / 1048576) }')
-    [ "${free:-0}" -ge 30 ] || die "stage: ${free:-0} GB free in $LAB_STAGE_DIR, need 30"
+    [ "${free:-0}" -ge 30 ] || die "stage: ${free:-0} GiB free in $LAB_STAGE_DIR, need 30 GiB"
     ( ROOT="$ROOT"; . "$ROOT/steps/deps.sh"
       fetch_dep "$mesh_repo" "$mesh_sha" "$src/mesh-llm-$mesh_sha" && fetch_dep "$cap_repo" "$cap_sha" "$src/capsules-$cap_sha" ) \
       || die "stage: cannot fetch the resolved commits"

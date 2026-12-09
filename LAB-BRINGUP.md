@@ -74,7 +74,7 @@ The lab host build and the capsules plugin are what `versions.lock` resolves to 
 host, then copied with its marker intact):
 
 ```sh
-export LAB_STAGE_DIR=/path/with/30GB/free      # staged builds and their source trees; nothing outside it is written
+export LAB_STAGE_DIR=/path/with/30GiB/free      # staged builds and their source trees; nothing outside it is written
 eval "$(lab/lab.sh stage)"                      # prints the export lines below, builds only when the staged dir is absent
 ```
 
