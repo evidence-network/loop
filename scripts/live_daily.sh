@@ -62,7 +62,7 @@
 #                         ~/.cache/evidence-network-loop-live, the daily run's own, so no other clone's tools change)
 #   LIVE_STEP_TIMEOUT     seconds each lab.sh call and step 10 or 11 may take (default 3600; loop.sh still limits each
 #                         stage 1 step to LOOP_STEP_TIMEOUT); one that runs over is killed and its step is a FAIL
-#   LAB_STAGE_DIR         where lab.sh stage builds (30 GB free; the second host's loop-lab-remote environment holds the same path); with it, drift is
+#   LAB_STAGE_DIR         where lab.sh stage builds (30 GiB free; the second host's loop-lab-remote environment holds the same path); with it, drift is
 #                         rolled away; without it, drift stops the run as before
 #   LIVE_ROLL             0: never roll, drift stops the run (default 1)
 #   LIVE_STAGE_TIMEOUT    seconds lab.sh stage may take (default 3600); LIVE_PUT_TIMEOUT put-staged (default 1200), LIVE_ROLL_TIMEOUT the roll (default 2400), then LIVE_ROLL_GRACE (default 1800)
