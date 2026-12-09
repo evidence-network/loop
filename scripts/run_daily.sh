@@ -98,10 +98,12 @@ PY
     echo "tracked files are modified in $data, not publishing:" >&2; data_git status --porcelain --untracked-files=no >&2; exit 1
   fi
   data_git pull --rebase --quiet origin main || exit 1
+  fresh=()   # the days this run publishes: not in git yet
   for d in $days; do
-    # A day already in git is published history: never repaired here. A day not in git (untracked on this node, or renamed
-    # aside by an interrupted repair) is.
+    # A day already in git is published history: never repaired nor re-added here, whatever else sits beside it on disk. A
+    # day not in git (untracked on this node, or renamed aside by an interrupted repair) is.
     if [ -z "$(data_git ls-files "reports/daily/$d")" ]; then
+      fresh+=("reports/daily/$d")
       python3 -B scripts/repair_first_ask.py "$reports" --from "$d" --to "$d" --apply || exit 1
     fi
   done
@@ -113,9 +115,9 @@ PY
     echo "personal-data check failed: nothing committed, the days stay where they are" >&2
     exit 3
   fi
-  for d in $days; do data_git add "reports/daily/$d" || exit 1; done
-  if ! data_git diff --cached --quiet; then
-    data_git commit --quiet -s -m "report: daily backfill $from..$to" -- $(for d in $days; do echo "reports/daily/$d"; done) || exit 1
+  for p in ${fresh[@]+"${fresh[@]}"}; do data_git add "$p" || exit 1; done
+  if [ "${#fresh[@]}" -gt 0 ] && ! data_git diff --cached --quiet; then
+    data_git commit --quiet -s -m "report: daily backfill $from..$to" -- "${fresh[@]}" || exit 1
   fi
   other="$(data_git log -m --format= --name-only origin/main..HEAD -- . "${not_window[@]}")" || exit 1
   if [ -n "$other" ]; then

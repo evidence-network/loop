@@ -211,7 +211,7 @@ def alert_reporter_stale(today, run_url, daily=ROOT / "stats" / "data" / "daily"
                 f"As of {today}, {seen} (more than {STALE_DAYS} day old; a MISSED day is not a report): {run_url}\n{why}"
                 "Read from stats/data/daily/, which evidence-network/loop-data's publish-scrubbed workflow fills daily. "
                 "Either the reporter on the lab VM has stopped (check its timer and its git pull in loop-data), or it ran and "
-                "wrote MISSED (the reason above, if any; loop-data's reports workflow stays green then), or publish-scrubbed has "
+                "wrote MISSED (the reason above, if any; loop-data's 09:00 UTC reports run is red for a MISSED today, with its own ci-red issue, but not for an older one), or publish-scrubbed has "
                 "stopped (its raw store in loop-data is then ahead of this one). This issue is closed by hand once a new "
                 "report is published.", also=CI_RED)
     return True

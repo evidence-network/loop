@@ -144,8 +144,12 @@ def main(argv):
             if (held_dir / day).is_dir():
                 print(f"{day}: renamed into {held_dir}; MISSED mark {'written' if args.apply else 'to write'}")
                 if args.apply:
-                    mark_missed(reports, day, f"no report for {day}: the refused history_card/2 ask the day's history_card/1 "
-                                              "request needs was not kept", held_dir)
+                    # An earlier run renamed the day aside before it could write the mark: decide again from the held bytes,
+                    # so the reason names the node the way an uninterrupted run would have.
+                    kind, why = day_plan(held_dir / day)
+                    mark_missed(reports, day, why if kind == "missed" else
+                                f"no report for {day}: the refused history_card/2 ask the day's history_card/1 request "
+                                "needs was not kept", held_dir)
             else:
                 print(f"{day}: no such day")
             continue

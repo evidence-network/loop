@@ -198,6 +198,23 @@ class PublishOnlyTest(unittest.TestCase):
         self.assertIn("note.txt", self.remote_files())
         self.assertIn(f"reports/daily/{DAYS[0]}/RUN.json", self.remote_files())
 
+    def test_a_stray_file_beside_an_already_published_day_fails_the_check_and_nothing_is_pushed(self):
+        # The remote already holds 2026-11-20 (another run published it); this node still has a residual copy with an extra file.
+        # (The day is in git, so it is neither repaired nor re-added; the extra file is what the check refuses.)
+        other = Path(self.tmp.name) / "other"
+        self.git("clone", "-q", str(self.remote), str(other), cwd=self.tmp.name)
+        (other / "reports" / "daily").mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self.h.out / DAYS[0], other / "reports" / "daily" / DAYS[0])
+        self.git("add", "reports", cwd=other)
+        self.git("commit", "-q", "-m", "published elsewhere", cwd=other)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=other)
+        shutil.rmtree(self.daily / DAYS[0])
+        shutil.copytree(self.h.out / DAYS[0], self.daily / DAYS[0])
+        (self.daily / DAYS[0] / "stray.txt").write_text("not a report")
+        result = self.run_only()
+        self.assertEqual(result.returncode, 1, result.stdout)  # the stray file makes the day fail the check: nothing is published
+        self.assertNotIn(f"reports/daily/{DAYS[0]}/stray.txt", self.remote_files())
+
     def test_a_bad_window_is_refused(self):
         self.assertEqual(self.run_only(DAYS[1], DAYS[0]).returncode, 1)
         self.assertEqual(self.run_only("yesterday", DAYS[0]).returncode, 1)

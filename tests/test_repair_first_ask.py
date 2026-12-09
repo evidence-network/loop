@@ -124,6 +124,8 @@ class RepairTest(unittest.TestCase):
         code, out = self.run_repair("--apply")
         self.assertEqual(code, 0, out)
         self.assertEqual([p.name for p in (self.reports / DAYS[0]).iterdir()], ["MISSED"])
+        # The reason is decided again from the held bytes: it names the node, as an uninterrupted run's would.
+        self.assertIn(retry.node_id(1)[:12], (self.reports / DAYS[0] / "MISSED").read_text())
         self.assertEqual(check_reports.check(self.reports)[0], [])
 
     def test_a_half_written_copy_is_replaced_whole_on_the_rerun(self):
