@@ -129,13 +129,24 @@ def failing(run):
     return out
 
 
-def raise_issue(label, color, description, title, body):
+CI_RED = ("ci-red", "B60205", "A workflow failed on main or a nightly")  # what the coordinator's watchdog lists (CI-RED)
+
+
+def raise_issue(label, color, description, title, body, also=None):
+    """Comment on the one open issue under `label`, or open it. `also` is one more (label, color, description) the issue
+    carries, put on an issue that is already open too: a failure no one is told about by its own label is told by CI-RED."""
     gh("label", "create", label, "--color", color, "--description", description, "--force")
+    labels = [label]
+    if also:
+        gh("label", "create", also[0], "--color", also[1], "--description", also[2], "--force")
+        labels.append(also[0])
     n = gh("issue", "list", "--label", label, "--state", "open", "--json", "number", "--jq", ".[0].number")
     if n:
         gh("issue", "comment", n, "--body", body)
+        if also:
+            gh("issue", "edit", n, "--add-label", also[0])
     else:
-        gh("issue", "create", "--title", title, "--label", label, "--body", body)
+        gh("issue", "create", "--title", title, "--label", ",".join(labels), "--body", body)
 
 
 def alert_run(run, run_url):
@@ -202,7 +213,7 @@ def alert_reporter_stale(today, run_url, daily=ROOT / "stats" / "data" / "daily"
                 "Either the reporter on the lab VM has stopped (check its timer and its git pull in loop-data), or it ran and "
                 "wrote MISSED (the reason above, if any; loop-data's reports workflow stays green then), or publish-scrubbed has "
                 "stopped (its raw store in loop-data is then ahead of this one). This issue is closed by hand once a new "
-                "report is published.")
+                "report is published.", also=CI_RED)
     return True
 
 

@@ -219,6 +219,28 @@ class AlertsTest(unittest.TestCase):
         self.assertTrue(live_alerts.alert_reporter_stale(datetime.date(2026, 11, 9), "", self.tmp / "none"))
         self.assertTrue(any(x.startswith("issue comment 9") and "no daily report" in x for x in self.calls()))
 
+    def test_the_reporter_stale_issue_is_ci_red_new_or_open_so_the_watchdog_lists_it(self):
+        # loop#575: issue #431 sat open for weeks under loop-reporter-stale alone, which nothing lists. Both labels, on a new
+        # issue and on one already open; a second failure comments on the same issue and never opens another.
+        self.assertTrue(live_alerts.alert_reporter_stale(datetime.date(2026, 11, 9), "", self.tmp / "none"))
+        c = self.calls()
+        create = [x for x in c if x.startswith("issue create")]
+        self.assertEqual(len(create), 1)
+        self.assertIn("--label loop-reporter-stale,ci-red", create[0])
+        self.assertTrue(any(x.startswith("label create ci-red") for x in c))
+        self.log.write_text("")
+        os.environ["STUB_OPEN"] = "9"
+        self.assertTrue(live_alerts.alert_reporter_stale(datetime.date(2026, 11, 10), "", self.tmp / "none"))
+        c = self.calls()
+        self.assertTrue(any(x.startswith("issue comment 9") for x in c))
+        self.assertTrue(any(x.startswith("issue edit 9 --add-label ci-red") for x in c))
+        self.assertFalse(any(x.startswith("issue create") for x in c))
+
+    def test_other_stale_issues_do_not_get_ci_red(self):
+        os.environ["STUB_OPEN"] = ""
+        live_alerts.alert_stale(datetime.date(2026, 11, 9), "", self.tmp / "no-findings")
+        self.assertFalse(any("ci-red" in x for x in self.calls()))
+
     def test_changed_dirs_takes_only_live_runs(self):
         g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", *a], cwd=self.tmp, check=True,
                                       capture_output=True)
