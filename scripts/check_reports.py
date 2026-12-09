@@ -66,8 +66,11 @@ def check_answer(where, d, stem, states):
 
 FIRST_ASK = "first-ask.json"
 # From this day on, a settled history_card/1 request means the reporter asked /2 first and was refused: the signed refusal
-# must be kept beside it. Earlier days asked /1 only (loop#460 sets the date to its merge day).
-FIRST_ASK_REQUIRED_FROM = "2026-11-19"
+# must be kept beside it. Earlier days asked /1 only. loop#460 merged 2026-11-19T01:15:23Z, but that day's run had already
+# started at 00:35:50Z, ran the old reporter and asked /1 only (its RUN.json lists `history_card/1`, loop-data 8c28a74,
+# published 00:36:07Z); the first day a run asked /2 first is 2026-11-20 (loop#575). Days before it are never repaired or
+# marked here: a file that was never made is not made up.
+FIRST_ASK_REQUIRED_FROM = "2026-11-20"
 
 
 def check_first_ask(where, d, stem):
