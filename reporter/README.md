@@ -135,6 +135,24 @@ over loop-data's `reports/daily` at 09:00 UTC and on every push there, so a day
 with neither a report nor a `MISSED` mark turns it red. Here, the `reports`
 workflow only tests the reporter code on pull requests.
 
+## Publishing days that were held back
+
+One day that fails `scripts/check_reports.py` stops that run before it commits anything, and every later day stays on the
+node untracked (loop#575: 2026-11-20 to 2026-12-09). Once the check accepts them, publish them from the files on disk,
+without asking any node:
+
+```sh
+scripts/run_daily.sh --publish-only 2026-11-20 2026-12-09     # the reporter user, from the loop clone; LOOP_DATA_DIR as the timer
+```
+
+It takes the same lock as a daily run, refuses a modified tracked file, pulls, repairs days settled without their kept
+`history_card.first-ask.json` (`scripts/repair_first_ask.py`: copies it back from the attempt that counted, or, when no
+attempt kept it, marks that whole day `MISSED` and renames the day's bytes whole into `$LOOP_HELD_DIR`, default
+`~/.local/share/loop/held`; it never makes one up), runs the daily checks, commits only those days as
+`report: daily backfill FROM..TO` and pushes. Run it again after an interruption: it picks up where it stopped. Look
+first with `python3 scripts/repair_first_ask.py "$LOOP_DATA_DIR/reports/daily" --from FROM --to TO`, a dry run that
+prints what each day would do.
+
 ## Asking again
 
 A node that was offline for the whole run can be asked again once the day's

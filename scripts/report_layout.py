@@ -44,6 +44,12 @@ NO_ANSWER = ("unreachable", "timeout", "absence")
 ATTEMPT_STATES = ANSWERED + NO_ANSWER
 DAY_STATES = ANSWERED + ("absence",)
 ATTEMPTS = "attempts"
+# A node's NODE line: what it disclosed. `checkpoint_range` is the range-of-checkpoints subject a node that is past the
+# answer-size cap names in place of the unranged `checkpoints` (Mesh-LLM/capsules-plugin 0.1.23, #317; Evidence Request
+# -03 3.1): a separate subject, accepted as exactly that name and not as a pattern.
+NODE_LINE = re.compile(
+    r"^(joined, discloses nothing|joined, no checkpoint yet"
+    r"|discloses: (checkpoints|checkpoint_range|history_card/[12])(, history_card/[12])?)$")
 ATTEMPT_NAME = re.compile(r"^\d{8}T\d{6}Z$")
 ATTEMPT_LINE = re.compile(r"^at=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) by=(run pass=[1-9]\d*|ask)$")
 

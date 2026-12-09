@@ -28,6 +28,7 @@ import check_nodes  # noqa: E402
 import check_reports  # noqa: E402
 import daily_report  # noqa: E402
 import report_layout as layout  # noqa: E402
+import scrub_reports  # noqa: E402
 from test_reporter import spki_pem  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "reporter" / "fixtures"
@@ -240,6 +241,32 @@ class OfflineRetryTest(unittest.TestCase):
         self.assertEqual((self.node(1) / "NODE").read_text(), "discloses: checkpoints, history_card/1\n")
         self.assertEqual(self.readme_line(1), f"- `{node_id(1)}`: discloses: checkpoints, history_card/1")
         self.assertEqual(check_reports.check(self.out)[0], [])
+
+    def test_a_node_past_the_answer_cap_that_names_checkpoint_range_is_published_as_that(self):
+        # capsules-plugin 0.1.23 (#317): such a node lists `checkpoint_range` and no `checkpoints`; the reporter asks the range
+        # form and writes `discloses: checkpoint_range, history_card/2`, which the check and the scrub accept (loop#575).
+        self.setup_nodes({node_id(1): both("verified")})
+        listed = entry(node_id(1), key_id(1))
+        listed["disclosure"]["stranger_safe"] = ["checkpoint_range", "history_card/2"]
+        (self.nodes / f"{node_id(1)}.json").write_text(json.dumps(listed))
+        self.run_day()
+        asked = json.loads((self.node(1) / "checkpoints.request.json").read_text())
+        self.assertEqual(asked["subject"], {"checkpoint_range": [0, 0]})
+        self.assertEqual((self.node(1) / "NODE").read_text(), "discloses: checkpoint_range, history_card/2\n")
+        self.assertEqual(check_reports.check(self.out)[0], [])
+        with tempfile.TemporaryDirectory() as scrubbed, tempfile.TemporaryDirectory() as left:
+            self.assertEqual(scrub_reports.scrub(self.out, Path(scrubbed), Path(left)), [f"{DAY}.json"])
+            self.assertEqual(scrub_reports.check(Path(scrubbed)), [])
+            day = json.loads((Path(scrubbed) / f"{DAY}.json").read_text())
+            self.assertEqual(day["nodes"][0]["node_line"], "discloses: checkpoint_range, history_card/2")
+
+    def test_the_node_line_names_only_subjects_a_node_can_disclose(self):
+        for line in ("discloses: checkpoints", "discloses: checkpoint_range", "discloses: checkpoint_range, history_card/2",
+                     "discloses: checkpoints, history_card/1", "discloses: history_card/2"):
+            self.assertTrue(layout.NODE_LINE.fullmatch(line), line)
+        for line in ("discloses: checkpoint_ranges", "discloses: checkpoint_range, checkpoints", "discloses: ranges",
+                     "discloses: checkpoint_range,history_card/2", "discloses: checkpoints, checkpoint_range"):
+            self.assertIsNone(layout.NODE_LINE.fullmatch(line), line)
 
     def test_offline_all_day_is_an_absence_listing_each_attempt_time(self):
         self.setup_nodes({node_id(1): both("unreachable"), node_id(2): both("verified")})
