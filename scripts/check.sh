@@ -11,7 +11,8 @@
 # which CI runs after each merge that changes anything outside loop.yml's push paths-ignore list and nightly, a failure
 # there opening a ci-red issue (CONTRIBUTING.md); --full runs it locally when wanted.
 #
-# Exits non-zero on the first failure. Runs from any directory; writes nothing into the checkout (the rehearsal
+# Exits non-zero on the first failure (--full lets stage 1 and the cross stage, which run beside the step tests, both
+# finish and print their logs before it fails on either). Runs from any directory; writes nothing into the checkout (the rehearsal
 # runs, the site and the summaries go to a temporary directory). The step tools install under LOOP_TOOLS
 # (default ~/.cache/evidence-network-loop), as loop.sh's; the jobs that install nothing in CI run without them.
 #
@@ -32,19 +33,37 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ "$full" = 0 ] || export LOOP_TESTS=all
 cd "$ROOT"
 tmp=$(mktemp -d)
-# The site's rehearsal run goes in the background (below); a check that stops early stops it and everything it started
-# (loop.sh runs each step under GNU timeout, which puts the step in a process group of its own, so the whole tree is
-# signalled, parents first so nothing new starts), waits for it, then removes $tmp. Best effort: the check's own exit
-# status stands. (check-cleanup: begin)
-site_run=""
-tree() { local c; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
-stop_site_run() {
-  [ -n "$site_run" ] || return 0
-  # shellcheck disable=SC2046 # one pid per word
-  kill -TERM $(tree "$site_run") 2> /dev/null || true
-  wait "$site_run" 2> /dev/null || true
+# The site's rehearsal run and --full's stage 1 and cross stage runs go in the background (below), each in a process group
+# of its own, so a signal to the check's group (asg-gate's SIGTERM, Ctrl-C) reaches this shell and leaves their process
+# trees whole. A check that stops early stops them and everything they started (loop.sh runs each step under GNU
+# timeout, which puts the step in yet another group, so the whole tree is signalled; each process is stopped before its
+# children are listed, so nothing new starts), waits for them, then removes $tmp. Best effort: the check's own exit
+# status stands.
+# (check-cleanup: begin)
+loop_tmp=""
+# start_run FUNCTION LOG: runs FUNCTION in the background in a process group of its own; run_pid is its pid.
+start_run() { set -m; "$1" < /dev/null > "$2" 2>&1 & run_pid=$!; set +m; }
+tree() { local c; kill -STOP "$1" 2> /dev/null || true; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
+# Every job of this shell that still runs is one of those runs.
+stop_runs() {
+  local run pids
+  for run in $(jobs -rp); do
+    # asked again for each: one that finished meanwhile is skipped, its pid may be another process's by now
+    jobs -rp | grep -qx "$run" || continue
+    pids=$(tree "$run")
+    # shellcheck disable=SC2086 # one pid per word
+    kill -TERM $pids 2> /dev/null || true
+    # shellcheck disable=SC2086
+    kill -CONT $pids 2> /dev/null || true
+    wait "$run" 2> /dev/null || true
+  done
 }
-trap 'stop_site_run; rm -rf "$tmp"' EXIT
+# The cleanup ignores further signals, so a second Ctrl-C does not leave it half done.
+trap 'trap "" HUP INT TERM; stop_runs; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
+# Without these, bash waiting for a run ignores a Ctrl-C (the run is in another group and does not die of it).
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # (check-cleanup: end)
 step() { printf '\n== %s (at %ss)\n' "$*" "$SECONDS"; }
 # A command that must fail (`! cmd` would not stop a set -e script).
@@ -136,15 +155,16 @@ export LOOP_DEPS="$test_deps"
 # loop.sh that exits non-zero is a warning, not a failure: the site is built from whatever the run wrote.
 cp -R findings "$tmp/findings"
 resolve_real
-(
+site_job() {
   export LOOP_DEPS="$real_deps"
   for s in steps/*.setup.sh; do
     [ -e "$s" ] || continue
     bash "$s" || echo "warning: $s exited $?"
   done
   ./loop.sh --stage 1 --population rehearsal --out "$tmp/findings/$day-rehearsal" || echo "warning: loop.sh exited $?"
-) < /dev/null > "$tmp/site-run.log" 2>&1 &
-site_run=$!
+}
+start_run site_job "$tmp/site-run.log"
+site_run=$run_pid
 
 step "reports (reports.yml)"
 # The modules this change can affect (scripts/test_impact.py: what each module names and imports, against the changes
@@ -170,7 +190,6 @@ python3 -B site/build.py tests/fixtures/stats/daily --findings tests/fixtures/st
 diff -u tests/fixtures/stats/expected/index.html "$tmp/fixture-site/stats/index.html"
 echo "-- the setups and the stage 1 rehearsal run, started before the reports step (at ${SECONDS}s):"
 wait "$site_run" || { echo "check: the site's setup and rehearsal run could not complete" >&2; cat "$tmp/site-run.log" >&2; exit 1; }
-site_run=""
 cat "$tmp/site-run.log"
 python3 -B scripts/hydrate_findings.py "$tmp/findings"
 site="$tmp/_site"
@@ -217,22 +236,47 @@ for s in steps/*.setup.sh; do
   bash "$s"
 done
 
+# Stage 1 and the cross stage mostly wait on answer windows (07-ask, 13-ask-across: about 130 s each), so they run beside
+# the step tests; the tests get two fewer workers than the machine has cores so the runs' deadlines hold.
+step "loop (loop.yml): stage 1 and the cross stage (step 13) on the rehearsal population, started beside the step tests"
+run="$tmp/loop/$day-rehearsal"
+cross="$tmp/loop/cross/$day-rehearsal"
+# Their temporary files go in a directory of the check's own, so a run stopped midway leaves none behind. It is short
+# on purpose: a unix socket path made under it has little room (macOS: 104 bytes).
+loop_tmp=$(mktemp -d /tmp/loop-check.XXXXXX)
+stage1_job() {
+  export TMPDIR="$loop_tmp"
+  ./loop.sh --stage 1 --population rehearsal --strict --out "$run" | tee "$tmp/loop-summary.txt"
+}
+cross_job() {
+  export TMPDIR="$loop_tmp"
+  ./loop.sh --stage cross --ecosystem cross --population rehearsal --strict --out "$cross" | tee "$tmp/loop-summary-cross.txt"
+  python3 -B scripts/check_cross_run.py "$cross"
+}
+start_run stage1_job "$tmp/stage1.log"
+stage1_run=$run_pid
+start_run cross_job "$tmp/cross.log"
+cross_run=$run_pid
+
 step "loop (loop.yml): step tests with the pinned tools"
 # The module list is read from loop.yml's own step, so the two cannot drift.
 modules=$(awk '/^ *run: python3 -B scripts\/unittest_parallel\.py modules tests\.test_step01_seal / { sub(/^ *run: python3 -B scripts\/unittest_parallel\.py modules /, ""); print; exit }' \
   .github/workflows/loop.yml)
 [ -n "$modules" ] || { echo "check: could not read the step-test modules from loop.yml" >&2; exit 1; }
+cpus=$(python3 -c 'import os; print(os.cpu_count() or 1)')
 # shellcheck disable=SC2086 # one word per module
-LOOP_REQUIRE_TOOLS=1 python3 -B scripts/unittest_parallel.py modules $modules
+LOOP_TEST_JOBS=${LOOP_TEST_JOBS:-$((cpus > 2 ? cpus - 2 : 1))} \
+  LOOP_REQUIRE_TOOLS=1 python3 -B scripts/unittest_parallel.py modules $modules
 
-step "loop (loop.yml): stage 1 on the rehearsal population"
-run="$tmp/loop/$day-rehearsal"
-./loop.sh --stage 1 --population rehearsal --strict --out "$run" | tee "$tmp/loop-summary.txt"
-
-step "loop (loop.yml): the cross stage (step 13) on the rehearsal population"
-cross="$tmp/loop/cross/$day-rehearsal"
-./loop.sh --stage cross --ecosystem cross --population rehearsal --strict --out "$cross" | tee "$tmp/loop-summary-cross.txt"
-python3 -B scripts/check_cross_run.py "$cross"
+step "loop (loop.yml): stage 1 and the cross stage (step 13), started before the step tests"
+# (loop-wait: begin)
+failed=""
+wait "$stage1_run" || failed="stage 1"
+cat "$tmp/stage1.log"
+wait "$cross_run" || failed="$failed cross"
+cat "$tmp/cross.log"
+[ -z "$failed" ] || { echo "check: the loop run failed:$failed" >&2; exit 1; }
+# (loop-wait: end)
 
 step "loop (loop.yml): steps 10 and 11 on the rehearsal population"
 steps/10-judge --population population/rehearsal --out "$run/10-judge"
