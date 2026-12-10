@@ -92,7 +92,12 @@ class FakeConsole:
                     return
                 if what == "absence":
                     return self.reply(502, (FIXTURES / "absence.txt").read_bytes())
+                what, _, reason = what.partition(":")  # "refusal:capacity_exceeded": that refusal reason
                 payload = (FIXTURES / f"{what}.json").read_bytes()
+                if reason:
+                    reply = json.loads(payload)
+                    reply["answer"]["reason"] = reply["verification"]["reason"] = reason
+                    payload = json.dumps(reply).encode()
                 if body.get("include_sent") and body["peer_id"] in fake.sent:
                     payload = json.dumps(dict(json.loads(payload), sent=fake.sent[body["peer_id"]])).encode()
                 self.reply(200, payload)
@@ -376,14 +381,14 @@ class ReporterTest(unittest.TestCase):
         d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
         clock = Clock("2026-10-28T00:00:00")
         self.assertEqual(self.run_at(clock, "run"), 0)
-        self.assertEqual(clock.slept, [301])
+        self.assertEqual(clock.slept, [361])
         self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True, True])
         run = json.loads((d.parent / "RUN.json").read_text())
-        self.assertEqual(run["finished"], "2026-10-28T00:05:01Z")
+        self.assertEqual(run["finished"], "2026-10-28T00:06:01Z")
         # The reply is the bytes received, `sent` included.
         self.assertEqual(json.loads((d / "checkpoints.response.json").read_bytes())["sent"], self.console.sent[node_id(1)])
-        self.assertTrue([e for e in self.check_at("2026-10-28T00:05:00") if "not publishable yet" in e])
-        self.assertEqual(self.check_at("2026-10-28T00:05:01"), [])
+        self.assertTrue([e for e in self.check_at("2026-10-28T00:06:00") if "not publishable yet" in e])
+        self.assertEqual(self.check_at("2026-10-28T00:06:01"), [])
 
     def test_a_deadline_already_past_is_not_waited_for(self):
         self.one_sender(sent_bytes("2026-10-27T23:50:00Z"))
@@ -427,7 +432,7 @@ class ReporterTest(unittest.TestCase):
                 str(self.nodes), "--out", str(self.out), "--reporter", str(self.reporter), "--timeout", "0.5"]
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(daily_report.main(argv, now=clock.now, sleep=sleep), 0)
-        self.assertEqual(clock.slept, [301, 60])
+        self.assertEqual(clock.slept, [361, 60])
 
     def test_ask_with_nothing_to_ask_waits_for_a_kept_first_ask_an_earlier_one_left(self):
         d = self.one_sender(sent_bytes("2026-10-27T23:50:00Z"))
@@ -442,8 +447,8 @@ class ReporterTest(unittest.TestCase):
             path.write_text(json.dumps(kept))
         self.assertTrue([e for e in self.check_at("2026-10-28T00:00:00") if "not publishable yet" in e])
         self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
-        self.assertEqual(clock.slept, [301])
-        self.assertEqual(self.check_at("2026-10-28T00:05:01"), [])
+        self.assertEqual(clock.slept, [361])
+        self.assertEqual(self.check_at("2026-10-28T00:06:01"), [])
 
     def test_ask_requests_sent_and_waits_for_its_deadline(self):
         self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
@@ -456,7 +461,7 @@ class ReporterTest(unittest.TestCase):
         self.console.sent[node_id(1)] = sent_bytes("2026-10-28T01:02:00Z")
         self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
         self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True])
-        self.assertEqual(clock.slept, [301])
+        self.assertEqual(clock.slept, [361])
 
     def test_the_rehearsal_and_on_demand_sets_do_not_ask_for_sent(self):
         self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
@@ -466,6 +471,24 @@ class ReporterTest(unittest.TestCase):
             self.assertEqual(self.run_at(clock, "run", "--set", kind, "--date", date), 0)
             self.assertTrue(self.console.asked)
             self.assertFalse([b for _, b in self.console.asked if "include_sent" in b])
+
+    def test_a_refusal_given_before_the_nonce_is_kept_is_saved_without_its_sent(self):
+        for reason in ("not_authorized", "capacity_exceeded"):
+            with self.subTest(reason=reason):
+                d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
+                self.console.behaviour[node_id(1)] = {"checkpoints": f"refusal:{reason}",
+                                                      "history_card": f"refusal:{reason}"}
+                clock = Clock("2026-10-28T00:00:00")
+                self.assertEqual(self.run_at(clock, "run"), 0)
+                self.assertEqual(clock.slept, [])
+                for path in d.glob("**/*.response.json"):
+                    reply = json.loads(path.read_bytes())
+                    self.assertNotIn("sent", reply)
+                    self.assertEqual(reply["answer"]["reason"], reason)
+                self.assertIn(f"refusal reason={reason}", (d / "checkpoints.verification").read_text())
+                self.assertEqual(self.check_at("2026-10-28T00:00:00"), [])
+                self.console.close()
+                shutil.rmtree(self.out)
 
     def test_no_score_no_ranking_no_aggregate(self):
         self.every_outcome()

@@ -24,8 +24,8 @@ is a run <YYYY-MM-DD>T<HHMMSS>Z, its RUN.json says "set": "ondemand", and there
 is no continuity, so --through checks nothing between runs (a run is never
 missing). A RUN.json that says "set": "ondemand" is refused in the other sets.
 A day is also refused while a reply's `sent` (the signed request octets,
-loop#589) could still be replayed: its request's deadline, plus the clock skew
-SENT_CLOCK_SKEW_S, has not passed.
+loop#589) could still be replayed: its request's deadline, plus the allowance
+SENT_LIVE_PAST_DEADLINE_S, has not passed.
 Standard library only. Exit 0 = clean, 1 = refused.
 """
 import base64
@@ -71,11 +71,11 @@ def check_answer(where, d, stem, states):
 # How long after its attempt a `sent` whose deadline cannot be read counts as live: past the 300 s a responder lets a
 # deadline be ahead of it (capsules requester_auth MAX_WINDOW_SECS) plus the attempt's own request timeouts.
 SENT_UNREAD_LIVE_S = 600
-# How far behind ours a responder's clock may run. It judges the deadline by its own, and need not have kept the nonce (a
-# capacity refusal answers before that), so a `sent` stays live this long past its deadline. A responder further behind
-# refused the request on receipt: it takes a deadline at most 300 s ahead, and the plugin sets 120 s (capsules
-# requester_auth MAX_WINDOW_SECS, ASKER_DEADLINE_SECS).
-SENT_CLOCK_SKEW_S = 180
+# How long past its deadline a `sent` stays live. A responder judges the deadline by its own clock: one that accepted the
+# request is at most 180 s behind us (it takes a deadline at most 300 s ahead and the plugin sets 120 s; capsules
+# requester_auth MAX_WINDOW_SECS, ASKER_DEADLINE_SECS), plus the transit time, at most a request timeout (60 s). A
+# refusal given before the nonce is kept carries no `sent` in a report (daily_report.UNKEPT_NONCE_REFUSALS).
+SENT_LIVE_PAST_DEADLINE_S = 180 + 60
 FIRST_ASK = "first-ask.json"
 # From this day on, a settled history_card/1 request means the reporter asked /2 first and was refused: the signed refusal
 # must be kept beside it. Earlier days asked /1 only. loop#460 merged 2026-11-19T01:15:23Z, but that day's run had already
@@ -225,7 +225,7 @@ def check_run_deps(day, run):
 
 
 def sent_live_until(sent, asked_at):
-    """Until when the request `sent` (base64) could be replayed: its own deadline plus the clock skew, or None for
+    """Until when the request `sent` (base64) could be replayed: its own deadline plus the allowance, or None for
     an unsigned one."""
     unread = asked_at + dt.timedelta(seconds=SENT_UNREAD_LIVE_S)
     try:
@@ -235,7 +235,7 @@ def sent_live_until(sent, asked_at):
         if "requester_auth" not in request:
             return None
         deadline = dt.datetime.fromisoformat(request["deadline"].replace("Z", "+00:00"))
-        return deadline + dt.timedelta(seconds=SENT_CLOCK_SKEW_S) if deadline.tzinfo else unread
+        return deadline + dt.timedelta(seconds=SENT_LIVE_PAST_DEADLINE_S) if deadline.tzinfo else unread
     except (ValueError, KeyError, TypeError, AttributeError):
         return unread
 

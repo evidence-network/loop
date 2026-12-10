@@ -17,7 +17,7 @@ evidence request, through the reporter node's own capsules plugin
 (POST <console>/api/plugins/capsules/tools/mesh_evidence_request), and writes
 what came back under <out>/<date>/<node_id>/. The daily run and `ask` also request `sent`, the signed request octets
 (loop#589), and finish only once every such request's deadline, plus a clock
-skew allowance (check_reports.py), has passed, so nothing published can be
+skew and transit allowance (check_reports.py), has passed, so nothing published can be
 replayed. It asks those two and nothing else,
 except that a node whose plugin refuses `history_card/2` as `derivation_unsupported`
 (one without capsules-plugin#302) is asked `history_card/1` instead; the files keep
@@ -37,7 +37,9 @@ The day, as the run settles it after its last attempt, per question Q
 (`checkpoints`, `history_card`):
   Q.request.json     the request map handed to the plugin
   Q.response.json    the plugin's reply, the exact bytes received: the node's
-                     answer (artifact or signed refusal) beside its verification
+                     answer (artifact or signed refusal) beside its verification.
+                     A not_authorized or capacity_exceeded refusal is saved
+                     without its `sent`, re-serialised
   Q.absence.txt      instead of a response, when nothing came back: each
                      attempt's time and why
   Q.verification     one line: verified | no_checkpoint_yet | refusal |
@@ -172,6 +174,9 @@ UNSUPPORTED_PREFIX = "refusal reason=derivation_unsupported"
 # The kept /2 ask a plugin without #302 refused (a history_card attempt answered by /1 may hold it): {stem}.first-ask.json.
 FIRST_ASK_FILE = "first-ask.json"
 TOOL_ROUTE = "/api/plugins/capsules/tools/mesh_evidence_request"
+# Refusals a responder gives before it keeps the request's nonce, that it could get past on a later replay (a clock
+# behind ours refuses as outside the window, a busy node has no room): their `sent` is never saved.
+UNKEPT_NONCE_REFUSALS = ("not_authorized", "capacity_exceeded")
 PEER_KEY_ROUTE = "/api/plugins/capsules/http/peer-key"
 # The plugin's own ledger route; its node_pub_key_pem is the key the running
 # plugin signs with, so the console the reporter talks to is bound to reporter.json.
@@ -271,6 +276,18 @@ def verification_line(status, body, error, announced, listed, timed_out=False):
     return f"not_evidence why={quote('unknown verification state ' + str(state))} {key}"
 
 
+def drop_replayable_sent(body):
+    """The reply's bytes without `sent` where its answer refused before keeping the nonce, else as received."""
+    try:
+        reply = json.loads(body)
+        if reply["answer"]["reason"] not in UNKEPT_NONCE_REFUSALS or "sent" not in reply:
+            return body
+    except (ValueError, KeyError, TypeError):
+        return body
+    del reply["sent"]
+    return json.dumps(reply).encode()
+
+
 def write_new(path, data):
     """Write a file that must not exist yet: a report is never rewritten."""
     with open(path, "xb") as f:
@@ -316,6 +333,8 @@ def ask_attempt(console, entry, node_dir, stems, at, by, timeout, left=None, inc
         wait = timeout()
         try:
             status, body = http("POST", console + TOOL_ROUTE, {"peer_id": node_id, "request": request, **extra}, wait)
+            if include_sent:
+                body = drop_replayable_sent(body)
         except OSError as e:
             timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
             if timed_out:
