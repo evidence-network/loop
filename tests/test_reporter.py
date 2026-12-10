@@ -463,6 +463,21 @@ class ReporterTest(unittest.TestCase):
         self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True])
         self.assertEqual(clock.slept, [361])
 
+    def test_a_request_asking_for_sent_never_waits_longer_than_the_transit_allowance(self):
+        self.one_sender(None)
+        self.console.behaviour[node_id(1)]["history_card"] = "absence"
+        waits, real = [], daily_report.http
+
+        def http(method, url, body, timeout):
+            if body is not None:
+                waits.append(timeout)
+            return real(method, url, body, timeout)
+
+        with mock.patch.object(daily_report, "http", http):
+            for cmd, at, extra in (("run", "00:00:00", ()), ("ask", "01:00:00", ("--absent",))):
+                self.assertEqual(self.run_at(Clock(f"2026-10-28T{at}"), cmd, *extra, "--timeout", "120"), 0)
+        self.assertEqual(set(waits), {check_reports.SENT_TRANSIT_S})
+
     def test_the_rehearsal_and_on_demand_sets_do_not_ask_for_sent(self):
         self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
         for kind, date in (("rehearsal", "2026-10-28T0000Z"), ("ondemand", "2026-10-28T000000Z")):
@@ -473,7 +488,7 @@ class ReporterTest(unittest.TestCase):
             self.assertFalse([b for _, b in self.console.asked if "include_sent" in b])
 
     def test_a_refusal_given_before_the_nonce_is_kept_is_saved_without_its_sent(self):
-        for reason in ("not_authorized", "capacity_exceeded", "policy_declined"):
+        for reason in daily_report.UNKEPT_NONCE_REFUSALS:
             with self.subTest(reason=reason):
                 d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
                 self.console.behaviour[node_id(1)] = {"checkpoints": f"refusal:{reason}",

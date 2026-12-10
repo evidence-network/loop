@@ -177,7 +177,8 @@ TOOL_ROUTE = "/api/plugins/capsules/tools/mesh_evidence_request"
 # Refusals a responder gives before it keeps the request's nonce, that it could get past on a later replay (a clock
 # behind ours refuses as outside the window, a busy node has no room): their `sent` is never saved. To an
 # evidence-interop/0 ask, as these are, a busy node says policy_declined, which a node also says for its own policy.
-UNKEPT_NONCE_REFUSALS = ("not_authorized", "capacity_exceeded", "policy_declined")
+UNKEPT_NONCE_REFUSALS = ("not_authorized", "capacity_exceeded", "policy_declined",
+                         "request_unauthenticated")  # evidence-interop/1's not_authorized
 PEER_KEY_ROUTE = "/api/plugins/capsules/http/peer-key"
 # The plugin's own ledger route; its node_pub_key_pem is the key the running
 # plugin signs with, so the console the reporter talks to is bound to reporter.json.
@@ -569,6 +570,8 @@ def run(args, now, sleep):
     errs, _ = check_nodes.check_dir(Path(args.nodes))
     if errs:
         raise ValueError("the commitment list does not check:\n  " + "\n  ".join(errs))
+    if args.set == "daily":
+        timeout = min(timeout, check_reports.SENT_TRANSIT_S)  # `sent` is asked: the wait allows for no longer
     day_dir = out / name
     if (day_dir / "RUN.json").exists():
         raise ValueError(f"{day_dir} already holds a run")
@@ -696,7 +699,7 @@ def ask(args, now, sleep):
             print(f"{node_id}: answered every question today; nothing to ask")
             continue
         lines = ask_attempt(via.get(node_id, console), listed[node_id], day_dir / node_id, stems, now(), "by=ask",
-                            args.timeout, include_sent=True)
+                            min(args.timeout, check_reports.SENT_TRANSIT_S), include_sent=True)
         asked_in = layout.attempts(day_dir / node_id)[-1]
         print(f"{node_id}: " + "; ".join(
             f"{asked_name(s, json.loads((asked_in / f'{s}.request.json').read_text()))}: {l}" for s, l in lines.items()))

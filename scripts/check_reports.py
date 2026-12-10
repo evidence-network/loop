@@ -75,7 +75,8 @@ SENT_UNREAD_LIVE_S = 600
 # request is at most 180 s behind us (it takes a deadline at most 300 s ahead and the plugin sets 120 s; capsules
 # requester_auth MAX_WINDOW_SECS, ASKER_DEADLINE_SECS), plus the transit time, at most a request timeout (60 s). A
 # refusal given before the nonce is kept carries no `sent` in a report (daily_report.UNKEPT_NONCE_REFUSALS).
-SENT_LIVE_PAST_DEADLINE_S = 180 + 60
+SENT_TRANSIT_S = 60  # the reporter waits no longer than this for a reply it asks `sent` of
+SENT_LIVE_PAST_DEADLINE_S = 180 + SENT_TRANSIT_S
 FIRST_ASK = "first-ask.json"
 # From this day on, a settled history_card/1 request means the reporter asked /2 first and was refused: the signed refusal
 # must be kept beside it. Earlier days asked /1 only. loop#460 merged 2026-11-19T01:15:23Z, but that day's run had already
