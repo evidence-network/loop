@@ -6,7 +6,8 @@ the fixtures' synthetic cards (the real verifier refuses those synthetic cards).
 
 The stub reports every property PASS (for a served standard_history/1 answer, those a served answer can carry). STUB_MODE=fail makes it report `commitment_signature FAIL` on every staple,
 STUB_MODE=nokey `checkpoint_key NOT_CHECKED`, and STUB_KEYED=1 reports `checkpoint_key` PASS for a card only when
-its own entry's key is among the --checkpoint-key arguments (as the real binary does); STUB_LOG, when set, receives
+its own entry's key is among the --checkpoint-key arguments (as the real binary does); STUB_KIND names the card report's kind (history_card/1 when unset) and STUB_DIGEST adds
+`commitment_checkpoint_digest` with that status (absent when unset); STUB_LOG, when set, receives
 its argv as one JSON line per call. The real binary is exercised by tests/test_staple_verify.py and
 tests/test_step12_join.py when it is installed.
 """
@@ -49,10 +50,12 @@ given = [argv[i + 1] for i, a in enumerate(argv) if a == "--checkpoint-key"]
 staples = []
 for stream in streams:
     props = {{p: "PASS" for p in ("card_digest", "card_form", "checkpoint_anchor", "checkpoint_consistency",
-              "checkpoint_key", "checkpoint_signature", "commitment_anchor", "commitment_signature",
+              "checkpoint_key", "checkpoint_signature", "commitment_signature",
               "envelope_signature", "responder_trust", "stream_match", "subject_scope")}}
     props["caller_invariance"], props["request_binding"] = "NOT_CHECKED", "NOT_PRESENT"
     findings = []
+    if os.environ.get("STUB_DIGEST"):  # capsule-cli#788's property; earlier ones report none
+        props["commitment_checkpoint_digest"] = os.environ["STUB_DIGEST"]
     if mode == "fail":
         props["commitment_signature"] = "FAIL"
         findings = ["commitment_signature FAIL: the commitment's key_id is not the counterparty key you hold"]
@@ -61,7 +64,7 @@ for stream in streams:
     if os.environ.get("STUB_KEYED") and keys.get(stream) not in given:
         props["checkpoint_key"] = "NOT_CHECKED"
     staples.append({{"stream": stream, "properties": props, "findings": findings}})
-print(json.dumps({{"spec_version": "capsule-cli-result/v1", "kind": "history_card/1", "verdict": "NOT_ACCEPTED",
+print(json.dumps({{"spec_version": "capsule-cli-result/v1", "kind": os.environ.get("STUB_KIND", "history_card/1"), "verdict": "NOT_ACCEPTED",
                   "findings": [], "staples": staples}}))
 sys.exit(3)
 '''

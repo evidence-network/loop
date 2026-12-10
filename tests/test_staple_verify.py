@@ -1,4 +1,4 @@
-"""scripts/staple_verify.py: the pinned capsule-cli's `verify --history` on a commitment's stapled history_card/1.
+"""scripts/staple_verify.py: the pinned capsule-cli's `verify --history` on a commitment's stapled history cards.
 
 The mapping from capsulectl's per-property report to PASS / FAIL / NOT_CHECKED is tested with a stub
 (tests/staple_stub.py). The real binary, when steps/capsule-cli.setup.sh has installed it (LOOP_REQUIRE_TOOLS=1
@@ -142,14 +142,41 @@ class MappingTest(unittest.TestCase):
         self.assertTrue(got["errors"])
         self.assertTrue(any("gave no report" in m for m in got["not_checked"]), got["not_checked"])
 
-    def test_a_history_card_2_staple_is_run_through_capsule_cli_and_judged_by_its_properties(self):
-        # capsule-cli rc42 and later evaluate a /2 staple, and report it as they do a /1's (capsules v0.1.20's commitments).
+    def history_card_2(self, **stub):
+        """verify() on a commitment stapling a history_card/2, the stub answering with the STUB_* settings given."""
         doc = commitment()
         doc["history_cards"][0]["derivation"] = "history_card/2"
         self.path.write_text(json.dumps(doc))
-        got = staple_verify.verify(self.path, doc["key_id"], STUB)
-        self.assertEqual((got["state"], got["errors"]), ("PASS", []), got)
+        with unittest.mock.patch.dict(os.environ, stub):
+            return staple_verify.verify(self.path, doc["key_id"], STUB)
+
+    def test_a_report_of_kind_history_card_1_without_the_digest_property_is_pass(self):
+        got = self.history_card_2()  # capsule-cli before #787/#788
+        self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
+        self.assertEqual(got["report"]["kind"], "history_card/1")
         self.assertTrue(self.log.exists(), "capsule-cli was not run on the /2 staple")
+
+    def test_a_report_of_kind_history_card_2_is_judged_and_kept(self):
+        got = self.history_card_2(STUB_KIND="history_card/2", STUB_DIGEST="PASS")
+        self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
+        self.assertEqual(got["report"]["kind"], "history_card/2")
+
+    def test_a_failing_checkpoint_digest_is_a_failure_under_either_kind(self):
+        for kind in ("history_card/2", "history_card/1"):  # /1: capsule-cli's kind for cards that differ
+            got = self.history_card_2(STUB_KIND=kind, STUB_DIGEST="FAIL")
+            self.assertEqual((got["state"], got["errors"], got["report"]["kind"]),
+                             ("FAIL", ["history_card/2 of goose/node: commitment_checkpoint_digest FAIL"], kind))
+
+    def test_a_report_of_another_kind_is_not_checked(self):
+        got = self.history_card_2(STUB_KIND="history_card/3")
+        self.assertEqual((got["state"], got["report"]), ("NOT_CHECKED", None))
+        self.assertIn("does not evaluate it as history_card/1 or history_card/2", got["not_checked"][0])
+
+    def test_a_malformed_stream_still_gives_a_result(self):
+        doc = commitment()
+        doc["history_cards"][0]["stream"] = []
+        self.path.write_text(json.dumps(doc))
+        self.assertEqual(staple_verify.verify(self.path, doc["key_id"], STUB)["state"], "NOT_CHECKED")
 
     def test_a_legacy_commitment_is_not_checked_and_marked_legacy(self):
         doc = commitment()
@@ -202,6 +229,12 @@ class RealBinaryTest(unittest.TestCase):
         for name in ("buyer", "seller"):
             got = staple_verify.verify(REHEARSAL / f"{name}.commitment.json", commitment(name)["key_id"], REAL)
             self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []), name)
+
+    def test_a_real_history_card_2_commitment_verifies(self):
+        # A Goose node's published commitment. capsule-cli reports it as history_card/1 before #787, /2 from it.
+        got = staple_verify.verify(REHEARSAL / "goose.commitment.json", commitment("goose")["key_id"], REAL)
+        self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
+        self.assertIn(got["report"]["kind"], staple_verify.KINDS)
 
     def test_a_real_standard_history_staple_verifies(self):
         got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, REAL)

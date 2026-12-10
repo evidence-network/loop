@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Verify the history_card/1 a commitment staples with the pinned capsule-cli (`capsulectl verify --history`).
+"""Verify the history cards a commitment staples with the pinned capsule-cli (`capsulectl verify --history`).
 
-A commitment that staples a history_card/2 card is run through the same check: capsule-cli v0.1.0-rc42 and later evaluate it
-(ER -03 section 8.1.2: the card's window, positions, checkpoint signatures, consistency proofs and anchor), and rc45, the pin, reports
-it under the same per-property report. A capsule-cli that cannot (rc38 refuses "staples no history_card/1") gives no report, which is
-NOT_CHECKED with its own words.
+A commitment that staples history_card/2 cards is run through the same check (ER -03 section 8.1.2: the card's window, positions,
+checkpoint signatures, consistency proofs and anchor), with the same per-property report. Its `kind` is history_card/1 or, from a
+capsule-cli with capsule-cli#787, the derivation every stapled card names. A report of another kind, or none, is NOT_CHECKED with
+capsule-cli's own words.
 
 Usage: staple_verify.py COMMITMENT.json NODE_KEY_ID_HEX
 
@@ -51,7 +51,10 @@ SIGNATURE_PROPERTIES = (
     "subject_scope")
 # commitment_anchor is left out as capsule-cli's own `find` leaves it out: the commitment's top-level checkpoint is
 # read for its digest only (ECC §6 V3), so a card anchored at another checkpoint, as a second book's always is, is
-# not a failure.
+# not a failure. capsule-cli#788 replaces it with commitment_checkpoint_digest, the V3 digest check, judged whenever a
+# report carries it: an earlier capsule-cli does not.
+OPTIONAL_PROPERTIES = ("commitment_checkpoint_digest",)
+KINDS = ("history_card/1", "history_card/2")
 OUTSIDE = ("caller_invariance", "request_binding")
 # A standard_history/1 answer's properties capsulectl reports under envelope_properties and history_properties.
 STANDARD_PROPERTIES = (
@@ -95,9 +98,9 @@ def unchecked(why, legacy=False):
 
 def verify(commitment_path, node_key_id, binary_path=None):
     """{"state": PASS|FAIL|NOT_CHECKED, "errors": [...], "not_checked": [...], "outside": [...], "report": dict|None}
-    for the history_card/1 staples of the commitment file, sent by the node whose key id (hex) is given. A history_card/2
-    staple (a Goose node's, u539) is run the same way: capsule-cli rc45 reports it under the kind history_card/1, with the
-    same per-property report (see the module docstring)."""
+    for the history card staples of the commitment file, sent by the node whose key id (hex) is given. history_card/1 and
+    history_card/2 staples are run the same way; capsule-cli reports them under the kind history_card/1 or history_card/2
+    (see the module docstring), which the returned report keeps."""
     try:
         doc = json.loads(Path(commitment_path).read_text())
         entries = hc.entries(doc)
@@ -111,13 +114,14 @@ def verify(commitment_path, node_key_id, binary_path=None):
     if exe is None:
         return unchecked(f"the pinned capsule-cli {pinned_version()} is not installed ({SETUP})")
     if not entries:
-        return unchecked("the commitment staples no history_card/1")
+        return unchecked("the commitment staples no history card")
     # One run per distinct checkpoint key, each card judged by the run that holds only its own entry's key: capsulectl
     # accepts a card signed by any key it is given, so a union would let one entry's key vouch for another's card.
     by_key = {}
     for e in entries:
         by_key.setdefault(cc.card_checkpoint_key(e), []).append(e.get("stream"))
     staples, toplevel, missing = [], [], []
+    kind = KINDS[0]  # every run reads the same file, so capsule-cli names the same kind in each
     for key, streams in sorted(by_key.items(), key=lambda kv: kv[0] or ""):
         cmd = [str(exe), "verify", "--history", str(commitment_path), "--counterparty-key", node_key_id]
         if key:
@@ -127,28 +131,32 @@ def verify(commitment_path, node_key_id, binary_path=None):
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
             report = json.loads(r.stdout)
         except (OSError, subprocess.TimeoutExpired, ValueError) as e:
-            missing.append(f"history_card/1 of {names}: capsule-cli verify --history gave no report ({type(e).__name__}: {e})")
+            missing.append(f"history card of {names}: capsule-cli verify --history gave no report ({type(e).__name__}: {e})")
             continue
-        if not isinstance(report, dict) or report.get("kind") != "history_card/1":
+        if not isinstance(report, dict) or report.get("kind") not in KINDS:
             why = (report.get("reason") or "; ".join(report.get("findings") or [])) if isinstance(report, dict) else ""
-            missing.append(f"history_card/1 of {names}: capsule-cli does not evaluate it as history_card/1 "
+            missing.append(f"history card of {names}: capsule-cli does not evaluate it as {' or '.join(KINDS)} "
                            f"({why or r.stderr.strip()})")
             continue
+        kind = report["kind"]
         # A single run covers every card; with several, each card is taken from the run holding its own key.
         staples += [x for x in report.get("staples") or [] if len(by_key) == 1 or x.get("stream") in streams]
         toplevel += [f for f in report.get("findings") or [] if not f.startswith("staples[") and "FAIL" in f]
-    report = {"kind": "history_card/1", "staples": staples, "findings": toplevel,
+    report = {"kind": kind, "staples": staples, "findings": toplevel,
               "capsule_cli_runs": len(by_key)}
     errors, outside = list(toplevel), set()
+    # Each card is named by its own entry's derivation: cards that differ are reported under the one kind history_card/1.
     for staple in staples:
         props, name = staple.get("properties") or {}, staple.get("stream")
-        for prop in SIGNATURE_PROPERTIES:
+        # compared, never hashed: a malformed stream (a list) must still give a result
+        card = next((e.get("derivation") for e in entries if e.get("stream") == name), None) or kind
+        for prop in SIGNATURE_PROPERTIES + tuple(p for p in OPTIONAL_PROPERTIES if p in props):
             state = props.get(prop)
             detail = next((f for f in staple.get("findings") or [] if f.startswith(prop)), "")
             if state == "FAIL":
-                errors.append(f"history_card/1 of {name}: {detail or prop + ' FAIL'}")
+                errors.append(f"{card} of {name}: {detail or prop + ' FAIL'}")
             elif state != "PASS":
-                missing.append(f"history_card/1 of {name}: {prop} {state or 'absent'}"
+                missing.append(f"{card} of {name}: {prop} {state or 'absent'}"
                                + (" (no checkpoint_key on its entry, or no key given)" if prop == "checkpoint_key" else ""))
         outside.update(p for p in OUTSIDE if props.get(p) != "PASS")
     if not staples and not missing:

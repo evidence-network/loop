@@ -74,7 +74,7 @@ ASSERTS = ("the node's commitment is published to a carrier (a signed file in no
            "count, an Ed25519 signature under its SPKI key over its JCS form, a policy digest matching the "
            "signed policy's bytes")
 # Added when the pinned capsule-cli ran on a node's staples: a failing staple is a FAIL, so the finding says it asserts that.
-ASSERTS_STAPLE = (", and, where the pinned capsule-cli is installed, no stapled history_card/1 fails its checks (digest, "
+ASSERTS_STAPLE = (", and, where the pinned capsule-cli is installed, no stapled history card fails its checks (digest, "
                   "envelope and checkpoint signatures, checkpoint key, responder) and no published standard_history/1 "
                   "staple fails its signature, anchor or request binding")
 # Added when a node was also read back from Nostr (nostr_carrier.py, rehearsal recordings).
@@ -396,7 +396,7 @@ def verify_node(out, name, rec, key_id, read, live):
             errs.append("the commitment is not under this node's key")
         if not errs:
             sv = (sv_.unchecked("the staple is a rehearsal stand-in in an evidence-commitment/0, not a card the node's book "
-                                "signed; capsule-cli takes no keys for /0 and the Goose population verifies a real /1 card")
+                                "signed; capsule-cli takes no keys for /0")
                   if rec.get("inputs") == "stand-in" else sv_.verify(out / proofs[0], key_id))
             errs += sv["errors"]
             rec["staple_verify"] = {k: sv[k] for k in ("state", "not_checked", "outside")}
@@ -605,8 +605,7 @@ def judge_live(pop, out, started):
 def card_kind(r):
     """The history card derivation(s) a record's commitment staples, for the finding's words (a Goose node staples
     history_card/2, u539; a mesh node history_card/1)."""
-    kinds = sorted({str(c.get("derivation")) for c in r.get("history_cards") or [] if c.get("derivation")})
-    return " and ".join(kinds) or "history_card/1"
+    return hc.card_kind(r.get("history_cards") or [])
 
 
 def conclude(out, kind, records, proof, started, pinned=(), gaps=()):

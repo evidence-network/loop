@@ -172,6 +172,27 @@ class StapleSignatureTest(Tmp):
                          [("alice: the stapled history_card/1 signature verifies", "evidence-network/loop#410")])
         self.assertIn("checkpoint_key NOT_CHECKED", nc[0]["why"])
 
+    def test_each_entry_of_a_mixed_commitment_is_named_after_the_card_it_is_about(self):
+        whys = ["history_card/1 of alice-book: checkpoint_key NOT_CHECKED",
+                "history_card/2 of goose/x: checkpoint_key NOT_CHECKED", "capsule-cli reported no staple"]
+        got = {"state": "NOT_CHECKED", "errors": [], "not_checked": whys, "report": None, "legacy": False}
+        cards = [{"derivation": "history_card/1"}, {"derivation": "history_card/2"}]
+        with unittest.mock.patch.object(step.staple_verify, "verify", return_value=got), \
+                unittest.mock.patch.object(step, "stapled_cards", return_value=cards):
+            _, nc, _, _ = step.staple_signatures(self.node(), "alice", "commitment.json", "ab" * 32)
+        self.assertEqual([n["what"] for n in nc], [f"alice: the stapled history_card/{n} signature verifies"
+                                                   for n in (1, 2, 1)])
+
+    def test_an_unchecked_history_card_2_staple_is_named_by_its_own_derivation(self):
+        node = self.node()
+        doc = json.loads((node / "commitment.json").read_text())
+        for card in doc["history_cards"]:
+            card["derivation"] = "history_card/2"
+        (node / "commitment.json").write_text(json.dumps(doc))
+        with unittest.mock.patch.dict(os.environ, {"STUB_MODE": "nokey"}):
+            _, nc, _, _ = step.staple_signatures(node, "alice", "commitment.json", "ab" * 32)
+        self.assertEqual([n["what"] for n in nc], ["alice: the stapled history_card/2 signature verifies"])
+
 
 class DoctorBackendTest(Tmp):
     @needs_capsulectl

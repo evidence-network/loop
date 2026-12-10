@@ -51,6 +51,12 @@ def _unb64url(text):
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
+def card_kind(cards):
+    """The derivation(s) of the card entries given, for a finding's words; history_card/1 when none names one."""
+    kinds = sorted({str(c.get("derivation")) for c in cards if isinstance(c, dict) and c.get("derivation")})
+    return " and ".join(kinds) or "history_card/1"
+
+
 # --- a little CBOR, enough to read a checkpoint statement (COSE_Sign1) --------
 
 def _cbor(buf, i=0):
