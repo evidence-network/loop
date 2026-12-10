@@ -145,15 +145,18 @@ def verify(commitment_path, node_key_id, binary_path=None):
     report = {"kind": kind, "staples": staples, "findings": toplevel,
               "capsule_cli_runs": len(by_key)}
     errors, outside = list(toplevel), set()
+    # Each card is named by its own entry's derivation: cards that differ are reported under the one kind history_card/1.
+    derivations = {e.get("stream"): e.get("derivation") for e in entries}
     for staple in staples:
         props, name = staple.get("properties") or {}, staple.get("stream")
+        card = derivations.get(name) or kind
         for prop in SIGNATURE_PROPERTIES + tuple(p for p in OPTIONAL_PROPERTIES if p in props):
             state = props.get(prop)
             detail = next((f for f in staple.get("findings") or [] if f.startswith(prop)), "")
             if state == "FAIL":
-                errors.append(f"{kind} of {name}: {detail or prop + ' FAIL'}")
+                errors.append(f"{card} of {name}: {detail or prop + ' FAIL'}")
             elif state != "PASS":
-                missing.append(f"{kind} of {name}: {prop} {state or 'absent'}"
+                missing.append(f"{card} of {name}: {prop} {state or 'absent'}"
                                + (" (no checkpoint_key on its entry, or no key given)" if prop == "checkpoint_key" else ""))
         outside.update(p for p in OUTSIDE if props.get(p) != "PASS")
     if not staples and not missing:

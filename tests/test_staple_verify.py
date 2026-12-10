@@ -165,7 +165,7 @@ class MappingTest(unittest.TestCase):
         for kind in ("history_card/2", "history_card/1"):  # /1: capsule-cli's kind for cards that differ
             got = self.history_card_2(STUB_KIND=kind, STUB_DIGEST="FAIL")
             self.assertEqual((got["state"], got["errors"], got["report"]["kind"]),
-                             ("FAIL", [f"{kind} of goose/node: commitment_checkpoint_digest FAIL"], kind))
+                             ("FAIL", ["history_card/2 of goose/node: commitment_checkpoint_digest FAIL"], kind))
 
     def test_a_report_of_another_kind_is_not_checked(self):
         got = self.history_card_2(STUB_KIND="history_card/3")
@@ -223,6 +223,12 @@ class RealBinaryTest(unittest.TestCase):
         for name in ("buyer", "seller"):
             got = staple_verify.verify(REHEARSAL / f"{name}.commitment.json", commitment(name)["key_id"], REAL)
             self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []), name)
+
+    def test_a_real_history_card_2_commitment_verifies(self):
+        # A Goose node's published commitment. capsule-cli reports it as history_card/1 before #787, /2 from it.
+        got = staple_verify.verify(REHEARSAL / "goose.commitment.json", commitment("goose")["key_id"], REAL)
+        self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
+        self.assertIn(got["report"]["kind"], staple_verify.KINDS)
 
     def test_a_real_standard_history_staple_verifies(self):
         got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, REAL)
