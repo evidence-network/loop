@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECK = ROOT / "scripts" / "check.sh"
 
 
-def cleanup_block():
+def block(name):
     text = CHECK.read_text()
-    m = re.search(r"\(check-cleanup: begin\)\n(.*?)\n# \(check-cleanup: end\)", text, re.S)
-    assert m, "scripts/check.sh has no check-cleanup block"
+    m = re.search(rf"\({name}: begin\)\n(.*?)\n# \({name}: end\)", text, re.S)
+    assert m, f"scripts/check.sh has no {name} block"
     return m.group(1)
 
 
@@ -40,7 +40,7 @@ class CleanupTest(unittest.TestCase):
         script = f"""set -euo pipefail
 tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
 echo "$tmp" > "{self.dir}/tmpdir"
-{cleanup_block()}
+{block("check-cleanup")}
 ( {background} ) < /dev/null > /dev/null 2>&1 &
 site_run=$!
 for _ in $(seq 100); do [ -s "{self.dir}/pid" ] && break; sleep 0.05; done
@@ -60,6 +60,53 @@ exit 3
             time.sleep(0.1)
         self.assertFalse(alive(step), "the step outlived the check")
         self.assertFalse(tmp.exists())
+
+    def test_the_loop_runs_are_stopped_with_the_site_run(self):
+        script = f"""set -euo pipefail
+tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
+{block("check-cleanup")}
+( timeout 60 bash -c 'echo $$ > "{self.dir}/pid1"; exec sleep 60' ) < /dev/null > /dev/null 2>&1 &
+a=$!
+( timeout 60 bash -c 'echo $$ > "{self.dir}/pid2"; exec sleep 60'; true ) < /dev/null > /dev/null 2>&1 &
+loop_runs="$a $!"
+for _ in $(seq 100); do [ -s "{self.dir}/pid1" ] && [ -s "{self.dir}/pid2" ] && break; sleep 0.05; done
+exit 3
+"""
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        for name in ("pid1", "pid2"):
+            step = int((self.dir / name).read_text())
+            deadline = time.monotonic() + 10
+            while alive(step) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(step), f"{name}: the step outlived the check")
+
+    def loop_wait(self, stage1, cross):
+        script = f"""set -euo pipefail
+tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
+{block("check-cleanup")}
+( echo stage1-log; exit {stage1} ) > "$tmp/stage1.log" 2>&1 &
+stage1_run=$!
+( echo cross-log; exit {cross} ) > "$tmp/cross.log" 2>&1 &
+cross_run=$!
+{block("loop-wait")}
+echo reached
+"""
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+
+    def test_a_failed_loop_run_fails_the_check_after_both_logs(self):
+        for stage1, cross, named in ((1, 0, "stage 1"), (0, 1, "cross"), (1, 1, "stage 1 cross")):
+            r = self.loop_wait(stage1, cross)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn(named, r.stderr)
+            self.assertIn("stage1-log", r.stdout)
+            self.assertIn("cross-log", r.stdout)
+            self.assertNotIn("reached", r.stdout)
+
+    def test_passing_loop_runs_go_on(self):
+        r = self.loop_wait(0, 0)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("reached", r.stdout)
 
     def test_a_run_that_already_finished_still_lets_the_directory_go(self):
         r, tmp = self.check(f'echo done > "{self.dir}/pid"')

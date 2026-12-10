@@ -32,17 +32,24 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ "$full" = 0 ] || export LOOP_TESTS=all
 cd "$ROOT"
 tmp=$(mktemp -d)
-# The site's rehearsal run goes in the background (below); a check that stops early stops it and everything it started
-# (loop.sh runs each step under GNU timeout, which puts the step in a process group of its own, so the whole tree is
-# signalled, parents first so nothing new starts), waits for it, then removes $tmp. Best effort: the check's own exit
-# status stands. (check-cleanup: begin)
+# The site's rehearsal run and --full's stage 1 and cross stage runs go in the background (below); a check that stops
+# early stops them and everything they started (loop.sh runs each step under GNU timeout, which puts the step in a
+# process group of its own, so the whole tree is signalled; each process is stopped before its children are listed, so
+# nothing new starts), waits for them, then removes $tmp. Best effort: the check's own exit status stands.
+# (check-cleanup: begin)
 site_run=""
-tree() { local c; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
+loop_runs=""
+tree() { local c; kill -STOP "$1" 2> /dev/null || true; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
 stop_site_run() {
-  [ -n "$site_run" ] || return 0
-  # shellcheck disable=SC2046 # one pid per word
-  kill -TERM $(tree "$site_run") 2> /dev/null || true
-  wait "$site_run" 2> /dev/null || true
+  local run pids
+  for run in $site_run $loop_runs; do
+    pids=$(tree "$run")
+    # shellcheck disable=SC2086 # one pid per word
+    kill -TERM $pids 2> /dev/null || true
+    # shellcheck disable=SC2086
+    kill -CONT $pids 2> /dev/null || true
+    wait "$run" 2> /dev/null || true
+  done
 }
 trap 'stop_site_run; rm -rf "$tmp"' EXIT
 # (check-cleanup: end)
@@ -217,22 +224,42 @@ for s in steps/*.setup.sh; do
   bash "$s"
 done
 
+# Stage 1 and the cross stage mostly wait on answer windows (07-ask, 13-ask-across: about 130 s each), so they run beside
+# the step tests; the tests get two fewer workers than the machine (or the gate's share) so the runs' deadlines hold.
+step "loop (loop.yml): stage 1 and the cross stage (step 13) on the rehearsal population, started beside the step tests"
+run="$tmp/loop/$day-rehearsal"
+cross="$tmp/loop/cross/$day-rehearsal"
+(
+  ./loop.sh --stage 1 --population rehearsal --strict --out "$run" | tee "$tmp/loop-summary.txt"
+) < /dev/null > "$tmp/stage1.log" 2>&1 &
+stage1_run=$!
+(
+  ./loop.sh --stage cross --ecosystem cross --population rehearsal --strict --out "$cross" | tee "$tmp/loop-summary-cross.txt"
+  python3 -B scripts/check_cross_run.py "$cross"
+) < /dev/null > "$tmp/cross.log" 2>&1 &
+cross_run=$!
+loop_runs="$stage1_run $cross_run"
+
 step "loop (loop.yml): step tests with the pinned tools"
 # The module list is read from loop.yml's own step, so the two cannot drift.
 modules=$(awk '/^ *run: python3 -B scripts\/unittest_parallel\.py modules tests\.test_step01_seal / { sub(/^ *run: python3 -B scripts\/unittest_parallel\.py modules /, ""); print; exit }' \
   .github/workflows/loop.yml)
 [ -n "$modules" ] || { echo "check: could not read the step-test modules from loop.yml" >&2; exit 1; }
+cpus=${ASG_GATE_CPUS:-$(python3 -c 'import os; print(os.cpu_count() or 1)')}
 # shellcheck disable=SC2086 # one word per module
-LOOP_REQUIRE_TOOLS=1 python3 -B scripts/unittest_parallel.py modules $modules
+LOOP_TEST_JOBS=${LOOP_TEST_JOBS:-$((cpus > 2 ? cpus - 2 : 1))} \
+  LOOP_REQUIRE_TOOLS=1 python3 -B scripts/unittest_parallel.py modules $modules
 
-step "loop (loop.yml): stage 1 on the rehearsal population"
-run="$tmp/loop/$day-rehearsal"
-./loop.sh --stage 1 --population rehearsal --strict --out "$run" | tee "$tmp/loop-summary.txt"
-
-step "loop (loop.yml): the cross stage (step 13) on the rehearsal population"
-cross="$tmp/loop/cross/$day-rehearsal"
-./loop.sh --stage cross --ecosystem cross --population rehearsal --strict --out "$cross" | tee "$tmp/loop-summary-cross.txt"
-python3 -B scripts/check_cross_run.py "$cross"
+step "loop (loop.yml): stage 1 and the cross stage (step 13), started before the step tests"
+# (loop-wait: begin)
+failed=""
+wait "$stage1_run" || failed="stage 1"
+cat "$tmp/stage1.log"
+wait "$cross_run" || failed="$failed cross"
+cat "$tmp/cross.log"
+loop_runs=""
+[ -z "$failed" ] || { echo "check: the loop run failed:$failed" >&2; exit 1; }
+# (loop-wait: end)
 
 step "loop (loop.yml): steps 10 and 11 on the rehearsal population"
 steps/10-judge --population population/rehearsal --out "$run/10-judge"
