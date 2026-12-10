@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 import base64
 import contextlib
+import datetime as dt
 import io
 import json
 import os
@@ -51,6 +52,8 @@ class FakeConsole:
     def __init__(self, behaviour, announced, delay=1.0, signing=REPORTER["key_id"]):
         self.behaviour, self.announced, self.delay, self.signing = behaviour, announced, delay, signing
         self.asked = []
+        # node_id -> the base64 `sent` its replies carry when asked with include_sent (a plugin with capsules-plugin#497).
+        self.sent = {}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -89,7 +92,15 @@ class FakeConsole:
                     return
                 if what == "absence":
                     return self.reply(502, (FIXTURES / "absence.txt").read_bytes())
-                self.reply(200, (FIXTURES / f"{what}.json").read_bytes())
+                what, _, reason = what.partition(":")  # "refusal:capacity_exceeded": that refusal reason
+                payload = (FIXTURES / f"{what}.json").read_bytes()
+                if reason:
+                    reply = json.loads(payload)
+                    reply["answer"]["reason"] = reply["verification"]["reason"] = reason
+                    payload = json.dumps(reply).encode()
+                if body.get("include_sent") and body["peer_id"] in fake.sent:
+                    payload = json.dumps(dict(json.loads(payload), sent=fake.sent[body["peer_id"]])).encode()
+                self.reply(200, payload)
 
         self.server = LocalHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -125,6 +136,28 @@ def private_key(data, mode=0o600):
     path.write_text("not read\n")
     path.chmod(mode)
     return path
+
+
+def sent_bytes(deadline, signed=True):
+    """A reply's `sent`: base64 of a request with this deadline, as the plugin signs it."""
+    request = {"deadline": deadline, "nonce": "n"}
+    if signed:
+        request["requester_auth"] = {"key_id": "k", "sig": "s"}
+    return base64.b64encode(json.dumps(request).encode()).decode()
+
+
+class Clock:
+    """A fake clock: sleep() moves it, and records how long was asked."""
+
+    def __init__(self, start):
+        self.at, self.slept = dt.datetime.fromisoformat(start).replace(tzinfo=dt.timezone.utc), []
+
+    def now(self):
+        return self.at
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.at += dt.timedelta(seconds=seconds)
 
 
 class ReporterTest(unittest.TestCase):
@@ -324,7 +357,153 @@ class ReporterTest(unittest.TestCase):
                              sorted(json.dumps(q, sort_keys=True) for q in
                                     (daily_report.QUESTIONS["checkpoints"], daily_report.FIRST_ASKS["history_card"])))
             for body in asked:
-                self.assertEqual(set(body), {"peer_id", "request"})  # never verify: false
+                self.assertEqual(set(body), {"peer_id", "request", "include_sent"})  # never verify: false
+
+    def run_at(self, clock, cmd, *extra):
+        argv = ["daily_report.py", cmd, "--date", "2026-10-28", "--console", self.console.url, "--nodes", str(self.nodes),
+                "--out", str(self.out), "--reporter", str(self.reporter), "--timeout", "0.5", *extra]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return daily_report.main(argv, now=clock.now, sleep=clock.sleep)
+
+    def check_at(self, at):
+        return check_reports.check(self.out, now=dt.datetime.fromisoformat(at).replace(tzinfo=dt.timezone.utc))[0]
+
+    def one_sender(self, sent):
+        self.list_nodes(entry(node_id(1), key_id(1)))
+        self.console = FakeConsole({node_id(1): {"checkpoints": "verified", "history_card": "verified_history_card"}},
+                                   {node_id(1): key_id(1)})
+        if sent is not None:
+            self.console.sent[node_id(1)] = sent
+        return self.out / "2026-10-28" / node_id(1)
+
+    def test_the_run_finishes_only_after_the_sent_deadline(self):
+        d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
+        clock = Clock("2026-10-28T00:00:00")
+        self.assertEqual(self.run_at(clock, "run"), 0)
+        self.assertEqual(clock.slept, [361])
+        self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True, True])
+        run = json.loads((d.parent / "RUN.json").read_text())
+        self.assertEqual(run["finished"], "2026-10-28T00:06:01Z")
+        # The reply is the bytes received, `sent` included.
+        self.assertEqual(json.loads((d / "checkpoints.response.json").read_bytes())["sent"], self.console.sent[node_id(1)])
+        self.assertTrue([e for e in self.check_at("2026-10-28T00:06:00") if "not publishable yet" in e])
+        self.assertEqual(self.check_at("2026-10-28T00:06:01"), [])
+
+    def test_a_deadline_already_past_is_not_waited_for(self):
+        self.one_sender(sent_bytes("2026-10-27T23:50:00Z"))
+        clock = Clock("2026-10-28T00:00:00")
+        self.assertEqual(self.run_at(clock, "run"), 0)
+        self.assertEqual(clock.slept, [])
+        self.assertEqual(self.check_at("2026-10-28T00:00:00"), [])
+
+    def test_a_reply_without_sent_or_an_unsigned_one_is_published_at_once(self):
+        for sent in (None, sent_bytes("2026-10-28T00:02:00Z", signed=False)):
+            with self.subTest(sent=sent):
+                self.one_sender(sent)
+                clock = Clock("2026-10-28T00:00:00")
+                self.assertEqual(self.run_at(clock, "run"), 0)
+                self.assertEqual(clock.slept, [])
+                self.assertEqual(self.check_at("2026-10-28T00:00:00"), [])
+                self.console.close()
+                shutil.rmtree(self.out)
+
+    def test_a_sent_whose_deadline_cannot_be_read_is_held_for_a_while_not_forever(self):
+        for sent in ("not base64!", base64.b64encode(b"[]").decode()):
+            with self.subTest(sent=sent):
+                self.one_sender(sent)
+                clock = Clock("2026-10-28T00:00:00")
+                self.assertEqual(self.run_at(clock, "run"), 0)
+                self.assertEqual(clock.slept, [check_reports.SENT_UNREAD_LIVE_S + 1])
+                self.assertEqual(self.check_at("2026-10-28T00:10:01"), [])
+                self.console.close()
+                shutil.rmtree(self.out)
+
+    def test_a_clock_set_back_during_the_wait_is_waited_out(self):
+        self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
+        clock = Clock("2026-10-28T00:00:00")
+        steps = iter([60])  # the first sleep ends with the clock 60 s behind where it should be
+
+        def sleep(seconds):
+            clock.sleep(seconds)
+            clock.at -= dt.timedelta(seconds=next(steps, 0))
+
+        argv = ["daily_report.py", "run", "--date", "2026-10-28", "--console", self.console.url, "--nodes",
+                str(self.nodes), "--out", str(self.out), "--reporter", str(self.reporter), "--timeout", "0.5"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(daily_report.main(argv, now=clock.now, sleep=sleep), 0)
+        self.assertEqual(clock.slept, [361, 60])
+
+    def test_ask_with_nothing_to_ask_waits_for_a_kept_first_ask_an_earlier_one_left(self):
+        d = self.one_sender(sent_bytes("2026-10-27T23:50:00Z"))
+        self.console.behaviour[node_id(1)]["history_card_2"] = "refusal_derivation_unsupported"
+        clock = Clock("2026-10-28T00:00:00")
+        self.assertEqual(self.run_at(clock, "run"), 0)
+        # As an `ask` stopped during its wait leaves it: only the kept first ask holds a `sent` that is still live.
+        (a,) = (d / "attempts").iterdir()
+        for path in (a / "history_card.first-ask.json", d / "history_card.first-ask.json"):
+            kept = json.loads(path.read_text())
+            kept["reply"]["sent"] = sent_bytes("2026-10-28T00:02:00Z")
+            path.write_text(json.dumps(kept))
+        self.assertTrue([e for e in self.check_at("2026-10-28T00:00:00") if "not publishable yet" in e])
+        self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
+        self.assertEqual(clock.slept, [361])
+        self.assertEqual(self.check_at("2026-10-28T00:06:01"), [])
+
+    def test_ask_requests_sent_and_waits_for_its_deadline(self):
+        self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
+        self.console.behaviour[node_id(1)]["history_card"] = "absence"
+        clock = Clock("2026-10-28T00:00:00")
+        self.assertEqual(self.run_at(clock, "run"), 0)
+        self.console.behaviour[node_id(1)]["history_card"] = "verified_history_card"
+        del self.console.asked[:]
+        clock.at, clock.slept = dt.datetime(2026, 10, 28, 1, tzinfo=dt.timezone.utc), []
+        self.console.sent[node_id(1)] = sent_bytes("2026-10-28T01:02:00Z")
+        self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
+        self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True])
+        self.assertEqual(clock.slept, [361])
+
+    def test_a_request_asking_for_sent_never_waits_longer_than_the_transit_allowance(self):
+        self.one_sender(None)
+        self.console.behaviour[node_id(1)]["history_card"] = "absence"
+        waits, real = [], daily_report.http
+
+        def http(method, url, body, timeout):
+            if body is not None:
+                waits.append(timeout)
+            return real(method, url, body, timeout)
+
+        with mock.patch.object(daily_report, "http", http):
+            for cmd, at, extra in (("run", "00:00:00", ()), ("ask", "01:00:00", ("--absent",))):
+                self.assertEqual(self.run_at(Clock(f"2026-10-28T{at}"), cmd, *extra, "--timeout", "120"), 0)
+        self.assertEqual(set(waits), {check_reports.SENT_TRANSIT_S})
+
+    def test_the_rehearsal_and_on_demand_sets_do_not_ask_for_sent(self):
+        self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
+        for kind, date in (("rehearsal", "2026-10-28T0000Z"), ("ondemand", "2026-10-28T000000Z")):
+            del self.console.asked[:]
+            clock = Clock("2026-10-28T00:00:00")
+            self.assertEqual(self.run_at(clock, "run", "--set", kind, "--date", date), 0)
+            self.assertTrue(self.console.asked)
+            self.assertFalse([b for _, b in self.console.asked if "include_sent" in b])
+
+    def test_a_refusal_given_before_the_nonce_is_kept_is_saved_without_its_sent(self):
+        for reason in daily_report.UNKEPT_NONCE_REFUSALS:
+            with self.subTest(reason=reason):
+                d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
+                self.console.behaviour[node_id(1)] = {"checkpoints": f"refusal:{reason}",
+                                                      "history_card": f"refusal:{reason}"}
+                clock = Clock("2026-10-28T00:00:00")
+                self.assertEqual(self.run_at(clock, "run"), 0)
+                self.assertEqual(clock.slept, [])
+                for path in d.glob("**/*.response.json"):
+                    reply = json.loads(path.read_bytes())
+                    self.assertNotIn("sent", reply)
+                    self.assertEqual(reply["answer"]["reason"], reason)
+                self.assertIn(f"refusal reason={reason}", (d / "checkpoints.verification").read_text())
+                self.assertEqual(self.check_at("2026-10-28T00:00:00"), [])
+                self.console.close()
+                shutil.rmtree(self.out)
 
     def test_no_score_no_ranking_no_aggregate(self):
         self.every_outcome()

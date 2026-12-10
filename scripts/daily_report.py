@@ -15,7 +15,10 @@ Usage:
 `run` asks each node in nodes/ `checkpoints` and `history_card/2` over the mesh
 evidence request, through the reporter node's own capsules plugin
 (POST <console>/api/plugins/capsules/tools/mesh_evidence_request), and writes
-what came back under <out>/<date>/<node_id>/. It asks those two and nothing else,
+what came back under <out>/<date>/<node_id>/. The daily run and `ask` also request `sent`, the signed request octets
+(loop#589), and finish only once every such request's deadline, plus a clock
+skew and transit allowance (check_reports.py), has passed, so nothing published can be
+replayed. It asks those two and nothing else,
 except that a node whose plugin refuses `history_card/2` as `derivation_unsupported`
 (one without capsules-plugin#302) is asked `history_card/1` instead; the files keep
 the request and answer that counted.
@@ -34,7 +37,9 @@ The day, as the run settles it after its last attempt, per question Q
 (`checkpoints`, `history_card`):
   Q.request.json     the request map handed to the plugin
   Q.response.json    the plugin's reply, the exact bytes received: the node's
-                     answer (artifact or signed refusal) beside its verification
+                     answer (artifact or signed refusal) beside its verification.
+                     A refusal in UNKEPT_NONCE_REFUSALS is saved without
+                     its `sent`, re-serialised
   Q.absence.txt      instead of a response, when nothing came back: each
                      attempt's time and why
   Q.verification     one line: verified | no_checkpoint_yet | refusal |
@@ -112,6 +117,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_nodes  # noqa: E402
+import check_reports  # noqa: E402
 import resolve_deps  # noqa: E402
 import report_layout as layout  # noqa: E402
 import reporter_key  # noqa: E402
@@ -168,6 +174,11 @@ UNSUPPORTED_PREFIX = "refusal reason=derivation_unsupported"
 # The kept /2 ask a plugin without #302 refused (a history_card attempt answered by /1 may hold it): {stem}.first-ask.json.
 FIRST_ASK_FILE = "first-ask.json"
 TOOL_ROUTE = "/api/plugins/capsules/tools/mesh_evidence_request"
+# Refusals a responder gives before it keeps the request's nonce, that it could get past on a later replay (a clock
+# behind ours refuses as outside the window, a busy node has no room): their `sent` is never saved. To an
+# evidence-interop/0 ask, as these are, a busy node says policy_declined, which a node also says for its own policy.
+UNKEPT_NONCE_REFUSALS = ("not_authorized", "capacity_exceeded", "policy_declined",
+                         "request_unauthenticated")  # evidence-interop/1's not_authorized
 PEER_KEY_ROUTE = "/api/plugins/capsules/http/peer-key"
 # The plugin's own ledger route; its node_pub_key_pem is the key the running
 # plugin signs with, so the console the reporter talks to is bound to reporter.json.
@@ -267,17 +278,31 @@ def verification_line(status, body, error, announced, listed, timed_out=False):
     return f"not_evidence why={quote('unknown verification state ' + str(state))} {key}"
 
 
+def drop_replayable_sent(body):
+    """The reply's bytes without `sent` where its answer refused before keeping the nonce, else as received."""
+    try:
+        reply = json.loads(body)
+        if reply["answer"]["reason"] not in UNKEPT_NONCE_REFUSALS or "sent" not in reply:
+            return body
+    except (ValueError, KeyError, TypeError):
+        return body
+    del reply["sent"]
+    return json.dumps(reply).encode()
+
+
 def write_new(path, data):
     """Write a file that must not exist yet: a report is never rewritten."""
     with open(path, "xb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
 
 
-def ask_attempt(console, entry, node_dir, stems, at, by, timeout, left=None):
+def ask_attempt(console, entry, node_dir, stems, at, by, timeout, left=None, include_sent=False):
     """Ask one node the given questions once; write the attempt. Returns {stem: line}.
 
     `left`, when given, says how many seconds the run has left: no request
     waits longer than that, nor less than 1 s unless `timeout` is shorter.
+    `include_sent` asks the plugin for the request octets it sent; the caller
+    must then not publish before wait_out_sent.
     """
     if left is not None:
         cap = timeout
@@ -302,12 +327,16 @@ def ask_attempt(console, entry, node_dir, stems, at, by, timeout, left=None):
     except (OSError, ValueError) as e:
         if not (d / "peer-key.json").exists():
             write_new(d / "peer-key.json", json.dumps({"error": str(e)}) + "\n")
+    extra = {"include_sent": True} if include_sent else {}
+
     def ask_once(request):
         """(status, body, error, timed_out, line) of one request to the node."""
         status, body, error, timed_out = None, b"", None, False
         wait = timeout()
         try:
-            status, body = http("POST", console + TOOL_ROUTE, {"peer_id": node_id, "request": request}, wait)
+            status, body = http("POST", console + TOOL_ROUTE, {"peer_id": node_id, "request": request, **extra}, wait)
+            if include_sent:
+                body = drop_replayable_sent(body)
         except OSError as e:
             timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
             if timed_out:
@@ -342,6 +371,14 @@ def ask_attempt(console, entry, node_dir, stems, at, by, timeout, left=None):
         lines[stem] = line
         write_new(d / f"{stem}.verification", lines[stem] + "\n")
     return lines
+
+
+def wait_out_sent(day_dir, now, sleep):
+    """Wait until no `sent` in the day can be replayed (check_reports.py refuses the day until then)."""
+    until = check_reports.sent_expiry(day_dir)
+    while until is not None and (left := (until - now()).total_seconds()) >= 0:  # again if the clock was set back
+        print(f"waiting {left + 1:.0f}s until the sent requests can no longer be replayed")
+        sleep(left + 1)
 
 
 def settle(node_dir):
@@ -533,6 +570,8 @@ def run(args, now, sleep):
     errs, _ = check_nodes.check_dir(Path(args.nodes))
     if errs:
         raise ValueError("the commitment list does not check:\n  " + "\n  ".join(errs))
+    if args.set == "daily":
+        timeout = min(timeout, check_reports.SENT_TRANSIT_S)  # `sent` is asked: the wait allows for no longer
     day_dir = out / name
     if (day_dir / "RUN.json").exists():
         raise ValueError(f"{day_dir} already holds a run")
@@ -581,11 +620,13 @@ def run(args, now, sleep):
         for entry in entries:
             if owed[entry["node_id"]]:
                 ask_attempt(via.get(entry["node_id"], console), entry, day_dir / entry["node_id"],
-                            owed[entry["node_id"]], now(), f"by=run pass={n}", timeout, time_left)
+                            owed[entry["node_id"]], now(), f"by=run pass={n}", timeout, time_left,
+                            include_sent=args.set == "daily")
     lines = {}
     for entry in entries:
         lines[entry["node_id"]] = settle(day_dir / entry["node_id"])
         print(f"{entry['node_id']}: {lines[entry['node_id']]}")
+    wait_out_sent(day_dir, now, sleep)  # before RUN.json: a finished day is publishable
     record = {
         "date": name,
         "reporter": {"node_id": reporter["node_id"], "key_id": reporter["key_id"]},
@@ -627,7 +668,7 @@ def run(args, now, sleep):
     return 0
 
 
-def ask(args, now):
+def ask(args, now, sleep):
     """Ask again, after the day's run: one node, or every node still owed an answer today."""
     today = dt.date.fromisoformat(args.date) if args.date else now().date()
     day_dir = Path(args.out) / today.isoformat()
@@ -658,10 +699,11 @@ def ask(args, now):
             print(f"{node_id}: answered every question today; nothing to ask")
             continue
         lines = ask_attempt(via.get(node_id, console), listed[node_id], day_dir / node_id, stems, now(), "by=ask",
-                            args.timeout)
+                            min(args.timeout, check_reports.SENT_TRANSIT_S), include_sent=True)
         asked_in = layout.attempts(day_dir / node_id)[-1]
         print(f"{node_id}: " + "; ".join(
             f"{asked_name(s, json.loads((asked_in / f'{s}.request.json').read_text()))}: {l}" for s, l in lines.items()))
+    wait_out_sent(day_dir, now, sleep)  # the whole day: an earlier ask may have stopped before its wait ended
     return 0
 
 
@@ -730,7 +772,7 @@ def main(argv, now=utc_now, sleep=time.sleep):
     try:
         if args.cmd == "run":
             return run(args, now, sleep)
-        return ask(args, now) if args.cmd == "ask" else prove(args)
+        return ask(args, now, sleep) if args.cmd == "ask" else prove(args)
     except ReporterDown as e:
         day = args.date or period.name(period.of(now()))
         d = Path(args.out) / day

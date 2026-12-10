@@ -23,9 +23,13 @@ a slot. With --set ondemand, the on-demand set, runs made by hand: every entry
 is a run <YYYY-MM-DD>T<HHMMSS>Z, its RUN.json says "set": "ondemand", and there
 is no continuity, so --through checks nothing between runs (a run is never
 missing). A RUN.json that says "set": "ondemand" is refused in the other sets.
+A day is also refused while a reply's `sent` (the signed request octets,
+loop#589) could still be replayed: its request's deadline, plus the allowance
+SENT_LIVE_PAST_DEADLINE_S, has not passed.
 Standard library only. Exit 0 = clean, 1 = refused.
 """
-import datetime as dt  # noqa: F401  (tests build --through dates from it)
+import base64
+import datetime as dt
 import json
 import re
 import sys
@@ -64,6 +68,15 @@ def check_answer(where, d, stem, states):
     return errs
 
 
+# How long after its attempt a `sent` whose deadline cannot be read counts as live: past the 300 s a responder lets a
+# deadline be ahead of it (capsules requester_auth MAX_WINDOW_SECS) plus the attempt's own request timeouts.
+SENT_UNREAD_LIVE_S = 600
+# How long past its deadline a `sent` stays live. A responder judges the deadline by its own clock: one that accepted the
+# request is at most 180 s behind us (it takes a deadline at most 300 s ahead and the plugin sets 120 s; capsules
+# requester_auth MAX_WINDOW_SECS, ASKER_DEADLINE_SECS), plus the transit time, at most a request timeout (60 s). A
+# refusal given before the nonce is kept carries no `sent` in a report (daily_report.UNKEPT_NONCE_REFUSALS).
+SENT_TRANSIT_S = 60  # the reporter waits no longer than this for a reply it asks `sent` of
+SENT_LIVE_PAST_DEADLINE_S = 180 + SENT_TRANSIT_S
 FIRST_ASK = "first-ask.json"
 # From this day on, a settled history_card/1 request means the reporter asked /2 first and was refused: the signed refusal
 # must be kept beside it. Earlier days asked /1 only. loop#460 merged 2026-11-19T01:15:23Z, but that day's run had already
@@ -212,7 +225,45 @@ def check_run_deps(day, run):
     return errs
 
 
-def check_day(day_dir, period=layout.Daily):
+def sent_live_until(sent, asked_at):
+    """Until when the request `sent` (base64) could be replayed: its own deadline plus the allowance, or None for
+    an unsigned one."""
+    unread = asked_at + dt.timedelta(seconds=SENT_UNREAD_LIVE_S)
+    try:
+        request = json.loads(base64.b64decode(sent, validate=True))
+        if not isinstance(request, dict):
+            return unread
+        if "requester_auth" not in request:
+            return None
+        deadline = dt.datetime.fromisoformat(request["deadline"].replace("Z", "+00:00"))
+        return deadline + dt.timedelta(seconds=SENT_LIVE_PAST_DEADLINE_S) if deadline.tzinfo else unread
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return unread
+
+
+def sent_expiry(day_dir):
+    """The latest time any `sent` in the day's attempts is still live until, or None. Only attempts are read: every
+    settled reply is a byte copy of one."""
+    latest = None
+    for node_dir in (p for p in day_dir.iterdir() if p.is_dir()):
+        for a in layout.attempts(node_dir):
+            asked_at = dt.datetime.strptime(a.name, "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+            for stem in STEMS:
+                for name, keys in ((f"{stem}.response.json", ()), (f"{stem}.{FIRST_ASK}", ("reply",))):
+                    try:
+                        reply = json.loads((a / name).read_bytes())
+                        for k in keys:
+                            reply = reply[k]
+                        sent = reply["sent"]
+                    except (OSError, ValueError, KeyError, TypeError):
+                        continue
+                    until = sent_live_until(sent, asked_at)
+                    if until is not None and (latest is None or until > latest):
+                        latest = until
+    return latest
+
+
+def check_day(day_dir, period=layout.Daily, now=None):
     day = day_dir.name
     names = {p.name for p in day_dir.iterdir()}
     if "MISSED" in names:
@@ -238,6 +289,9 @@ def check_day(day_dir, period=layout.Daily):
         errs += check_run_deps(day, run)
     except (ValueError, KeyError, TypeError) as e:
         return [f"{day}: RUN.json unreadable ({e})"]
+    until = sent_expiry(day_dir)
+    if until is not None and until >= (now or dt.datetime.now(dt.timezone.utc)):
+        errs.append(f"{day}: a reply's sent request is live until {layout.iso(until.astimezone(dt.timezone.utc))}: not publishable yet")
     if "README.md" not in names:
         errs.append(f"{day}: missing README.md")
     nodes = {n for n in names if n not in DAY_FILES}
@@ -258,7 +312,7 @@ def deployed(reporter):
     return isinstance(key, str) and HEX64.fullmatch(key) is not None and key != "0" * 64
 
 
-def check(root, through=None, reporter=None, period=layout.Daily):
+def check(root, through=None, reporter=None, period=layout.Daily, now=None):
     errs = []
     days = []
     form = {"daily": "<YYYY-MM-DD>", "rehearsal": "<YYYY-MM-DD>T<HHMM>Z 10-minute slot",
@@ -270,7 +324,7 @@ def check(root, through=None, reporter=None, period=layout.Daily):
             errs.append(f"{p.name}: not a {form} directory")
             continue
         days.append(p.name)
-        errs += check_day(p, period)
+        errs += check_day(p, period, now)
     if not days and through is not None and reporter is not None and deployed(reporter):
         errs.append(f"{reporter} names a reporter key, but {root} holds no report")
     if days and through is not None and period.continuous:
