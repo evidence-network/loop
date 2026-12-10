@@ -473,7 +473,7 @@ class ReporterTest(unittest.TestCase):
             self.assertFalse([b for _, b in self.console.asked if "include_sent" in b])
 
     def test_a_refusal_given_before_the_nonce_is_kept_is_saved_without_its_sent(self):
-        for reason in ("not_authorized", "capacity_exceeded"):
+        for reason in ("not_authorized", "capacity_exceeded", "policy_declined"):
             with self.subTest(reason=reason):
                 d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
                 self.console.behaviour[node_id(1)] = {"checkpoints": f"refusal:{reason}",

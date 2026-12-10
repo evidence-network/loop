@@ -38,8 +38,8 @@ The day, as the run settles it after its last attempt, per question Q
   Q.request.json     the request map handed to the plugin
   Q.response.json    the plugin's reply, the exact bytes received: the node's
                      answer (artifact or signed refusal) beside its verification.
-                     A not_authorized or capacity_exceeded refusal is saved
-                     without its `sent`, re-serialised
+                     A refusal in UNKEPT_NONCE_REFUSALS is saved without
+                     its `sent`, re-serialised
   Q.absence.txt      instead of a response, when nothing came back: each
                      attempt's time and why
   Q.verification     one line: verified | no_checkpoint_yet | refusal |
@@ -175,8 +175,9 @@ UNSUPPORTED_PREFIX = "refusal reason=derivation_unsupported"
 FIRST_ASK_FILE = "first-ask.json"
 TOOL_ROUTE = "/api/plugins/capsules/tools/mesh_evidence_request"
 # Refusals a responder gives before it keeps the request's nonce, that it could get past on a later replay (a clock
-# behind ours refuses as outside the window, a busy node has no room): their `sent` is never saved.
-UNKEPT_NONCE_REFUSALS = ("not_authorized", "capacity_exceeded")
+# behind ours refuses as outside the window, a busy node has no room): their `sent` is never saved. To an
+# evidence-interop/0 ask, as these are, a busy node says policy_declined, which a node also says for its own policy.
+UNKEPT_NONCE_REFUSALS = ("not_authorized", "capacity_exceeded", "policy_declined")
 PEER_KEY_ROUTE = "/api/plugins/capsules/http/peer-key"
 # The plugin's own ledger route; its node_pub_key_pem is the key the running
 # plugin signs with, so the console the reporter talks to is bound to reporter.json.
