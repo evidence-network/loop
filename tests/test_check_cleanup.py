@@ -3,6 +3,7 @@ and removes its temporary directory, keeping the check's own exit status (eviden
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -36,7 +37,7 @@ class CleanupTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def check(self, background, extra=""):
-        """A check that starts BACKGROUND as the site run, then fails with status 3."""
+        """A check that starts BACKGROUND as a run, then fails with status 3."""
         script = f"""set -euo pipefail
 tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
 echo "$tmp" > "{self.dir}/tmpdir"
@@ -62,34 +63,47 @@ exit 3
         self.assertFalse(alive(step), "the step outlived the check")
         self.assertFalse(tmp.exists())
 
-    def test_the_loop_runs_are_stopped_with_the_site_run(self):
-        script = f"""set -euo pipefail
-tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
-{block("check-cleanup")}
-( timeout 60 bash -c 'echo $$ > "{self.dir}/pid1"; exec sleep 60' ) < /dev/null > /dev/null 2>&1 &
-a=$!
-( timeout 60 bash -c 'echo $$ > "{self.dir}/pid2"; exec sleep 60'; true ) < /dev/null > /dev/null 2>&1 &
-loop_runs="$a $!"
-for _ in $(seq 100); do [ -s "{self.dir}/pid1" ] && [ -s "{self.dir}/pid2" ] && break; sleep 0.05; done
-exit 3
-"""
-        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-        self.assertEqual(r.returncode, 3, r.stderr)
-        for name in ("pid1", "pid2"):
+    def steps_dead(self, *names):
+        for name in names:
             step = int((self.dir / name).read_text())
             deadline = time.monotonic() + 10
             while alive(step) and time.monotonic() < deadline:
                 time.sleep(0.1)
             self.assertFalse(alive(step), f"{name}: the step outlived the check")
 
-    def test_a_pid_that_is_not_a_running_job_is_left_alone(self):
-        # a finished run's pid can be reused by an unrelated process
-        other = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL)
-        self.addCleanup(other.wait)
-        self.addCleanup(other.kill)
-        r, _ = self.check(f'echo done > "{self.dir}/pid"', extra=f"loop_runs={other.pid}")
+    def runs_script(self, then):
+        """A check with two runs started as check.sh starts them, each a step under timeout, then THEN."""
+        return f"""set -euo pipefail
+tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
+{block("check-cleanup")}
+one() {{ timeout 60 bash -c 'echo $$ > "{self.dir}/pid1"; exec sleep 60' | cat; }}
+two() {{ timeout 60 bash -c 'echo $$ > "{self.dir}/pid2"; exec sleep 60'; true; }}
+start_run one "$tmp/one.log"
+start_run two "$tmp/two.log"
+for _ in $(seq 100); do [ -s "{self.dir}/pid1" ] && [ -s "{self.dir}/pid2" ] && break; sleep 0.05; done
+{then}
+"""
+
+    def test_every_run_is_stopped(self):
+        r = subprocess.run(["bash", "-c", self.runs_script("exit 3")], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 3, r.stderr)
-        self.assertTrue(alive(other.pid), "the check signalled a process it did not start")
+        self.steps_dead("pid1", "pid2")
+
+    def test_a_signal_to_the_checks_process_group_leaves_no_step(self):
+        # asg-gate sends SIGTERM to the check's whole group (evidence-network/loop#590)
+        p = subprocess.Popen(["bash", "-c", self.runs_script(f'touch "{self.dir}/ready"; sleep 60')],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        deadline = time.monotonic() + 30
+        while not (self.dir / "ready").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(timeout=30)
+        self.steps_dead("pid1", "pid2")
+        self.assertEqual(list(self.dir.glob("tmp.*")), [])
 
     def test_the_loop_runs_temporary_directory_goes_too(self):
         kept = self.dir / "loop-tmp"

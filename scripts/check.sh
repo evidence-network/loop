@@ -33,20 +33,21 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ "$full" = 0 ] || export LOOP_TESTS=all
 cd "$ROOT"
 tmp=$(mktemp -d)
-# The site's rehearsal run and --full's stage 1 and cross stage runs go in the background (below); a check that stops
-# early stops them and everything they started (loop.sh runs each step under GNU timeout, which puts the step in a
-# process group of its own, so the whole tree is signalled; each process is stopped before its children are listed, so
-# nothing new starts), waits for them, then removes $tmp. Best effort: the check's own exit status stands.
+# The site's rehearsal run and --full's stage 1 and cross stage runs go in the background (below), each in a process group
+# of its own, so a signal to the check's group (asg-gate's SIGTERM, Ctrl-C) reaches this shell and leaves their process
+# trees whole. A check that stops early stops them and everything they started (loop.sh runs each step under GNU
+# timeout, which puts the step in yet another group, so the whole tree is signalled; each process is stopped before its
+# children are listed, so nothing new starts), waits for them, then removes $tmp. Best effort: the check's own exit
+# status stands.
 # (check-cleanup: begin)
-site_run=""
-loop_runs=""
 loop_tmp=""
+# start_run FUNCTION LOG: runs FUNCTION in the background in a process group of its own; run_pid is its pid.
+start_run() { set -m; "$1" < /dev/null > "$2" 2>&1 & run_pid=$!; set +m; }
 tree() { local c; kill -STOP "$1" 2> /dev/null || true; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
-stop_site_run() {
+# Every job of this shell that still runs is one of those runs.
+stop_runs() {
   local run pids
-  for run in $site_run $loop_runs; do
-    # only a job of this shell that still runs: a finished one's pid may belong to another process by now
-    jobs -rp | grep -qx "$run" || continue
+  for run in $(jobs -rp); do
     pids=$(tree "$run")
     # shellcheck disable=SC2086 # one pid per word
     kill -TERM $pids 2> /dev/null || true
@@ -55,7 +56,7 @@ stop_site_run() {
     wait "$run" 2> /dev/null || true
   done
 }
-trap 'stop_site_run; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
+trap 'stop_runs; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
 # (check-cleanup: end)
 step() { printf '\n== %s (at %ss)\n' "$*" "$SECONDS"; }
 # A command that must fail (`! cmd` would not stop a set -e script).
@@ -147,15 +148,16 @@ export LOOP_DEPS="$test_deps"
 # loop.sh that exits non-zero is a warning, not a failure: the site is built from whatever the run wrote.
 cp -R findings "$tmp/findings"
 resolve_real
-(
+site_job() {
   export LOOP_DEPS="$real_deps"
   for s in steps/*.setup.sh; do
     [ -e "$s" ] || continue
     bash "$s" || echo "warning: $s exited $?"
   done
   ./loop.sh --stage 1 --population rehearsal --out "$tmp/findings/$day-rehearsal" || echo "warning: loop.sh exited $?"
-) < /dev/null > "$tmp/site-run.log" 2>&1 &
-site_run=$!
+}
+start_run site_job "$tmp/site-run.log"
+site_run=$run_pid
 
 step "reports (reports.yml)"
 # The modules this change can affect (scripts/test_impact.py: what each module names and imports, against the changes
@@ -181,7 +183,6 @@ python3 -B site/build.py tests/fixtures/stats/daily --findings tests/fixtures/st
 diff -u tests/fixtures/stats/expected/index.html "$tmp/fixture-site/stats/index.html"
 echo "-- the setups and the stage 1 rehearsal run, started before the reports step (at ${SECONDS}s):"
 wait "$site_run" || { echo "check: the site's setup and rehearsal run could not complete" >&2; cat "$tmp/site-run.log" >&2; exit 1; }
-site_run=""
 cat "$tmp/site-run.log"
 python3 -B scripts/hydrate_findings.py "$tmp/findings"
 site="$tmp/_site"
@@ -236,18 +237,19 @@ cross="$tmp/loop/cross/$day-rehearsal"
 # Their temporary files go in a directory of the check's own, so a run stopped midway leaves none behind. It is short
 # on purpose: a unix socket path made under it has little room (macOS: 104 bytes).
 loop_tmp=$(mktemp -d /tmp/loop-check.XXXXXX)
-(
+stage1_job() {
   export TMPDIR="$loop_tmp"
   ./loop.sh --stage 1 --population rehearsal --strict --out "$run" | tee "$tmp/loop-summary.txt"
-) < /dev/null > "$tmp/stage1.log" 2>&1 &
-stage1_run=$!
-(
+}
+cross_job() {
   export TMPDIR="$loop_tmp"
   ./loop.sh --stage cross --ecosystem cross --population rehearsal --strict --out "$cross" | tee "$tmp/loop-summary-cross.txt"
   python3 -B scripts/check_cross_run.py "$cross"
-) < /dev/null > "$tmp/cross.log" 2>&1 &
-cross_run=$!
-loop_runs="$stage1_run $cross_run"
+}
+start_run stage1_job "$tmp/stage1.log"
+stage1_run=$run_pid
+start_run cross_job "$tmp/cross.log"
+cross_run=$run_pid
 
 step "loop (loop.yml): step tests with the pinned tools"
 # The module list is read from loop.yml's own step, so the two cannot drift.
@@ -266,7 +268,6 @@ wait "$stage1_run" || failed="stage 1"
 cat "$tmp/stage1.log"
 wait "$cross_run" || failed="$failed cross"
 cat "$tmp/cross.log"
-loop_runs=""
 [ -z "$failed" ] || { echo "check: the loop run failed:$failed" >&2; exit 1; }
 # (loop-wait: end)
 
