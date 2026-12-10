@@ -172,6 +172,12 @@ class MappingTest(unittest.TestCase):
         self.assertEqual((got["state"], got["report"]), ("NOT_CHECKED", None))
         self.assertIn("does not evaluate it as history_card/1 or history_card/2", got["not_checked"][0])
 
+    def test_a_malformed_stream_still_gives_a_result(self):
+        doc = commitment()
+        doc["history_cards"][0]["stream"] = []
+        self.path.write_text(json.dumps(doc))
+        self.assertEqual(staple_verify.verify(self.path, doc["key_id"], STUB)["state"], "NOT_CHECKED")
+
     def test_a_legacy_commitment_is_not_checked_and_marked_legacy(self):
         doc = commitment()
         doc["profile"] = "evidence-commitment/0"

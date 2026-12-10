@@ -146,10 +146,10 @@ def verify(commitment_path, node_key_id, binary_path=None):
               "capsule_cli_runs": len(by_key)}
     errors, outside = list(toplevel), set()
     # Each card is named by its own entry's derivation: cards that differ are reported under the one kind history_card/1.
-    derivations = {e.get("stream"): e.get("derivation") for e in entries}
     for staple in staples:
         props, name = staple.get("properties") or {}, staple.get("stream")
-        card = derivations.get(name) or kind
+        # compared, never hashed: a malformed stream (a list) must still give a result
+        card = next((e.get("derivation") for e in entries if e.get("stream") == name), None) or kind
         for prop in SIGNATURE_PROPERTIES + tuple(p for p in OPTIONAL_PROPERTIES if p in props):
             state = props.get(prop)
             detail = next((f for f in staple.get("findings") or [] if f.startswith(prop)), "")
