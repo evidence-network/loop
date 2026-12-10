@@ -90,9 +90,30 @@ for _ in $(seq 100); do [ -s "{self.dir}/pid1" ] && [ -s "{self.dir}/pid2" ] && 
         self.assertEqual(r.returncode, 3, r.stderr)
         self.steps_dead("pid1", "pid2")
 
+    def test_a_run_that_finishes_during_the_cleanup_is_not_signalled(self):
+        # its pid may be another process's by then: here stopping the first run ends the second
+        script = f"""set -euo pipefail
+tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
+{block("check-cleanup")}
+nap() {{ exec sleep 60; }}
+start_run nap "$tmp/one.log"; one=$run_pid
+start_run nap "$tmp/two.log"; two=$run_pid
+tree() {{ echo "$1" >> "{self.dir}/seen"; kill -KILL "$two"; sleep 0.5; echo "$1"; }}
+exit 3
+"""
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(len((self.dir / "seen").read_text().split()), 1)
+
     def test_a_signal_to_the_checks_process_group_leaves_no_step(self):
         # asg-gate sends SIGTERM to the check's whole group (evidence-network/loop#590)
-        p = subprocess.Popen(["bash", "-c", self.runs_script(f'touch "{self.dir}/ready"; sleep 60')],
+        self.signalled(signal.SIGTERM, "sleep 60")
+
+    def test_ctrl_c_while_waiting_for_a_run_leaves_no_step(self):
+        self.signalled(signal.SIGINT, 'wait "$run_pid"')
+
+    def signalled(self, signum, then):
+        p = subprocess.Popen(["bash", "-c", self.runs_script(f'touch "{self.dir}/ready"; {then}')],
                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
         self.addCleanup(p.wait)
@@ -100,7 +121,8 @@ for _ in $(seq 100); do [ -s "{self.dir}/pid1" ] && [ -s "{self.dir}/pid2" ] && 
         deadline = time.monotonic() + 30
         while not (self.dir / "ready").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        os.killpg(p.pid, signal.SIGTERM)
+        time.sleep(0.2)
+        os.killpg(p.pid, signum)
         p.wait(timeout=30)
         self.steps_dead("pid1", "pid2")
         self.assertEqual(list(self.dir.glob("tmp.*")), [])
@@ -117,10 +139,12 @@ for _ in $(seq 100); do [ -s "{self.dir}/pid1" ] && [ -s "{self.dir}/pid2" ] && 
         script = f"""set -euo pipefail
 tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
 {block("check-cleanup")}
-( echo stage1-log; exit {stage1} ) > "$tmp/stage1.log" 2>&1 &
-stage1_run=$!
-( echo cross-log; exit {cross} ) > "$tmp/cross.log" 2>&1 &
-cross_run=$!
+stage1_job() {{ echo stage1-log; exit {stage1}; }}
+cross_job() {{ echo cross-log | (cat; exit {cross}); echo cross-checked; }}
+start_run stage1_job "$tmp/stage1.log"
+stage1_run=$run_pid
+start_run cross_job "$tmp/cross.log"
+cross_run=$run_pid
 {block("loop-wait")}
 echo reached
 """
@@ -133,6 +157,7 @@ echo reached
             self.assertIn(named, r.stderr)
             self.assertIn("stage1-log", r.stdout)
             self.assertIn("cross-log", r.stdout)
+            self.assertEqual("cross-checked" in r.stdout, cross == 0)
             self.assertNotIn("reached", r.stdout)
 
     def test_passing_loop_runs_go_on(self):

@@ -48,6 +48,8 @@ tree() { local c; kill -STOP "$1" 2> /dev/null || true; echo "$1"; for c in $(pg
 stop_runs() {
   local run pids
   for run in $(jobs -rp); do
+    # asked again for each: one that finished meanwhile is skipped, its pid may be another process's by now
+    jobs -rp | grep -qx "$run" || continue
     pids=$(tree "$run")
     # shellcheck disable=SC2086 # one pid per word
     kill -TERM $pids 2> /dev/null || true
@@ -57,6 +59,8 @@ stop_runs() {
   done
 }
 trap 'stop_runs; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
+# Without this, bash waiting for a run ignores a Ctrl-C: the run is in another group and does not die of it.
+trap 'exit 130' INT
 # (check-cleanup: end)
 step() { printf '\n== %s (at %ss)\n' "$*" "$SECONDS"; }
 # A command that must fail (`! cmd` would not stop a set -e script).
