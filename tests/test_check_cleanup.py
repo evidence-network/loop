@@ -91,6 +91,14 @@ exit 3
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertTrue(alive(other.pid), "the check signalled a process it did not start")
 
+    def test_the_loop_runs_temporary_directory_goes_too(self):
+        kept = self.dir / "loop-tmp"
+        kept.mkdir()
+        r, tmp = self.check(f'echo done > "{self.dir}/pid"', extra=f'loop_tmp="{kept}"')
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertFalse(kept.exists())
+        self.assertFalse(tmp.exists())
+
     def loop_wait(self, stage1, cross):
         script = f"""set -euo pipefail
 tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")

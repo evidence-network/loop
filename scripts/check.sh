@@ -40,6 +40,7 @@ tmp=$(mktemp -d)
 # (check-cleanup: begin)
 site_run=""
 loop_runs=""
+loop_tmp=""
 tree() { local c; kill -STOP "$1" 2> /dev/null || true; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }
 stop_site_run() {
   local run pids
@@ -54,7 +55,7 @@ stop_site_run() {
     wait "$run" 2> /dev/null || true
   done
 }
-trap 'stop_site_run; rm -rf "$tmp"' EXIT
+trap 'stop_site_run; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
 # (check-cleanup: end)
 step() { printf '\n== %s (at %ss)\n' "$*" "$SECONDS"; }
 # A command that must fail (`! cmd` would not stop a set -e script).
@@ -232,11 +233,16 @@ done
 step "loop (loop.yml): stage 1 and the cross stage (step 13) on the rehearsal population, started beside the step tests"
 run="$tmp/loop/$day-rehearsal"
 cross="$tmp/loop/cross/$day-rehearsal"
+# Their temporary files go in a directory of the check's own, so a run stopped midway leaves none behind. It is short
+# on purpose: a unix socket path made under it has little room (macOS: 104 bytes).
+loop_tmp=$(mktemp -d /tmp/loop-check.XXXXXX)
 (
+  export TMPDIR="$loop_tmp"
   ./loop.sh --stage 1 --population rehearsal --strict --out "$run" | tee "$tmp/loop-summary.txt"
 ) < /dev/null > "$tmp/stage1.log" 2>&1 &
 stage1_run=$!
 (
+  export TMPDIR="$loop_tmp"
   ./loop.sh --stage cross --ecosystem cross --population rehearsal --strict --out "$cross" | tee "$tmp/loop-summary-cross.txt"
   python3 -B scripts/check_cross_run.py "$cross"
 ) < /dev/null > "$tmp/cross.log" 2>&1 &
