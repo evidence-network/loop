@@ -11,7 +11,8 @@
 # which CI runs after each merge that changes anything outside loop.yml's push paths-ignore list and nightly, a failure
 # there opening a ci-red issue (CONTRIBUTING.md); --full runs it locally when wanted.
 #
-# Exits non-zero on the first failure. Runs from any directory; writes nothing into the checkout (the rehearsal
+# Exits non-zero on the first failure (--full lets stage 1 and the cross stage, which run beside the step tests, both
+# finish and print their logs before it fails on either). Runs from any directory; writes nothing into the checkout (the rehearsal
 # runs, the site and the summaries go to a temporary directory). The step tools install under LOOP_TOOLS
 # (default ~/.cache/evidence-network-loop), as loop.sh's; the jobs that install nothing in CI run without them.
 #
@@ -43,6 +44,8 @@ tree() { local c; kill -STOP "$1" 2> /dev/null || true; echo "$1"; for c in $(pg
 stop_site_run() {
   local run pids
   for run in $site_run $loop_runs; do
+    # only a job of this shell that still runs: a finished one's pid may belong to another process by now
+    jobs -rp | grep -qx "$run" || continue
     pids=$(tree "$run")
     # shellcheck disable=SC2086 # one pid per word
     kill -TERM $pids 2> /dev/null || true
@@ -225,7 +228,7 @@ for s in steps/*.setup.sh; do
 done
 
 # Stage 1 and the cross stage mostly wait on answer windows (07-ask, 13-ask-across: about 130 s each), so they run beside
-# the step tests; the tests get two fewer workers than the machine (or the gate's share) so the runs' deadlines hold.
+# the step tests; the tests get two fewer workers than the machine has cores so the runs' deadlines hold.
 step "loop (loop.yml): stage 1 and the cross stage (step 13) on the rehearsal population, started beside the step tests"
 run="$tmp/loop/$day-rehearsal"
 cross="$tmp/loop/cross/$day-rehearsal"
@@ -245,7 +248,7 @@ step "loop (loop.yml): step tests with the pinned tools"
 modules=$(awk '/^ *run: python3 -B scripts\/unittest_parallel\.py modules tests\.test_step01_seal / { sub(/^ *run: python3 -B scripts\/unittest_parallel\.py modules /, ""); print; exit }' \
   .github/workflows/loop.yml)
 [ -n "$modules" ] || { echo "check: could not read the step-test modules from loop.yml" >&2; exit 1; }
-cpus=${ASG_GATE_CPUS:-$(python3 -c 'import os; print(os.cpu_count() or 1)')}
+cpus=$(python3 -c 'import os; print(os.cpu_count() or 1)')
 # shellcheck disable=SC2086 # one word per module
 LOOP_TEST_JOBS=${LOOP_TEST_JOBS:-$((cpus > 2 ? cpus - 2 : 1))} \
   LOOP_REQUIRE_TOOLS=1 python3 -B scripts/unittest_parallel.py modules $modules

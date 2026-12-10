@@ -35,7 +35,7 @@ class CleanupTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
 
-    def check(self, background):
+    def check(self, background, extra=""):
         """A check that starts BACKGROUND as the site run, then fails with status 3."""
         script = f"""set -euo pipefail
 tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
@@ -43,6 +43,7 @@ echo "$tmp" > "{self.dir}/tmpdir"
 {block("check-cleanup")}
 ( {background} ) < /dev/null > /dev/null 2>&1 &
 site_run=$!
+{extra}
 for _ in $(seq 100); do [ -s "{self.dir}/pid" ] && break; sleep 0.05; done
 sleep 0.3
 exit 3
@@ -80,6 +81,15 @@ exit 3
             while alive(step) and time.monotonic() < deadline:
                 time.sleep(0.1)
             self.assertFalse(alive(step), f"{name}: the step outlived the check")
+
+    def test_a_pid_that_is_not_a_running_job_is_left_alone(self):
+        # a finished run's pid can be reused by an unrelated process
+        other = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        r, _ = self.check(f'echo done > "{self.dir}/pid"', extra=f"loop_runs={other.pid}")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertTrue(alive(other.pid), "the check signalled a process it did not start")
 
     def loop_wait(self, stage1, cross):
         script = f"""set -euo pipefail
