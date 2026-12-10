@@ -404,23 +404,46 @@ class ReporterTest(unittest.TestCase):
                 shutil.rmtree(self.out)
 
     def test_a_sent_whose_deadline_cannot_be_read_is_held_for_a_while_not_forever(self):
-        self.one_sender("not base64!")
+        for sent in ("not base64!", base64.b64encode(b"[]").decode()):
+            with self.subTest(sent=sent):
+                self.one_sender(sent)
+                clock = Clock("2026-10-28T00:00:00")
+                self.assertEqual(self.run_at(clock, "run"), 0)
+                self.assertEqual(clock.slept, [check_reports.SENT_UNREAD_LIVE_S + 1])
+                self.assertEqual(self.check_at("2026-10-28T00:10:01"), [])
+                self.console.close()
+                shutil.rmtree(self.out)
+
+    def test_a_clock_set_back_during_the_wait_is_waited_out(self):
+        self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
         clock = Clock("2026-10-28T00:00:00")
-        self.assertEqual(self.run_at(clock, "run"), 0)
-        self.assertEqual(clock.slept, [check_reports.SENT_UNREAD_LIVE_S + 1])
-        self.assertEqual(self.check_at("2026-10-28T00:10:01"), [])
+        steps = iter([60])  # the first sleep ends with the clock 60 s behind where it should be
+
+        def sleep(seconds):
+            clock.sleep(seconds)
+            clock.at -= dt.timedelta(seconds=next(steps, 0))
+
+        argv = ["daily_report.py", "run", "--date", "2026-10-28", "--console", self.console.url, "--nodes",
+                str(self.nodes), "--out", str(self.out), "--reporter", str(self.reporter), "--timeout", "0.5"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(daily_report.main(argv, now=clock.now, sleep=sleep), 0)
+        self.assertEqual(clock.slept, [121, 60])
 
     def test_ask_with_nothing_to_ask_waits_for_a_kept_first_ask_an_earlier_one_left(self):
-        d = self.one_sender(None)
+        d = self.one_sender(sent_bytes("2026-10-27T23:59:00Z"))
+        self.console.behaviour[node_id(1)]["history_card_2"] = "refusal_derivation_unsupported"
         clock = Clock("2026-10-28T00:00:00")
         self.assertEqual(self.run_at(clock, "run"), 0)
-        # As an `ask` stopped during its wait leaves it: only an attempt's kept first ask holds a live `sent`.
+        # As an `ask` stopped during its wait leaves it: only the kept first ask holds a `sent` that is still live.
         (a,) = (d / "attempts").iterdir()
-        (a / "history_card.first-ask.json").write_text(
-            json.dumps({"reply": {"sent": sent_bytes("2026-10-28T00:02:00Z")}}))
+        for path in (a / "history_card.first-ask.json", d / "history_card.first-ask.json"):
+            kept = json.loads(path.read_text())
+            kept["reply"]["sent"] = sent_bytes("2026-10-28T00:02:00Z")
+            path.write_text(json.dumps(kept))
         self.assertTrue([e for e in self.check_at("2026-10-28T00:00:00") if "not publishable yet" in e])
         self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
         self.assertEqual(clock.slept, [121])
+        self.assertEqual(self.check_at("2026-10-28T00:02:01"), [])
 
     def test_ask_requests_sent_and_waits_for_its_deadline(self):
         self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))

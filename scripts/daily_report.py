@@ -354,10 +354,7 @@ def ask_attempt(console, entry, node_dir, stems, at, by, timeout, left=None, inc
 def wait_out_sent(day_dir, now, sleep):
     """Wait until no `sent` in the day can be replayed (check_reports.py refuses the day until then)."""
     until = check_reports.sent_expiry(day_dir)
-    if until is None:
-        return
-    left = (until - now()).total_seconds()
-    if left >= 0:
+    while until is not None and (left := (until - now()).total_seconds()) >= 0:  # again if the clock was set back
         print(f"waiting {left + 1:.0f}s for the sent requests' deadlines to pass")
         sleep(left + 1)
 

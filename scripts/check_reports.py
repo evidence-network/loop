@@ -223,6 +223,8 @@ def sent_live_until(sent, asked_at):
     unread = asked_at + dt.timedelta(seconds=SENT_UNREAD_LIVE_S)
     try:
         request = json.loads(base64.b64decode(sent, validate=True))
+        if not isinstance(request, dict):
+            return unread
         if "requester_auth" not in request:
             return None
         deadline = dt.datetime.fromisoformat(request["deadline"].replace("Z", "+00:00"))
