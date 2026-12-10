@@ -171,7 +171,7 @@ import report_layout as layout  # noqa: E402
 import staple_verify  # noqa: E402
 
 # A refused staple is a FAIL, so the finding says it asserts that (scripts/staple_verify.py).
-STAPLE_ASSERT = (", and, for an evidence-commitment/1 where the pinned capsule-cli is installed, no stapled history_card/1 "
+STAPLE_ASSERT = (", and, for an evidence-commitment/1 where the pinned capsule-cli is installed, no stapled history card "
                  "of the commitment fails its checks (digest, envelope and checkpoint signatures, checkpoint key, responder)")
 ASSERTS = ("one command on the pinned release keeps a controller binding for the node key (its controller "
            "class recorded), creates the book, publishes the commitment, and a stranger's probe of the node "
@@ -385,8 +385,16 @@ def check_staple(node_dir, adv):
     return errs
 
 
+def stapled_cards(path):
+    """The card entries of the commitment file, or [] when it cannot be read."""
+    try:
+        return hc.entries(load(path))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def staple_signatures(node_dir, name, commitment, node_key):
-    """(failures, not_checked, proof names, state) for the history_card/1 `commitment` (a file in node_dir) staples, run
+    """(failures, not_checked, proof names, state) for the history cards `commitment` (a file in node_dir) staples, run
     through the pinned capsule-cli's `verify --history` under the node key and each card entry's checkpoint_key
     (scripts/staple_verify.py). A property that fails is a failure; one that cannot run (no binary, a card entry
     without a checkpoint_key) is a not_checked entry. The report is kept as staple-verify.json beside the commitment."""
@@ -398,7 +406,8 @@ def staple_signatures(node_dir, name, commitment, node_key):
         proof.append("staple-verify.json")
     # An evidence-commitment/0 (what the pinned plugin signs) is not an entry here: capsule-cli takes no keys for it, and
     # step 12 never listed its staple as unchecked; step 03 names it.
-    nc = [] if got["legacy"] else [{"what": f"{name}: the stapled history_card/1 signature verifies", "why": why,
+    kind = hc.card_kind(stapled_cards(node_dir / commitment))
+    nc = [] if got["legacy"] else [{"what": f"{name}: the stapled {kind} signature verifies", "why": why,
                                     "issue": STAPLE_ISSUE} for why in got["not_checked"]]
     return [f"{name}: {e}" for e in got["errors"]], nc, proof, "LEGACY" if got["legacy"] else got["state"]
 
@@ -633,7 +642,8 @@ def judge(node_dir, capsulectl, work, at=None, said=None):
     for stream in sorted({x for x in adv["streams"] if x and card_probe(adv, x, node_dir)
                           and not own_card(adv, x, node_dir)}):
         if adv["card_keys"].get(stream) is None:
-            not_checked.append({"what": f"the stapled history_card/1 of book {stream} verifies under the node key "
+            kind = hc.card_kind([c for c in stapled_cards(node_dir / "commitment.json") if c.get("stream") == stream])
+            not_checked.append({"what": f"the stapled {kind} of book {stream} verifies under the node key "
                                         "and that book's checkpoint key",
                                 "why": "its card entry names no checkpoint_key; this card's bytes are matched to "
                                        "the stranger's kept answer",
@@ -1444,7 +1454,7 @@ GOOSE_ASSERTS = ("one command on the pinned Goose release (loop_join) opens the 
                  "returns the node's signed commitment, the node then advertises the commitment it is asked through, "
                  "which names the keys it answers under, and a stranger's probe of the node (the checkpoints subject "
                  "with the history_card/2 derivation) verifies and matches the advertised policy; no controller "
-                 "binding is kept" + STAPLE_ASSERT.replace("stapled history_card/1", "stapled history_card/2", 1))
+                 "binding is kept" + STAPLE_ASSERT)
 # The card a Goose node staples and the probe a stranger makes of it (u539).
 GOOSE_CARD = "history_card/2"
 GOOSE_CARD_STREAM = re.compile(r"^deal-cadence/[0-9a-f]+$")

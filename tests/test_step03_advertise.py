@@ -165,7 +165,7 @@ class StepTest(unittest.TestCase):
         self.assertEqual([w.split(" is not verified")[0] for w, _ in finding.gaps(f["detail"])],
                          ["the stapled history_card/1 signature (bob)"])  # bob's is a stand-in
         self.assertIn("capsule-cli", f["pinned"])
-        self.assertIn("no stapled history_card/1 fails its checks", f["asserts"])
+        self.assertIn("no stapled history card fails its checks", f["asserts"])
         self.assertEqual(finding.check(out.parent), [])
 
     def test_a_card_that_cannot_be_checked_stays_not_checked(self):
