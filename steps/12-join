@@ -406,9 +406,12 @@ def staple_signatures(node_dir, name, commitment, node_key):
         proof.append("staple-verify.json")
     # An evidence-commitment/0 (what the pinned plugin signs) is not an entry here: capsule-cli takes no keys for it, and
     # step 12 never listed its staple as unchecked; step 03 names it.
-    kind = hc.card_kind(stapled_cards(node_dir / commitment))
-    nc = [] if got["legacy"] else [{"what": f"{name}: the stapled {kind} signature verifies", "why": why,
-                                    "issue": STAPLE_ISSUE} for why in got["not_checked"]]
+    # Each entry is named after the card its reason is about (scripts/staple_verify.py starts the reason with it);
+    # a reason about no one card says /2 only when every card is /2. Step 08 compares these words.
+    all_2 = hc.card_kind(stapled_cards(node_dir / commitment)) == "history_card/2"
+    nc = [] if got["legacy"] else [
+        {"what": f"{name}: the stapled history_card/{2 if all_2 or why.startswith('history_card/2 of ') else 1} "
+                 "signature verifies", "why": why, "issue": STAPLE_ISSUE} for why in got["not_checked"]]
     return [f"{name}: {e}" for e in got["errors"]], nc, proof, "LEGACY" if got["legacy"] else got["state"]
 
 
