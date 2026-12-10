@@ -16,8 +16,9 @@ Usage:
 evidence request, through the reporter node's own capsules plugin
 (POST <console>/api/plugins/capsules/tools/mesh_evidence_request), and writes
 what came back under <out>/<date>/<node_id>/. The daily run and `ask` also request `sent`, the signed request octets
-(loop#589), and finish only once every such request's deadline has passed, so
-nothing published can be replayed. It asks those two and nothing else,
+(loop#589), and finish only once every such request's deadline, plus a clock
+skew allowance (check_reports.py), has passed, so nothing published can be
+replayed. It asks those two and nothing else,
 except that a node whose plugin refuses `history_card/2` as `derivation_unsupported`
 (one without capsules-plugin#302) is asked `history_card/1` instead; the files keep
 the request and answer that counted.
@@ -355,7 +356,7 @@ def wait_out_sent(day_dir, now, sleep):
     """Wait until no `sent` in the day can be replayed (check_reports.py refuses the day until then)."""
     until = check_reports.sent_expiry(day_dir)
     while until is not None and (left := (until - now()).total_seconds()) >= 0:  # again if the clock was set back
-        print(f"waiting {left + 1:.0f}s for the sent requests' deadlines to pass")
+        print(f"waiting {left + 1:.0f}s until the sent requests can no longer be replayed")
         sleep(left + 1)
 
 

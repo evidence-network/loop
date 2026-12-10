@@ -376,17 +376,17 @@ class ReporterTest(unittest.TestCase):
         d = self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
         clock = Clock("2026-10-28T00:00:00")
         self.assertEqual(self.run_at(clock, "run"), 0)
-        self.assertEqual(clock.slept, [121])
+        self.assertEqual(clock.slept, [301])
         self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True, True])
         run = json.loads((d.parent / "RUN.json").read_text())
-        self.assertEqual(run["finished"], "2026-10-28T00:02:01Z")
+        self.assertEqual(run["finished"], "2026-10-28T00:05:01Z")
         # The reply is the bytes received, `sent` included.
         self.assertEqual(json.loads((d / "checkpoints.response.json").read_bytes())["sent"], self.console.sent[node_id(1)])
-        self.assertTrue([e for e in self.check_at("2026-10-28T00:02:00") if "not publishable yet" in e])
-        self.assertEqual(self.check_at("2026-10-28T00:02:01"), [])
+        self.assertTrue([e for e in self.check_at("2026-10-28T00:05:00") if "not publishable yet" in e])
+        self.assertEqual(self.check_at("2026-10-28T00:05:01"), [])
 
     def test_a_deadline_already_past_is_not_waited_for(self):
-        self.one_sender(sent_bytes("2026-10-27T23:59:00Z"))
+        self.one_sender(sent_bytes("2026-10-27T23:50:00Z"))
         clock = Clock("2026-10-28T00:00:00")
         self.assertEqual(self.run_at(clock, "run"), 0)
         self.assertEqual(clock.slept, [])
@@ -427,10 +427,10 @@ class ReporterTest(unittest.TestCase):
                 str(self.nodes), "--out", str(self.out), "--reporter", str(self.reporter), "--timeout", "0.5"]
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(daily_report.main(argv, now=clock.now, sleep=sleep), 0)
-        self.assertEqual(clock.slept, [121, 60])
+        self.assertEqual(clock.slept, [301, 60])
 
     def test_ask_with_nothing_to_ask_waits_for_a_kept_first_ask_an_earlier_one_left(self):
-        d = self.one_sender(sent_bytes("2026-10-27T23:59:00Z"))
+        d = self.one_sender(sent_bytes("2026-10-27T23:50:00Z"))
         self.console.behaviour[node_id(1)]["history_card_2"] = "refusal_derivation_unsupported"
         clock = Clock("2026-10-28T00:00:00")
         self.assertEqual(self.run_at(clock, "run"), 0)
@@ -442,8 +442,8 @@ class ReporterTest(unittest.TestCase):
             path.write_text(json.dumps(kept))
         self.assertTrue([e for e in self.check_at("2026-10-28T00:00:00") if "not publishable yet" in e])
         self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
-        self.assertEqual(clock.slept, [121])
-        self.assertEqual(self.check_at("2026-10-28T00:02:01"), [])
+        self.assertEqual(clock.slept, [301])
+        self.assertEqual(self.check_at("2026-10-28T00:05:01"), [])
 
     def test_ask_requests_sent_and_waits_for_its_deadline(self):
         self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
@@ -456,7 +456,7 @@ class ReporterTest(unittest.TestCase):
         self.console.sent[node_id(1)] = sent_bytes("2026-10-28T01:02:00Z")
         self.assertEqual(self.run_at(clock, "ask", "--absent"), 0)
         self.assertEqual([b["include_sent"] for _, b in self.console.asked], [True])
-        self.assertEqual(clock.slept, [121])
+        self.assertEqual(clock.slept, [301])
 
     def test_the_rehearsal_and_on_demand_sets_do_not_ask_for_sent(self):
         self.one_sender(sent_bytes("2026-10-28T00:02:00Z"))
