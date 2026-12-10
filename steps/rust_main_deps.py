@@ -14,8 +14,8 @@ the ASG crates re-resolve.
 A crate's own manifest decides what it builds with: evidencebook main asks for agent-action-capsule ^0.13 while that
 repository's main is 0.15 (and does not compile against it), so the patch is not used and Cargo takes the 0.13 release,
 the one evidencebook main itself builds with. `check` says which it was for every listed crate: it fails, naming the
-crate, when a --require crate (a direct dependency of the driver) is not its checkout; for the others it reports
-`checkout` or `registry <version>` into --out (the build record the step's setup keeps beside the binary), so an older
+crate, when the driver's own dependency on a --require crate is not its checkout (another crate's requirement may keep a
+release of the same crate beside it); every copy is reported as `checkout` or `registry <version>` into --out (the build record the step's setup keeps beside the binary), so an older
 release is on record and never a silent fallback.
 Standard library only (cargo on PATH for `check`). Exit 0 = ok, 1 = refused.
 """
@@ -96,18 +96,27 @@ def check(work, crates, require, out):
     if p.returncode != 0:
         print(f"rust_main_deps: cargo metadata failed: {p.stderr.strip()[-400:]}", file=sys.stderr)
         return 1
-    built, errs = {}, []
-    for pkg in json.loads(p.stdout)["packages"]:
+    meta = json.loads(p.stdout)
+    built, errs, by_id = {}, [], {}
+    for pkg in meta["packages"]:
         name = pkg["name"]
         if name in crates:
             on_path = not pkg.get("source") and Path(pkg["manifest_path"]).resolve().parent == Path(crates[name]).resolve()
-            built.setdefault(name, []).append({"version": pkg["version"], "source": "checkout" if on_path else "registry"})
+            entry = {"version": pkg["version"], "source": "checkout" if on_path else "registry"}
+            built.setdefault(name, []).append(entry)
+            by_id[pkg["id"]] = (name, entry)
+    # The driver's own edges, by package id: the edge's name is the library's (or a rename), not the package's.
+    root = next(n for n in meta["resolve"]["nodes"] if n["id"] == meta["resolve"]["root"])
+    direct = [by_id[d["pkg"]] for d in root["deps"] if d["pkg"] in by_id]
     for name in crates:
         if name not in built:
             errs.append(f"{name} is not in the build's dependency graph")
     for name in require:
-        if any(b["source"] != "checkout" for b in built.get(name, [])):
-            errs.append(f"{name} did not resolve to its main checkout {crates[name]}: {built[name]}")
+        mine = [entry for n, entry in direct if n == name]
+        if not mine:
+            errs.append(f"{name} is not a direct dependency of the driver")
+        elif any(e["source"] != "checkout" for e in mine):
+            errs.append(f"{name} did not resolve to its main checkout {crates[name]}: {mine}")
     if out:
         Path(out).write_text(json.dumps(built, indent=2, sort_keys=True) + "\n")
     for name, bs in sorted(built.items()):
