@@ -106,24 +106,40 @@ exit 3
         self.assertEqual(len((self.dir / "seen").read_text().split()), 1)
 
     def test_a_signal_to_the_checks_process_group_leaves_no_step(self):
-        # asg-gate sends SIGTERM to the check's whole group (evidence-network/loop#590)
-        self.signalled(signal.SIGTERM, "sleep 60")
+        # Every way a check is stopped from outside (asg-gate's SIGTERM, Ctrl-C, a closed terminal), while a step of its
+        # own runs or while it waits for a background run, once or again during the cleanup (evidence-network/loop#590).
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            for then in ("sleep 60", 'wait "$run_pid"'):
+                for again in (False, True):
+                    with self.subTest(signal=signum.name, then=then, again=again):
+                        self.signalled(signum, then, again)
 
-    def test_ctrl_c_while_waiting_for_a_run_leaves_no_step(self):
-        self.signalled(signal.SIGINT, 'wait "$run_pid"')
-
-    def signalled(self, signum, then):
-        p = subprocess.Popen(["bash", "-c", self.runs_script(f'touch "{self.dir}/ready"; {then}')],
+    def signalled(self, signum, then, again):
+        for f in self.dir.glob("[pr]*"):
+            f.unlink()
+        # AGAIN: the cleanup is held at its start, so the second signal arrives while it runs
+        held = f'tree() {{ touch "{self.dir}/cleaning"; sleep 0.5; real_tree "$@"; }}'
+        slow = 'eval "$(declare -f tree | sed "1s/tree/real_tree/; s/ tree / real_tree /")"; ' + held if again else ":"
+        (self.dir / "cleaning").unlink(missing_ok=True)
+        p = subprocess.Popen(["bash", "-c", self.runs_script(f'{slow}\ntouch "{self.dir}/ready"; {then}')],
                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+                             stderr=subprocess.DEVNULL,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
-        deadline = time.monotonic() + 30
-        while not (self.dir / "ready").exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+
+        def seen(name):
+            deadline = time.monotonic() + 30
+            while not (self.dir / name).exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+        seen("ready")
         time.sleep(0.2)
         os.killpg(p.pid, signum)
-        p.wait(timeout=30)
+        if again:
+            seen("cleaning")
+            os.killpg(p.pid, signum)
+        self.assertEqual(p.wait(timeout=30) % 128, signum % 128)
         self.steps_dead("pid1", "pid2")
         self.assertEqual(list(self.dir.glob("tmp.*")), [])
 
@@ -140,7 +156,7 @@ exit 3
 tmp=$(mktemp -d "{self.dir}/tmp.XXXXXX")
 {block("check-cleanup")}
 stage1_job() {{ echo stage1-log; exit {stage1}; }}
-cross_job() {{ echo cross-log | (cat; exit {cross}); echo cross-checked; }}
+cross_job() {{ (echo cross-log; exit {cross}) | cat; echo cross-checked; }}
 start_run stage1_job "$tmp/stage1.log"
 stage1_run=$run_pid
 start_run cross_job "$tmp/cross.log"

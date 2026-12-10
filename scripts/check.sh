@@ -58,9 +58,12 @@ stop_runs() {
     wait "$run" 2> /dev/null || true
   done
 }
-trap 'stop_runs; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
-# Without this, bash waiting for a run ignores a Ctrl-C: the run is in another group and does not die of it.
+# The cleanup ignores further signals, so a second Ctrl-C does not leave it half done.
+trap 'trap "" HUP INT TERM; stop_runs; rm -rf "$tmp" ${loop_tmp:+"$loop_tmp"}' EXIT
+# Without these, bash waiting for a run ignores a Ctrl-C (the run is in another group and does not die of it).
+trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 143' TERM
 # (check-cleanup: end)
 step() { printf '\n== %s (at %ss)\n' "$*" "$SECONDS"; }
 # A command that must fail (`! cmd` would not stop a set -e script).
