@@ -1046,6 +1046,7 @@ class ReporterBackendTest(Tmp):
     def test_a_sealed_check_of_another_reason_than_the_signed_refusal_is_a_fail(self):
         r = self.refusal_run("checker_other_reason_match")
         self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("the signed refusal is for policy_declined", r["detail"])
         self.assertIn("judged a refusal for request_malformed", r["detail"])
 
     def test_a_finding_digest_that_is_not_this_asks_is_a_fail(self):

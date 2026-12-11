@@ -1063,14 +1063,18 @@ def checker_status(extract):
         return None
 
 
-def reason_differs(extract, line):
-    """An error when the kept reply's signed refusal gives another reason than the one the asker's record sealed and
-    its policy check judged, else None."""
+def reason_differs(extract, reply_path):
+    """An error when the signed refusal in the kept reply (verify_reply_signature checks its signature) gives another
+    reason than the one the asker's record sealed and its policy check judged, else None. The reply's own
+    `verification`, which the reporter's line quotes, is not signed."""
     sealed = extract["outcomes"][0]["header"]["statement"]["verification"].get("reason")
-    signed = next((w[len("reason="):] for w in line.split() if w.startswith("reason=")), None)
+    try:
+        signed = json.loads(Path(reply_path).read_text(encoding="utf-8"))["answer"]["reason"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "the kept reply carries no signed refusal reason to hold the sealed record's policy check to"
     if signed == sealed:
         return None
-    return f"the kept reply refuses for {signed}, but the sealed record's policy check judged a refusal for {sealed}"
+    return f"the signed refusal is for {signed}, but the sealed record's policy check judged a refusal for {sealed}"
 
 
 def judge_checker_result(check, req_statement, request_sha, response_sha):
@@ -1702,7 +1706,8 @@ def judge_reporter_in(pop, out, book_tool, book_work):
                                            saw if saw in ("verified", "refusal") else None,
                                            adv["within"] if adv else None, adv["policy_digest"] if adv else None)
                 checked = checker_status(extract) if saw == "refusal" else None
-                differs = reason_differs(extract, line) if checked is not None else None
+                differs = (reason_differs(extract, attempt / f"{stem}.response.json")
+                           if checked is not None else None)
                 if differs:
                     failures.append(f"{name}: {qname}: {differs}")
                 sealed_ok = checked is None or (checked == "MATCH" and not errs and not differs)

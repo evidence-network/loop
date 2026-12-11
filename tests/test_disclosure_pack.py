@@ -7,6 +7,7 @@ import importlib.machinery
 import importlib.util
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -200,6 +201,18 @@ class CheckerResultTest(unittest.TestCase):
         self.assertIn("no policy_mismatch finding", self.judge({"status": "MISMATCH", "why": "w"})[0][0])
         self.assertIn("carries a finding", self.judge({**self.mismatch(), "status": "MATCH"})[0][0])
         self.assertIn("no status the step knows", self.judge({"status": "PERHAPS", "finding": {}})[0][0])
+
+    def test_the_sealed_reason_is_held_to_the_signed_refusal_not_the_unsigned_verification(self):
+        extract = {"outcomes": [{"header": {"statement": {"verification": {"reason": "request_malformed"}}}}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            reply = Path(tmp) / "reply.json"
+            unsigned = {"state": "refusal", "reason": "request_malformed"}
+            reply.write_text(json.dumps({"answer": {"reason": "policy_declined"}, "verification": unsigned}))
+            self.assertIn("the signed refusal is for policy_declined", step07.reason_differs(extract, reply))
+            reply.write_text(json.dumps({"answer": {"reason": "request_malformed"}, "verification": unsigned}))
+            self.assertIsNone(step07.reason_differs(extract, reply))
+            reply.write_text(json.dumps({"verification": unsigned}))
+            self.assertIn("no signed refusal reason", step07.reason_differs(extract, reply))
 
     def test_which_shape_a_sealed_check_is(self):
         shape = step07.checker_shape
