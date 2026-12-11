@@ -1158,6 +1158,19 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("scripts/evaluators/planted.py", r.stderr)
         (self.pack / "scripts" / "evaluators" / "planted.py").unlink()
+        # A listed file, or a directory, swapped for a link to the same bytes elsewhere: it would resolve out of the pack.
+        outside = self.tmp / "outside"
+        for rel in ("scripts/evaluators/inference_deals.py", "scripts/pkg"):
+            kept = self.pack / rel
+            shutil.move(kept, outside)
+            kept.symlink_to(outside)
+            r = self.setup_step(snapshot)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn(rel, r.stderr)
+            kept.unlink()
+            shutil.move(outside, kept)
+        r = self.setup_step(snapshot)
+        self.assertEqual(r.returncode, 0, r.stderr)
         (self.pack / "scripts" / "pkg" / "data.json").write_text("[]")  # a data file changed after the fetch
         r = self.setup_step(snapshot)
         self.assertEqual(r.returncode, 1, r.stderr)

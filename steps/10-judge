@@ -371,14 +371,19 @@ class _PackFinder:
 
 
 def unlisted(where, blobs):
-    """The files under the fetched scripts/ that the commit did not have. The pack puts its directories on sys.path, so
-    Python's own import could take one of them, unverified. Compiled caches are never read here (the source is served)."""
-    found = []
-    for top, dirs, files in os.walk(where / "scripts"):
-        links = [d for d in dirs if os.path.islink(os.path.join(top, d))]
+    """What under the fetched scripts/ is not a plain file of the commit: a file it did not have, or any symbolic link, even
+    one with the right bytes. The pack puts its directories on sys.path, from where its files resolve to, so Python's own
+    import could take an unverified module from there. Compiled caches are never read here (the source is served)."""
+    root = where / "scripts"
+    bad = ["scripts"] if root.is_symlink() else []
+    for top, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
-        found += [os.path.relpath(os.path.join(top, n), where).replace(os.sep, "/") for n in files + links]
-    return sorted(set(found) - set(blobs))
+        for n in dirs + files:
+            path = os.path.join(top, n)
+            rel = os.path.relpath(path, where).replace(os.sep, "/")
+            if os.path.islink(path) or (n in files and rel not in blobs):
+                bad.append(rel)
+    return sorted(set(bad))
 
 
 def load_evaluator():
@@ -392,8 +397,8 @@ def load_evaluator():
                          "steps/10-judge.setup.sh fetches it", GAP_ISSUE)
     extra = unlisted(where, blobs)
     if extra:
-        raise NotChecked("the pinned pack's own evaluator", f"{where} holds {', '.join(extra[:3])}, which {repo} {ref} does not",
-                         GAP_ISSUE)
+        raise NotChecked("the pinned pack's own evaluator", f"{where} holds {', '.join(extra[:3])}, not a plain file of "
+                         f"{repo} {ref}", GAP_ISSUE)
     source = {}
     for f, blob in blobs.items():
         try:
