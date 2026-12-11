@@ -224,18 +224,17 @@ class CheckerResultTest(unittest.TestCase):
             self.assertIn("no signed refusal reason", step07.reason_differs(extract, reply))
 
     def test_which_shape_a_sealed_check_is(self):
-        held, none = {"commitment": {"policy_digest": "3" * 64}}, {}
         shape = step07.checker_shape
-        self.assertTrue(shape(self.mismatch(), none))
-        self.assertTrue(shape({"status": "MATCH", "why": "w"}, held))
-        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "w"}, held))
-        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "no commitment was held when the request was made"},
-                              none))
-        # The plugin's own: its digest, or nothing held in any words but the checker's.
-        self.assertFalse(shape({"status": "MISMATCH", "why": "w", "policy_digest": "3" * 64}, held))
-        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer"}, none))
-        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "reworded"}, none))
-        self.assertFalse(shape({"state": "MISMATCH"}, held))
+        digest = "3" * 64
+        for status in ("MATCH", "NOT_CHECKED", "MISMATCH"):
+            self.assertTrue(shape({"status": status, "why": "w", "policy_digest": digest, "checker": "policy_check/0"}))
+        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer",
+                               "checker": "policy_check/0"}))
+        self.assertTrue(shape(self.mismatch()))
+        # What released plugins seal.
+        self.assertFalse(shape({"status": "MISMATCH", "why": "w", "policy_digest": digest}))
+        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer"}))
+        self.assertFalse(shape({"state": "MISMATCH"}))
 
 
 if __name__ == "__main__":

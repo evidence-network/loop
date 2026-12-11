@@ -350,14 +350,16 @@ def seal_records(ledger, peer, asked, outcome):
             "record_type": "evidence_response", "epistemic_type": "observed_event", "links": cites,
             "statement": {"outcome": "artifact", "request_digest": "0" * 64 if outcome == "wrong_digest" else digest,
                           "verification": verification}, "committed_at": iso(at)}))
-    elif outcome.startswith("checker_"):  # the stores' PolicyCheck result: {status, why, finding}
+    elif outcome.startswith("checker_"):  # the plugin's record of the stores' PolicyCheck result
         reply = "e" * 64
         found = {"finding": "policy_mismatch", "policy_digest": retained or ALICE["lcap"]["policy_digest"],
                  "request_digest": digest, "refusal_digest": reply}
         status = {"checker_match": "MATCH", "checker_other_reason_match": "MATCH", "checker_not_checked": "NOT_CHECKED",
                   "checker_nothing_held": "NOT_CHECKED"}.get(outcome, "MISMATCH")
-        check = {"status": status, "why": "no commitment was held when the request was made"
-                 if outcome == "checker_nothing_held" else "w"}
+        check = {"status": status, "checker": "policy_check/0",
+                 "why": "no commitment held for the peer" if outcome == "checker_nothing_held" else "w"}
+        if retained:
+            check["policy_digest"] = retained
         if status == "MISMATCH":
             altered = outcome.removeprefix("checker_other_")
             if altered != outcome:
