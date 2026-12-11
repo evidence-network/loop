@@ -187,5 +187,47 @@ echo reached
         self.assertFalse(tmp.exists())
 
 
+class ToolsDirTest(unittest.TestCase):
+    """The default tool directory is the checkout's own, so one check's setups never touch another's (loop#500)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.home = self.dir / "home"
+        self.shared = self.home / ".cache" / "evidence-network-loop"
+        self.shared.mkdir(parents=True)
+        (self.shared / "tool").write_text("another checkout's")
+        self.a, self.b = self.dir / "a", self.dir / "b"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run([*git, "init", "-q", str(self.a)], check=True)
+        subprocess.run([*git, "-C", str(self.a), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*git, "-C", str(self.a), "worktree", "add", "-q", str(self.b)], check=True)
+
+    def setup_then_read(self, checkout, built, **env):
+        """check.sh's tool directory block, then a stub setup that builds a tool there and a step that reads it."""
+        stub = 'mkdir -p "$LOOP_TOOLS" && printf %s "$1" > "$LOOP_TOOLS/tool"'
+        script = f"""set -euo pipefail
+{block("check-tools")}
+bash -c '{stub}' setup {built}
+bash -c 'cat "$LOOP_TOOLS/tool"; echo; echo "$LOOP_TOOLS"'
+"""
+        e = {k: v for k, v in os.environ.items() if k != "LOOP_TOOLS"}
+        r = subprocess.run(["bash", "-c", script], cwd=checkout, capture_output=True, text=True,
+                           env=dict(e, HOME=str(self.home), **env))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()
+
+    def test_two_checkouts_build_apart_and_leave_the_shared_tools_alone(self):
+        (read_a, dir_a), (read_b, dir_b) = self.setup_then_read(self.a, "pin-a"), self.setup_then_read(self.b, "pin-b")
+        self.assertEqual((read_a, read_b), ("pin-a", "pin-b"))
+        self.assertEqual((Path(dir_a) / "tool").read_text(), "pin-a")  # b's setup did not rebuild a's
+        self.assertNotEqual(dir_a, dir_b)
+        self.assertEqual((self.shared / "tool").read_text(), "another checkout's")
+
+    def test_a_given_loop_tools_is_used(self):
+        given = self.dir / "given"
+        self.assertEqual(self.setup_then_read(self.a, "pin-a", LOOP_TOOLS=str(given)), ["pin-a", str(given)])
+
+
 if __name__ == "__main__":
     unittest.main()
