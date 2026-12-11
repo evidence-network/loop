@@ -149,13 +149,16 @@ python3 -B site/watch.py --daily stats/data/daily --rehearsal stats/data/rehears
   `share_exchange_corroboration`, `share_deal_half`, `stranger_safe`; a mesh node advertises the first five, a Goose
   node the last two), the view saying "this node's settings don't say" for the rest. A policy that is a
   `disclosure-pack/0` is read from its tiers instead (`steps/disclosure_pack.py`; `record_at_completion` is not
-  stated there), and one the profile refuses draws no page (`policy`). Nothing is verified in the build, so every signature, time-stamp and
+  stated there), and one the profile refuses draws no page (`policy`). With any sharing the view says anyone gets
+  a summary of the checkpoints, so a page is drawn only when the policy offers strangers `checkpoints` (a pack's
+  stranger tier, else `stranger_safe`): a policy that does not has no page (`pack`), nor does a pack with judged rows, which may refuse them (`judged`), or a policy with no
+  `stranger_safe` (`unsaid`). Nothing is verified in the build, so every signature, time-stamp and
   second-signature slot reads "not checked here". A card without a page says why in the panel (`no_page`).
 - A node's badge is the number of history cards stapled to its commitment;
   its card lists each one's stream (log id) and the witnesses whose receipts
   the card carries, or "unwitnessed", then the link to its History page, or why
   it has none (`no_page` in the export: `nopolicy` (the commitment names no policy), `uri` (not a file in its
-  folder), `missing`, `digest` (not the file the commitment names), `policy`, `pack`, `stream` or `issued_at`). The commitment is read where it is
+  folder), `missing`, `digest` (not the file the commitment names), `policy`, `pack`, `judged`, `unsaid`, `stream` or `issued_at`). The commitment is read where it is
   committed: `nodes/commitments/<node_id>.json` when there is one (the carrier
   step 03 reads), else the join's `lab/runs/<date>/join/<name>/commitment.json`
   whose `key_id` is the node's. `evidence-commitment/1`'s `history_cards` list

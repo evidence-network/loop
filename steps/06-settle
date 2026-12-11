@@ -43,6 +43,8 @@ deal's, lightning (GOOSE_RAIL, the rail an ln.payment_hash reference names; the 
 its through_sequence is the ledger's latest sequence exactly (the node counts all its settlements; the label is not a
 filter).
 
+On a live population the step also reads the selected peer's price (price.json; steps/README.md, "The peer's price").
+
 On the live population no rail is verified: the lab nodes record their
 wallets' reports of Lightning payments (capsules plugin settlement legs and
 payment.lifecycle.v1 observations in <data_dir>/ledger/capsules.jsonl), not
@@ -523,8 +525,12 @@ def recorded(ledger, since=None):
     or lifecycle records names; "settled_hashes", those its settlement observations (*_settlement_observed) or legs
     other than a terms leg name; and "settled_exchanges", the exchange ids of its settlement observations, with a
     payment hash or not.
+
+    "accepted_terms" lists the payer's terms_accepted observations in the window with the price members each carries
+    (price_check()); a recorded.json from before it has no such key.
     """
     legs, observed, invoices, delivered, settled, tied, settled_ex, named = [], [], [], set(), set(), set(), set(), set()
+    accepted = []
     outside = undated = 0
     outside_hashes = set()
     for line in live.chain_bytes(ledger.parent).decode("utf-8").splitlines():
@@ -552,6 +558,9 @@ def recorded(ledger, since=None):
             settled_ex.add(block["exchange_id"])
         if isinstance(leg, dict) and leg_kind(leg) != "terms" and leg_hash(leg):
             settled.add(leg_hash(leg))
+        if phase == "terms_accepted" and block.get("observed_by") == "payer" and in_window(rec, since) == "in":
+            accepted.append({"capsule_id": rec.get("capsule_id"), "exchange_id": block.get("exchange_id"),
+                             **{k: block[k] for k in PRICE_MEMBERS if k in block}})
         if not (isinstance(leg, dict) or has_obs):
             continue
         where = in_window(rec, since)
@@ -576,11 +585,88 @@ def recorded(ledger, since=None):
     out = {"settlement_legs": legs, "settlement_observations": observed, "invoices": invoices,
            "delivered_exchanges": sorted(delivered), "orphan_deliveries": sorted(delivered - tied),
            "named_hashes": sorted(named),
-           "settled_hashes": sorted(settled), "settled_exchanges": sorted(settled_ex)}
+           "settled_hashes": sorted(settled), "settled_exchanges": sorted(settled_ex), "accepted_terms": accepted}
     if since is not None:
         out.update(window_from=since.strftime("%Y-%m-%dT%H:%M:%SZ"), outside_window=outside, undated=undated,
                    outside_hashes=sorted(outside_hashes))
     return out
+
+
+# The price members capsules-plugin seals from pay-lightning's terms_accepted (Mesh-LLM/capsules-plugin#468).
+# The host leaves cache_discount_percent out when there is no discount; the other three make a price.
+PRICE_MEMBERS = ("model", "input_msat_per_million", "output_msat_per_million", "cache_discount_percent")
+PRICE_ISSUE = "Mesh-LLM/capsules-plugin#468"
+
+
+def price_of(record):
+    """The price one accepted_terms entry states, or None when a member is missing or not of its type."""
+    price = {k: record[k] for k in PRICE_MEMBERS if k in record}
+    rates = [price.get("input_msat_per_million"), price.get("output_msat_per_million")]
+    if not (isinstance(price.get("model"), str) and price["model"] and all(is_int(v) and v >= 0 for v in rates)):
+        return None
+    discount = price.get("cache_discount_percent", 0)
+    return price if is_int(discount) and 0 <= discount <= 100 else None
+
+
+def price_check(found):
+    """The selected peer's price, per exchange a node accepted terms for or paid on (steps/README.md, "The peer's
+    price"). found: {node: recorded()}. None when the records have no accepted_terms (a proof from before the check).
+    A price is read only when the exchange has a payer terms_accepted record and every one states the same whole
+    price; nothing is compared with an advertised price, and the step's result does not depend on it."""
+    if found and not any("accepted_terms" in f for f in found.values()):
+        return None
+    rows = []
+    for name, f in sorted(found.items()):
+        exchanges = {str(o.get("exchange_id")): [] for o in f.get("settlement_observations", ())
+                     if o.get("observed_by") == "payer"}
+        for r in f.get("accepted_terms", ()):
+            exchanges.setdefault(str(r.get("exchange_id")), []).append(price_of(r))
+        for exchange, prices in sorted(exchanges.items()):
+            same = bool(prices) and prices[0] is not None and all(p == prices[0] for p in prices)
+            rows.append({"node": name, "exchange_id": exchange, "price": prices[0] if same else None})
+    unread = sum(r["price"] is None for r in rows)
+    return {"state": "read" if rows and not unread else "not_checked", "exchanges": rows, "unread": unread}
+
+
+def exchanges(n):
+    return f"{n} exchange" + ("" if n == 1 else "s")
+
+
+def price_words(doc):
+    """(what was read, what was not) in the detail's words; either may be None. A model name is a node's own text,
+    which a finding's detail could read as a claim, so it stays in price.json."""
+    read, said = [r["price"] for r in doc["exchanges"] if r["price"] is not None], None
+    if read:
+        rates = sorted({(p["input_msat_per_million"], p["output_msat_per_million"],
+                         p.get("cache_discount_percent", 0)) for p in read})
+        said = (f"the peer's price, read from the payer's terms_accepted records for {exchanges(len(read))} (price.json): "
+                + "; ".join(f"{i} msat per million input tokens and {o} msat per million output tokens"
+                            + (f", cache discount {d}%" if d else "") for i, o, d in rates))
+    if not doc["exchanges"]:
+        return said, "the records read hold no exchange the payer accepted terms for or paid on"
+    if doc["unread"]:
+        return said, (f"{doc['unread']} of {exchanges(len(doc['exchanges']))} {'has' if doc['unread'] == 1 else 'have'} "
+                      "no single agreed price in the payer's terms_accepted records (no record, price members missing, "
+                      "or records that disagree)")
+    return said, None
+
+
+def price_report(out, found, proof, details, result):
+    """Write price.json, cite it, and add its words to the details; returns the gap sentence a PASS appends."""
+    doc = price_check(found)
+    if doc is None:
+        return ""
+    (out / "price.json").write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    proof.append("price.json")
+    said, not_read = price_words(doc)
+    if said:
+        details.append(said)
+    if not_read is None:
+        return ""
+    if result == "PASS":
+        return " " + finding.outside(f"the peer's price is NOT_CHECKED; {not_read}", PRICE_ISSUE)
+    details.append(f"the peer's price: NOT_CHECKED, {not_read}")
+    return ""
 
 
 def payment_hashes(found):
@@ -1027,7 +1113,8 @@ def main_lightning(pop, out, started, found, proof, details, not_checked):
     not_checked += [{"what": f"step 06 {k} on the Lightning rail", "why": judged[k]["detail"], "issue": LIGHTNING_ISSUE}
                     for k in open_]
     result = "FAIL" if failed else "NOT_CHECKED" if not_checked else "PASS"
-    detail = "; ".join(details) + ". " + SPEND
+    price_gap = price_report(out, found, proof, details, result)
+    detail = "; ".join(details) + "." + price_gap + " " + SPEND  # beside what was read of the price
     if result == "PASS":
         detail += " " + finding.outside("a public ledger's count of each node's settlements (Lightning has none; the "
                                         "counterparty's signed book stands in)", PUBLIC_LEDGER_ISSUE)
@@ -1046,7 +1133,7 @@ def main_live(pop, out, started):
     pinned = pop.get("pinned", LIVE_PINNED)
     proof, details, not_checked, hashes = [], [], [], {}
     lightning = pop.get("rail") == "lightning"  # the ruled Lightning checks decide (loop#243), not the rail gaps below
-    for stale in ("crosscheck.json", "checks.json", "counterparty.json"):  # a rerun must not keep an earlier run's
+    for stale in ("crosscheck.json", "checks.json", "counterparty.json", "price.json"):  # a rerun must not keep an earlier run's
         (out / stale).unlink(missing_ok=True)
     for entry in pop["nodes"]:
         name = entry["name"]
@@ -1139,6 +1226,7 @@ def main_live(pop, out, started):
                                    "settlement object by reference on a rail",
                             "issue": WALLET_ISSUE})
     details += problems
+    price_report(out, hashes, proof, details, "FAIL" if problems else "NOT_CHECKED")
     finding.write(out, result="FAIL" if problems else "NOT_CHECKED", population=pop["population"], asserts=ASSERTS,
                   pinned=pinned, proof=proof, detail="; ".join(details) + ". " + SPEND, not_checked=not_checked,
                   started=started)

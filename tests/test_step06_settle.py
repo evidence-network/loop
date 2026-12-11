@@ -424,6 +424,94 @@ class Step06SettleTest(unittest.TestCase):
             pop = self.live_population(lab)
         return self.run_step(pop, env=dict(os.environ, STEP06_LAB=str(lab)))
 
+    @staticmethod
+    def terms(exchange="pay-ex-0", role="payer", cid="t1", price=True, **more):
+        """A terms_accepted settlement record as capsules-plugin seals it, with the price members or without."""
+        block = {"v": 1, "observed_by": role, "channel": "payment.lifecycle.v1", "exchange_id": exchange,
+                 "phase": "terms_accepted", "source": f"{role}_asserted", "amount_msat": 9000}
+        if price:
+            block.update(model="m-1", input_msat_per_million=1000, output_msat_per_million=2000,
+                         cache_discount_percent=50)
+        block.update(more)
+        return {"capsule_id": cid, "timestamp": "2026-11-01T01:40:00Z",
+                "model_attestation": {"compute_attestation": {"x-mesh-settlement-v1": block}}}
+
+    def price(self):
+        return json.loads((self.out / "price.json").read_text())
+
+    def test_the_price_is_read_from_the_payers_terms_accepted_record(self):
+        # The provider's record of the same exchange is not what the buyer accepted.
+        r = self.live_ledgers({1: [self.terms()],
+                               2: [self.terms(role="provider", cid="t2", input_msat_per_million=9)]})
+        self.assertEqual(self.price(), {"state": "read", "unread": 0, "exchanges": [
+            {"node": "stevenmih-1", "exchange_id": "pay-ex-0",
+             "price": {"model": "m-1", "input_msat_per_million": 1000, "output_msat_per_million": 2000,
+                       "cache_discount_percent": 50}}]})
+        self.assertIn("(price.json): 1000 msat per million input tokens and 2000 msat per million output tokens, "
+                      "cache discount 50%", r["detail"])
+        self.assertNotIn("the peer's price: NOT_CHECKED", r["detail"])
+
+    def test_a_price_without_a_discount_is_read(self):
+        record = self.terms()
+        del record["model_attestation"]["compute_attestation"]["x-mesh-settlement-v1"]["cache_discount_percent"]
+        r = self.live_ledgers({1: [record]})
+        self.assertEqual(self.price()["state"], "read")
+        self.assertNotIn("cache discount", r["detail"])
+
+    def test_a_record_that_states_no_whole_price_leaves_it_not_checked(self):
+        cases = {"no members": [self.terms(price=False)],
+                 "no model": [self.terms(model="")],
+                 "a rate as text": [self.terms(input_msat_per_million="1000")],
+                 "a negative rate": [self.terms(output_msat_per_million=-1)],
+                 "a discount over 100": [self.terms(cache_discount_percent=101)],
+                 "two prices for one exchange": [self.terms(), self.terms(cid="t3", input_msat_per_million=1)]}
+        for name, records in cases.items():
+            with self.subTest(name):
+                r = self.live_ledgers({1: records})
+                self.assertEqual((self.price()["state"], self.price()["exchanges"][0]["price"]), ("not_checked", None))
+                self.assertIn("the peer's price: NOT_CHECKED", r["detail"])
+                self.assertIn("1 of 1 exchange has no single agreed price", r["detail"])
+                self.assertNotEqual(r["result"], "FAIL")
+
+    def test_one_exchange_with_a_price_and_one_without(self):
+        r = self.live_ledgers({1: [self.terms(), self.terms("pay-ex-1", cid="t4", price=False)]})
+        self.assertEqual((self.price()["state"], self.price()["unread"]), ("not_checked", 1))
+        self.assertIn("read from the payer's terms_accepted records for 1 exchange (price.json)", r["detail"])
+        self.assertIn("1 of 2 exchanges has no single agreed price", r["detail"])
+
+    def test_the_price_leaves_a_lightning_pass_a_pass(self):
+        for price, words in ((True, "read from the payer's terms_accepted records for 2 exchanges"),
+                             (False, "the peer's price is NOT_CHECKED; 2 of 2 exchanges have")):
+            with self.subTest(price=price):
+                rows = self.paid()
+                rows[2] += [self.terms(f"pay-ex-{k}", cid=f"t{k}", price=price) for k in range(2)]
+                r = self.lightning(rows, self.checks_dir())
+                self.assertEqual((r["result"], r["not_checked"]), ("PASS", []))
+                self.assertIn(words, r["detail"])
+                self.assertIn("price.json", [p["path"] for p in r["proof"]])
+
+    def test_a_terms_record_before_the_window_is_not_read(self):
+        old = self.terms()
+        old["timestamp"] = "2026-10-01T00:00:00Z"
+        r = self.lightning({2: [old]}, window="2026-11-01T01:38:00Z")
+        self.assertEqual(self.price(), {"state": "not_checked", "unread": 0, "exchanges": []})
+        self.assertIn("the records read hold no exchange the payer accepted terms for or paid on", r["detail"])
+
+    def test_a_paid_exchange_with_no_terms_record_is_not_checked_beside_another_that_has_one(self):
+        paid = self.observation(None, "ab" * 32, exchange_id="pay-ex-9")
+        self.live_ledgers({1: [paid], 3: [self.terms()]})
+        self.assertEqual((self.price()["state"], self.price()["unread"], len(self.price()["exchanges"])),
+                         ("not_checked", 1, 2))
+
+    def test_a_model_name_cannot_stop_the_finding(self):
+        r = self.live_ledgers({1: [self.terms(model="vendor/verified")]})
+        self.assertEqual((r["result"], self.price()["state"]), ("NOT_CHECKED", "read"))
+        self.assertNotIn("vendor/verified", r["detail"])
+
+    def test_with_no_ledger_read_the_price_is_still_not_checked(self):
+        self.run_step(ROOT / "population" / "live", env={k: v for k, v in os.environ.items() if k != "LAB_DIR"})
+        self.assertEqual(self.price(), {"state": "not_checked", "unread": 0, "exchanges": []})
+
     def live_with_preimage(self, preimage, payment_hash, role="payer"):
         return self.live_ledgers({1: [self.observation(preimage, payment_hash, role)]})
 
@@ -895,6 +983,8 @@ class Step06SettleTest(unittest.TestCase):
         self.assertEqual(r["asserts"], step.LIGHTNING_ASSERTS)
         self.assertEqual(r["not_checked"], [])
         self.assertEqual(finding.gaps(r["detail"]), [(
+            "the peer's price is NOT_CHECKED; 2 of 2 exchanges have no single agreed price in the payer's "
+            "terms_accepted records (no record, price members missing, or records that disagree)", step.PRICE_ISSUE), (
             "a public ledger's count of each node's settlements (Lightning has none; the counterparty's signed book "
             "stands in)", step.PUBLIC_LEDGER_ISSUE)])
         checks = self.judged()

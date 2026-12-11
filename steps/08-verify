@@ -91,7 +91,7 @@ BROKE = "the step runs to the end and writes its finding"
 NUMBERS = {"04": ["counts.json"], "06": ["volume.json"], "07": ["first-answered.json"], "13": ["pairs.json"]}
 # On a live run, the files a step's judge writes again: removed from the copy before it runs, so each must be
 # written again and be the cited bytes (a copied file is never compared with itself).
-LIVE_AGAIN = {"05": ["*/checks.json", "*/held-*.json"], "09": ["checks.json", "outcome.json"], "01": ["*/checks.json", "*/verifier.json"], "02": ["*/checks.json", "*/verify.json", "*/verify.stderr.txt"], "04": ["*/rows.json"], "07": ["first-answered.json"], "06": ["checks.json"], "13": ["pairs.json"], "12": ["*/commitment.json", "*/disclosure-policy.json", "*/staple-verify.json"]}
+LIVE_AGAIN = {"05": ["*/checks.json", "*/held-*.json"], "09": ["checks.json", "outcome.json"], "01": ["*/checks.json", "*/verifier.json"], "02": ["*/checks.json", "*/verify.json", "*/verify.stderr.txt"], "04": ["*/rows.json"], "07": ["first-answered.json"], "06": ["checks.json", "price.json"], "13": ["pairs.json"], "12": ["*/commitment.json", "*/disclosure-policy.json", "*/staple-verify.json"]}
 # A live finding without the file its step's re-derivable proof always holds predates that shape (old_shape).
 OLD_SHAPE_ISSUE = "evidence-network/loop: a live run made after the step keeps its proof in the shape 08 re-derives"
 
@@ -915,6 +915,10 @@ def rederive_06_live(m, c):
             not_checked.append(m.live.not_checked(n["name"], "data_dir"))
             details.append(f"node {n['name']}: not checked, data_dir or its ledger not set or unreadable")
     m.main_lightning(pop, c.work, c.started, found, proof, details, not_checked)
+    # price.json is compared with the cited bytes only when cited: records that carry accepted_terms must cite it.
+    if any("accepted_terms" in f for f in found.values()) and \
+            "price.json" not in {p["path"] for p in c.record["proof"]}:
+        raise Mismatch("the records carry accepted_terms, and the proof cites no price.json")
     return load(c.work / "finding.json")
 
 

@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -608,7 +609,7 @@ class Step02LiveVerifyTest(JoinedLab):
         saved = dict(os.environ)
         os.environ.update(self.env)
         try:
-            mod.subprocess = type("S", (), {"run": staticmethod(run), "CompletedProcess": subprocess.CompletedProcess})
+            mod.subprocess = types.SimpleNamespace(**{**vars(subprocess), "run": run})
             pop = json.loads((self.pop / "population.json").read_text())
             self.assertEqual(mod.main_live(pop, out, "2026-10-31T00:00:00Z"), 0)
         finally:
@@ -697,6 +698,9 @@ class Step02ReceiptOfflineTest(unittest.TestCase):
             i = json.loads(p.read_text())
             i["receipt_check"] = self.m.RECEIPT_CHECK
             p.write_text(json.dumps(i, indent=2, sort_keys=True) + "\n")
+        return self.judge()
+
+    def judge(self):
         pop = json.loads((ROOT / "population" / "live" / "population.json").read_text())
         self.m.judge_live(pop, self.out, json.loads((self.out / "finding.json").read_text())["started"])
         return json.loads((self.out / "finding.json").read_text())
@@ -725,13 +729,17 @@ class Step02ReceiptOfflineTest(unittest.TestCase):
             v.main(["--population", str(ROOT / "population" / "live"), "--out", str(self.tmp / "08-verify")])
             return (json.loads((self.tmp / "08-verify" / "finding.json").read_text()),
                     {e["dir"]: e for e in json.loads((self.tmp / "08-verify" / "verified.json").read_text())["steps"]})
-        f, entries = verify()  # live-8 as found: before the offline check, its receipts are capsulectl's reading
+        # 08 compares verify.json byte for byte, and live-8's is what the capsulectl of its day printed: judge the
+        # unmarked run again with the installed one, leaving its receipts as live-8 found them.
+        self.judge()
+        f, entries = verify()  # before the offline check, its receipts are capsulectl's reading
         self.assertEqual(entries["02-book"]["status"], "reproduced", entries["02-book"]["problems"])
-        self.assertIn(v.WITNESS_ISSUE, {x["issue"] for x in f["not_checked"]})
+        receipts = "step 02: each witness receipt's verified state"  # its issue also names 08's other gaps
+        self.assertIn((receipts, v.WITNESS_ISSUE), {(x["what"], x["issue"]) for x in f["not_checked"]})
         self.mark_and_judge()
         f, entries = verify()
         self.assertEqual(entries["02-book"]["status"], "reproduced", entries["02-book"]["problems"])
-        self.assertNotIn(v.WITNESS_ISSUE, {x["issue"] for x in f["not_checked"]})
+        self.assertNotIn(receipts, {x["what"] for x in f["not_checked"]})
         from unittest import mock
         with mock_env(LOOP_STEP02_BOOK_BIN=str(self.tmp / "no-driver")):  # a marked run is never held on trust
             _, entries = verify()
