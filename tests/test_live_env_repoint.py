@@ -46,10 +46,10 @@ class RepointTest(unittest.TestCase):
             out[k] = str(path)
         return out
 
-    def run_it(self, extra=None, path=None):
-        e = {k: v for k, v in os.environ.items() if k not in STAGED}
+    def run_it(self, extra=None, path=None, cwd=None):
+        e = {k: v for k, v in os.environ.items() if k not in STAGED and k != "LOOP_LIVE_ENV"}
         e.update(self.new if extra is None else extra)
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), "repoint", str(path or self.env)], env=e, capture_output=True, text=True)
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "repoint", str(path or self.env)], env=e, cwd=cwd, capture_output=True, text=True)
 
     def read(self, *names):
         """The values a fresh bash reads from the env file."""
@@ -77,38 +77,79 @@ class RepointTest(unittest.TestCase):
         # The line lab.sh roll keeps for a person if a later proof fails.
         self.assertIn(f"rollback: mv {backups[0]} {self.env}", r.stdout)
 
-    def test_a_line_with_two_assignments_keeps_the_one_the_roll_does_not_move(self):
+    def test_a_line_with_two_assignments_is_left_as_it_is_and_the_roll_block_wins(self):
         # The payer's real line (loop#565): the 12-03 repoint replaced it whole and the next run had no LEXE_PLUGIN.
         wallet = "/home/looplab/lab-bin/lexe-wallet"
         pay = self.staged(PAY)
-        self.env.write_text(OLD + f"export PAY_LIGHTNING_ARCHIVE=/home/looplab/lab-bin-436/pay-lightning-pe5.tar.gz LEXE_PLUGIN={wallet}\n"
-                            "export LAB_ONLY='lab-1 lab-3' MESH_LLM_RUNTIME=\"/old runtime\" CAPSULES_SRC=/old/c LAB_TWINS=1  # nodes\n")
-        r = self.run_it({**self.new, **pay, "LAB_REPOINT_KEYS": " ".join([*self.new, *pay])})
-        self.assertEqual(r.returncode, 0, r.stderr)
+        line = f"export PAY_LIGHTNING_ARCHIVE=/home/looplab/lab-bin-436/pay-lightning-pe5.tar.gz LEXE_PLUGIN={wallet}\n"
+        self.env.write_text(OLD + line)
         want = {**self.new, **pay}
-        self.assertEqual(self.read(*want), list(want.values()))
-        self.assertEqual(self.read("LEXE_PLUGIN", "LAB_ONLY", "LAB_TWINS", "LAB_DIR", "LAB_PAYMENTS"), [wallet, "lab-1 lab-3", "1", "/lab", "1"])
-        self.assertIn(f"export PAY_LIGHTNING_ARCHIVE={pay['PAY_LIGHTNING_ARCHIVE']} LEXE_PLUGIN={wallet}\n", self.env.read_text())
-
-    def test_an_operator_right_after_a_value_is_not_part_of_it(self):
-        self.env.write_text(OLD + "export CAPSULES_BIN=/old/capsules&&export LAB_AFTER=yes;export LAB_LAST=1\n")
-        r = self.run_it()
+        r = self.run_it({**want, "LAB_REPOINT_KEYS": " ".join(want)})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"export CAPSULES_BIN={self.new['CAPSULES_BIN']}&&export LAB_AFTER=yes;export LAB_LAST=1\n", self.env.read_text())
-        self.assertEqual(self.read("CAPSULES_BIN", "LAB_AFTER", "LAB_LAST"), [self.new["CAPSULES_BIN"], "yes", "1"])
+        self.assertEqual(self.read(*want), list(want.values()))
+        self.assertEqual(self.read("LEXE_PLUGIN", "LAB_DIR", "LAB_PAYMENTS"), [wallet, "/lab", "1"])
+        self.assertTrue(self.env.read_text().startswith(OLD + line + "# >>> lab roll"), self.env.read_text())
 
-    def test_the_proof_reads_the_file_as_the_daily_run_does_with_loop_live_env_set(self):
-        # An override that applies only inside the daily run (which has LOOP_LIVE_ENV) still counts.
-        old_bin = self.staged({"OLD": "old-capsules"})["OLD"]
-        text = OLD + f'if [ "${{LOOP_LIVE_ENV-}}" = {self.env} ]; then export CAPSULES_BIN={old_bin}; fi\n'
-        self.env.write_text(text)
-        self.refused(self.run_it(), text, "reads another CAPSULES_BIN")
+    def test_the_next_roll_replaces_the_block_and_keeps_what_it_does_not_move(self):
+        pay = self.staged(PAY)
+        want = {**self.new, **pay}
+        self.assertEqual(self.run_it({**want, "LAB_REPOINT_KEYS": " ".join(want)}).returncode, 0)
+        newer = self.staged({k: "next/" + rel for k, rel in STAGED.items()})
+        r = self.run_it(newer)  # a roll that moves no pay-lightning keeps the last one's
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read(*newer, *pay), [*newer.values(), *pay.values()])
+        text = self.env.read_text()
+        self.assertTrue(text.startswith(OLD + "# >>> lab roll"), text)
+        self.assertEqual(text.count("# >>> lab roll"), 1)
+        self.assertEqual(text.count("MESH_LLM_SRC="), 2)  # the file's own line and the block's
 
-    def test_a_rewrite_that_would_change_another_variable_is_refused(self):
-        # A value built from a moved one changes with it: nobody asked for that.
-        text = OLD + 'export LAB_TOOL="$CAPSULES_BIN-tool"\n'
+    def test_a_value_with_blanks_and_quotes_is_read_back_as_given(self):
+        new = self.staged({k: "it's a dir/" + rel for k, rel in STAGED.items()})
+        for _ in range(2):  # the second run reads the first one's block
+            r = self.run_it(new)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read(*new), list(new.values()))
+
+    def test_a_variable_derived_earlier_from_a_moved_one_is_refused_by_name(self):
+        # The block comes last, so these would keep pointing into the build the roll replaces.
+        for name, line in (("LAB_TOOL", 'export LAB_TOOL="$CAPSULES_SRC/bin"'), ("PATH", 'export PATH="$PATH:$MESH_LLM_SRC"'),
+                           ("LAB_SAME", "LAB_SAME=$CAPSULES_BIN")):
+            with self.subTest(name):
+                text = OLD + "export CAPSULES_SRC=/old/c\n" + line + "\n"
+                self.env.write_text(text)
+                self.refused(self.run_it(), text, f"still pointing into the build the roll replaces: {name}")
+
+    def test_a_variable_pointing_beside_a_moved_file_in_the_old_staged_dir_is_refused(self):
+        old = self.tmp / "ml-old"
+        old.mkdir()
+        (old / ".asg-lab-rebuild").write_text("")
+        text = OLD + f"export CAPSULES_BIN={old}/capsules\nexport LAB_EXTRA={old}/native-runtimes/x\n"
         self.env.write_text(text)
-        self.refused(self.run_it(), text, "would also change LAB_TOOL")
+        self.refused(self.run_it(), text, "still pointing into the build the roll replaces: LAB_EXTRA")
+
+    def test_the_proof_reads_the_file_with_loop_live_env_as_the_daily_run_has_it(self):
+        # The daily run holds the string it was started with, relative or not; a line that depends on it counts.
+        text = OLD + 'if [ "${LOOP_LIVE_ENV-}" = ./labenv.sh ]; then export LAB_HINT="$CAPSULES_BIN"; fi\n'
+        self.env.write_text(text)
+        for env, path in (({"LOOP_LIVE_ENV": "./labenv.sh"}, self.env), ({}, "./labenv.sh")):
+            with self.subTest(env):
+                r = self.run_it({**self.new, **env}, path=path, cwd=self.tmp)
+                self.refused(r, text, "still pointing into the build the roll replaces: LAB_HINT")
+
+    def test_a_file_that_returns_before_the_block_is_refused(self):
+        text = OLD + "return 0\n"
+        self.env.write_text(text)
+        self.refused(self.run_it(), text, "reads another MESH_LLM_BIN")
+
+    def test_a_variable_that_would_read_differently_is_refused(self):
+        text = OLD + "export LAB_NONCE=$RANDOM$RANDOM$RANDOM\n"
+        self.env.write_text(text)
+        self.refused(self.run_it(), text, "would also change LAB_NONCE")
+
+    def test_a_block_someone_edited_is_not_rewritten(self):
+        text = OLD + "# >>> lab roll: the deployed build (the next roll replaces this block) >>>\necho by hand\n# <<< lab roll <<<\n"
+        self.env.write_text(text)
+        self.refused(self.run_it(), text, "a line the roll did not write")
 
     def test_a_staged_path_that_is_missing_or_of_the_wrong_kind_is_refused(self):
         for key, value in (("CAPSULES_BIN", str(self.tmp / "none")), ("MESH_LLM_BIN", self.new["CAPSULES_SRC"]),
@@ -137,25 +178,10 @@ class RepointTest(unittest.TestCase):
         self.env.write_text(OLD + "export PAY_LIGHTNING_BIN=/old/pay\n")
         r = self.run_it({**self.new, **pay})  # exported but not named: an inherited value is never written
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("PAY_LIGHTNING_BIN=/old/pay", self.env.read_text())
-        self.assertNotIn("PAY_LIGHTNING_SRC", self.env.read_text())
+        self.assertEqual(self.read("PAY_LIGHTNING_BIN", "PAY_LIGHTNING_SRC"), ["/old/pay", ""])
         r = self.run_it({**self.new, **pay, "LAB_REPOINT_KEYS": " ".join([*self.new, *pay])})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(*pay), list(pay.values()))
-        self.assertNotIn("/old/pay", self.env.read_text())
-
-    def test_a_name_with_digits_is_replaced_in_place_roll_after_roll(self):
-        # PAY_LIGHTNING_SHA256 holds digits: two rolls leave one line for it, holding the second value.
-        pay = self.staged(PAY)
-        self.env.write_text(OLD + "export PAY_LIGHTNING_SHA256=old\n")
-        keys = " ".join([*self.new, *pay, "PAY_LIGHTNING_SHA256"])
-        for content in ("one", "two"):
-            Path(pay["PAY_LIGHTNING_ARCHIVE"]).write_text(content)
-            value = hashlib.sha256(content.encode()).hexdigest()
-            r = self.run_it({**self.new, **pay, "PAY_LIGHTNING_SHA256": value, "LAB_REPOINT_KEYS": keys})
-            self.assertEqual(r.returncode, 0, r.stderr)
-        lines = [l for l in self.env.read_text().splitlines() if "PAY_LIGHTNING_SHA256=" in l]
-        self.assertEqual(lines, ["export PAY_LIGHTNING_SHA256=" + value])
 
     def test_a_named_pay_lightning_value_the_roll_did_not_export_changes_nothing(self):
         r = self.run_it({**self.new, "LAB_REPOINT_KEYS": " ".join([*self.new, "PAY_LIGHTNING_BIN"])})
@@ -184,20 +210,6 @@ class RepointTest(unittest.TestCase):
         self.assertIn("CAPSULES_SRC", r.stderr)
         self.assertEqual(self.env.read_text(), OLD)
         self.assertEqual(list(self.tmp.glob("*.pre-*")), [])
-
-    def test_a_later_assignment_that_points_back_at_a_readable_old_path_is_refused(self):
-        # An indented assignment is not a line the rewrite owns; sourced last, it still wins, so the proof reads the old path.
-        old_src = self.staged({"OLD": "old-src/"})["OLD"]
-        text = OLD + f"  export MESH_LLM_SRC={old_src}\n"
-        self.env.write_text(text)
-        self.refused(self.run_it(), text, "reads another MESH_LLM_SRC")
-
-    def test_a_proof_that_reads_bytes_that_are_not_text_is_a_failed_proof(self):
-        self.env.write_text(OLD + "printf '\\377' >&2; export MESH_LLM_BIN=$'\\xff'\n")
-        text = self.env.read_text()
-        r = self.run_it()
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertEqual(self.env.read_text(), text)
 
     def test_usage_and_a_missing_file(self):
         self.assertEqual(subprocess.run([sys.executable, "-I", str(SCRIPT)], capture_output=True).returncode, 2)

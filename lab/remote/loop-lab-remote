@@ -150,12 +150,13 @@ if not os.path.isfile(os.path.join(part, ".asg-lab-rebuild")):
     fail("the tar has no marker")
 '
 kit_ok() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]]; }
-# roll-apply: the environment file's build variables (and pay-lightning's, when the staged dir has it) point at the staged dir. Only each
-# assigned value changes (another assignment on the same line stays), and the file is replaced atomically, only after a fresh bash
-# reads every moved variable as set here and every other one as before, and every moved path is readable (loop#565). The payer's
-# scripts/live_env_repoint.py does the same; this wrapper is deployed alone, so it carries its own copy.
+# roll-apply: the environment file's build variables (and pay-lightning's, when the staged dir has it) point at the staged dir, through
+# one marked block at the end of the file; no other line changes (loop#565). The file is replaced atomically, the previous one kept
+# beside it, and only after a fresh bash reads every moved variable as set here, no other variable still pointing into the build being
+# replaced or reading differently, and every moved path readable. The payer's scripts/live_env_repoint.py does the same; this wrapper
+# is deployed alone, so it carries its own copy.
 set_build_py='
-import hashlib, os, re, shlex, subprocess, sys
+import hashlib, os, re, shlex, subprocess, sys, time
 path, d = sys.argv[1:]
 want = {"MESH_LLM_BIN": d + "/mesh-llm", "MESH_LLM_RUNTIME": d + "/native-runtimes", "CAPSULES_BIN": d + "/capsules"}
 # A staged dir with the payment plugin (loop#565): roll-apply installed it on the paying nodes here, so `running` and the
@@ -180,33 +181,27 @@ for k, v in want.items():
         bad.append(k)
 if bad:
     die("not readable as staged: " + ", ".join(bad))
-word = r"(?:\x27[^\x27]*\x27|\x22(?:\\.|[^\x22\\])*\x22|\\.|[^\s;&|<>()\x27\x22\\])*"
-head_re = re.compile(r"(export\s+)?(?=[A-Za-z_][A-Za-z0-9_]*=)")
-assign_re = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=" + word + r"(\s*)")
-lines, seen = open(path).read().split("\n"), set()
-for i, line in enumerate(lines):
-    head = head_re.match(line)
-    if not head:
-        continue
-    out, pos = [head.group(0)], head.end()
-    while True:
-        m = assign_re.match(line, pos)
-        if not m:
-            break
-        name = m.group(1)
-        if name in want:
-            out.append(name + "=" + shlex.quote(want[name]) + m.group(2))
-            seen.add(name)
-        else:
-            out.append(m.group(0))
-        pos = m.end()
-        if not m.group(2):
-            break
-    lines[i] = "".join(out) + line[pos:]
-text = "\n".join(lines)
-for k in want:
-    if k not in seen:
-        text = text.rstrip("\n") + "\n" + k + "=" + shlex.quote(want[k]) + "\n"
+begin = "# >>> lab roll: the deployed build (the next roll replaces this block) >>>"
+end = "# <<< lab roll <<<"
+old_text = open(path).read()
+kept, block, inside = [], {}, False
+for line in old_text.split("\n"):
+    if line == begin and not inside:
+        inside = True
+    elif line == end and inside:
+        inside = False
+    elif inside:
+        words = shlex.split(line)
+        if len(words) != 2 or words[0] != "export" or "=" not in words[1]:
+            die("the roll block holds a line the roll did not write")
+        name, value = words[1].split("=", 1)
+        block[name] = value
+    else:
+        kept.append(line)
+if inside:
+    die("the roll block has no end line")
+block.update(want)
+text = "\n".join(kept).rstrip("\n") + "\n" + begin + "\n" + "".join("export " + k + "=" + shlex.quote(v) + "\n" for k, v in block.items()) + end + "\n"
 mode = os.stat(path).st_mode & 0o777
 tmp = path + ".roll.tmp"
 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -223,11 +218,28 @@ def sourced(p):
     pairs = (e.split("=", 1) for e in r.stdout.decode("utf-8", "replace").split("\0") if "=" in e)
     return {k: v for k, v in pairs if k not in ("_", "SHLVL", "PWD", "OLDPWD")}
 before, after = sourced(path), sourced(tmp)
-wrong = [k for k, v in want.items() if after.get(k) != v]
-lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))
-if wrong or lost:
+def refuse(why):
     os.unlink(tmp)
-    die("sourcing the new file reads another " + ", ".join(wrong) if wrong else "the new file would also change " + ", ".join(lost))
+    die(why)
+wrong = [k for k, v in want.items() if after.get(k) != v]
+if wrong:
+    refuse("sourcing the new file reads another " + ", ".join(wrong))
+gone = {before[k] for k, v in want.items() if k != "PAY_LIGHTNING_SHA256" and before.get(k) and before[k] != v}
+for k in ("MESH_LLM_BIN", "CAPSULES_BIN"):
+    old_dir = os.path.dirname(before.get(k, ""))
+    if old_dir != d and os.path.isfile(os.path.join(old_dir, ".asg-lab-rebuild")):
+        gone.add(old_dir)
+stale = sorted(k for k, v in after.items() if k not in want and any(re.search(re.escape(p) + r"(?=$|[/:\s])", v) for p in gone))
+if stale:
+    refuse("still pointing into the build the roll replaces: " + ", ".join(stale))
+lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))
+if lost:
+    refuse("the new file would also change " + ", ".join(lost))
+backup = path + ".pre-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    os.fchmod(f.fileno(), mode)
+    f.write(old_text)
 os.replace(tmp, path)
 '
 node_ok() { [[ ${1:-} =~ ^lab-[1-4]$ ]] && [[ " $LAB_ONLY " == *" $1 "* ]]; }

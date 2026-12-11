@@ -6,13 +6,16 @@
 `lab.sh roll` ends with `$ASG_LIVE_ENV repoint <env file>`, the step that makes the daily run's own environment name the new
 build. asg-agent-team-ethan's asg-live-env does that from a laptop over gcloud and refuses while a live run holds the lab,
 so inside live_daily.sh (which holds LIVE_RUN and runs on the lab host) the roll is told to use this script instead
-(ASG_LIVE_ENV). It rewrites the build variables roll names in LAB_REPOINT_KEYS (by default MESH_LLM_BIN, MESH_LLM_RUNTIME,
+(ASG_LIVE_ENV). It writes the build variables roll names in LAB_REPOINT_KEYS (by default MESH_LLM_BIN, MESH_LLM_RUNTIME,
 MESH_LLM_SRC, CAPSULES_BIN and CAPSULES_SRC; a staged dir with pay-lightning adds PAY_LIGHTNING_BIN, PAY_LIGHTNING_ARCHIVE,
-PAY_LIGHTNING_SHA256 and PAY_LIGHTNING_SRC, loop#565) in ENV_FILE to the values roll exported (the staged dir's). Only the
-assigned value changes: another assignment on the same line stays. Before the new file takes ENV_FILE's place it is proved:
-every path it moves is readable and of the right kind, a fresh bash reads each moved variable as the roll set it, and every
-other variable reads as it did from the old file. A file that fails the proof is dropped and ENV_FILE is not touched (exit 1).
-On success the old file is kept as ENV_FILE.pre-<UTC time>, with the same mode, and its name is printed. Nothing is started or paid.
+PAY_LIGHTNING_SHA256 and PAY_LIGHTNING_SRC, loop#565), as roll exported them (the staged dir's), into one marked block at
+the end of ENV_FILE. The block is the only thing it edits: every other line stays as it is, and the block, being last, wins.
+
+Before the new file takes ENV_FILE's place it is proved: every path it names is readable and of the right kind; a fresh bash
+reads each moved variable as the roll set it; no other variable still points into the build being replaced (one derived
+earlier in the file from a moved one would), and none reads differently than before. A file that fails the proof is dropped
+and ENV_FILE is not touched (exit 1). On success the old file is kept as ENV_FILE.pre-<UTC time>, with the same mode, and its
+name is printed. Nothing is started or paid.
 """
 import hashlib
 import os
@@ -26,10 +29,8 @@ import time
 KEYS = ("MESH_LLM_BIN", "MESH_LLM_RUNTIME", "MESH_LLM_SRC", "CAPSULES_BIN", "CAPSULES_SRC")
 PAY_KEYS = ("PAY_LIGHTNING_BIN", "PAY_LIGHTNING_ARCHIVE", "PAY_LIGHTNING_SHA256", "PAY_LIGHTNING_SRC")
 DIR_KEYS = ("MESH_LLM_RUNTIME", "MESH_LLM_SRC", "CAPSULES_SRC", "PAY_LIGHTNING_SRC")
-# One shell word (it ends at a blank or an operator), and the assignments a line starts with (`export A=1 B='two words'`).
-WORD = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\])*"""
-LINE_HEAD = re.compile(r"(export\s+)?(?=[A-Za-z_][A-Za-z0-9_]*=)")
-ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=" + WORD + r"(\s*)")
+BEGIN = "# >>> lab roll: the deployed build (the next roll replaces this block) >>>"
+END = "# <<< lab roll <<<"
 
 
 def keys(env=os.environ):
@@ -43,29 +44,26 @@ def keys(env=os.environ):
 
 
 def rewrite(text, want):
-    """`text` with the value of each wanted assignment replaced where it stands; a name it never assigns is appended."""
-    lines, seen = text.split("\n"), set()
-    for i, line in enumerate(lines):
-        head = LINE_HEAD.match(line)
-        if not head:
-            continue
-        out, pos = [head.group(0)], head.end()
-        while (m := ASSIGN.match(line, pos)):
-            name = m.group(1)
-            if name in want:
-                out.append(name + "=" + shlex.quote(want[name]) + m.group(2))
-                seen.add(name)
-            else:
-                out.append(m.group(0))
-            pos = m.end()
-            if not m.group(2):
-                break
-        lines[i] = "".join(out) + line[pos:]
-    text = "\n".join(lines)
-    for k in want:
-        if k not in seen:
-            text = text.rstrip("\n") + "\nexport " + k + "=" + shlex.quote(want[k]) + "\n"
-    return text
+    """`text` with the roll's block last, holding what the earlier block held and `want` over it. No other line changes."""
+    kept, block, inside = [], {}, False
+    for line in text.split("\n"):
+        if line == BEGIN and not inside:
+            inside = True
+        elif line == END and inside:
+            inside = False
+        elif inside:
+            words = shlex.split(line)
+            if len(words) != 2 or words[0] != "export" or "=" not in words[1]:
+                raise ValueError("the roll's block holds a line the roll did not write")
+            name, value = words[1].split("=", 1)
+            block[name] = value
+        else:
+            kept.append(line)
+    if inside:
+        raise ValueError("the roll's block has no end line")
+    block.update(want)
+    body = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in block.items())
+    return "\n".join(kept).rstrip("\n") + "\n" + BEGIN + "\n" + body + END + "\n"
 
 
 def unusable(want):
@@ -108,9 +106,18 @@ def sourced(path, live):
     return {k: v for k, v in pairs if k not in ("_", "SHLVL", "PWD", "OLDPWD")}
 
 
-def disproved(old, new, want):
+def replaced(before, want):
+    """The paths of the build the roll replaces: each moved path's old value, and the old staged dir (it holds stage's marker)."""
+    old = {before[k] for k, v in want.items() if k != "PAY_LIGHTNING_SHA256" and before.get(k) and before[k] != v}
+    for k in ("MESH_LLM_BIN", "CAPSULES_BIN"):
+        d = os.path.dirname(before.get(k, ""))
+        if k in want and d != os.path.dirname(want[k]) and os.path.isfile(os.path.join(d, ".asg-lab-rebuild")):
+            old.add(d)
+    return old
+
+
+def disproved(old, new, want, live):
     """Why the file at `new` may not replace the one at `old`, or "" when it may."""
-    live = os.path.abspath(old)
     try:
         before, after = sourced(old, live), sourced(new, live)
     except Exception:  # a hung or broken proof is a failed proof, whatever it raised
@@ -120,6 +127,11 @@ def disproved(old, new, want):
     wrong = [k for k, v in want.items() if after.get(k) != v]
     if wrong:
         return "sourcing the new file reads another " + ", ".join(wrong)
+    gone = replaced(before, want)
+    stale = sorted(k for k, v in after.items()
+                   if k not in want and any(re.search(re.escape(p) + r"(?=$|[/:\s])", v) for p in gone))
+    if stale:
+        return "still pointing into the build the roll replaces: " + ", ".join(stale)
     lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))
     return "the new file would also change " + ", ".join(lost) if lost else ""
 
@@ -150,8 +162,14 @@ def repoint(path, env=os.environ):
     old = open(path).read()
     mode = os.stat(path).st_mode & 0o777
     tmp = path + ".repoint.tmp"
-    write_private(tmp, rewrite(old, want), mode)
-    why = disproved(path, tmp, want)
+    try:
+        text = rewrite(old, want)
+    except ValueError as e:
+        sys.stderr.write(f"live_env_repoint: {e}; the env file is unchanged\n")
+        return 1
+    write_private(tmp, text, mode)
+    # The daily run reads the file with LOOP_LIVE_ENV holding the string it was started with, which is what roll passes here.
+    why = disproved(path, tmp, want, env.get("LOOP_LIVE_ENV") or path)
     if why:
         os.unlink(tmp)
         sys.stderr.write(f"live_env_repoint: {why}; the env file is unchanged\n")

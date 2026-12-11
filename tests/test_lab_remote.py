@@ -240,31 +240,30 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual(self.wrapper(f"roll-restore {self.KID}").returncode, 0)
         self.assertEqual(self.env_file.read_text(), self.old_env)
 
-    def test_roll_apply_keeps_the_other_assignment_on_a_line_it_changes(self):
-        # loop#565: a line holding two assignments keeps the one the roll does not move.
-        self.env_file.write_text(self.old_env.replace(f"CAPSULES_BIN={TRUE}\n", f"export CAPSULES_BIN={TRUE} LEXE_PLUGIN=/w/lexe-wallet\n"))
+    def test_roll_apply_adds_one_block_leaves_every_other_line_and_keeps_the_previous_file(self):
+        # loop#565: a line holding two assignments stays as it is; the block after it wins, and a second roll replaces the block.
+        old = self.old_env.replace(f"CAPSULES_BIN={TRUE}\n", f"export CAPSULES_BIN={TRUE} LEXE_PLUGIN=/w/lexe-wallet\n")
+        self.env_file.write_text(old)
         self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
         r = self.wrapper(f"roll-apply {self.KID} {self.d}")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"export CAPSULES_BIN={self.d}/capsules LEXE_PLUGIN=/w/lexe-wallet\n", self.env_file.read_text())
-
-    def test_roll_apply_keeps_an_operator_right_after_a_value_it_changes(self):
-        self.env_file.write_text(self.old_env.replace(f"CAPSULES_BIN={TRUE}\n", f"CAPSULES_BIN={TRUE}&&LAB_AFTER=yes\n"))
-        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
+        self.assertEqual([p.read_text() for p in self.env_file.parent.glob(self.env_file.name + ".pre-*")], [old])
         r = self.wrapper(f"roll-apply {self.KID} {self.d}")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"CAPSULES_BIN={self.d}/capsules&&LAB_AFTER=yes\n", self.env_file.read_text())
+        text = self.env_file.read_text()
+        self.assertTrue(text.startswith(old + "# >>> lab roll"), text)
+        self.assertEqual(text.count("# >>> lab roll"), 1)
+        out = subprocess.run(["bash", "-c", f'. {self.env_file}; echo "$CAPSULES_BIN $LEXE_PLUGIN"'], capture_output=True, text=True).stdout
+        self.assertEqual(out.split(), [f"{self.d}/capsules", "/w/lexe-wallet"])
 
     def test_roll_apply_leaves_the_environment_file_when_the_new_one_does_not_prove(self):
         missing = self.tmp / "stage" / "no-runtime"
         shutil.copytree(self.d, missing)
         (missing / "native-runtimes").rmdir()
-        override = f"  MESH_LLM_BIN={TRUE}\n"  # sourced last, it points back at the old build
-        derived = 'LAB_TOOL="$CAPSULES_BIN-tool"\n'
         self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
         for extra, d, why in (("", missing, "not readable as staged: MESH_LLM_RUNTIME"),
-                              (override, self.d, "reads another MESH_LLM_BIN"),
-                              (derived, self.d, "would also change LAB_TOOL")):
+                              ('LAB_TOOL="$CAPSULES_BIN"\n', self.d, "still pointing into the build the roll replaces: LAB_TOOL"),
+                              ("LAB_NONCE=$RANDOM$RANDOM$RANDOM\n", self.d, "would also change LAB_NONCE")):
             with self.subTest(why):
                 self.env_file.write_text(self.old_env + extra)
                 r = self.wrapper(f"roll-apply {self.KID} {d}")
