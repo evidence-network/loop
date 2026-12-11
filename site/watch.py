@@ -405,6 +405,11 @@ def history_pages(node_id, commitment, policy_doc, no_policy="nopolicy"):
 HISTORY_CSS = (HERE / VIEWER / "history-view.css").read_text(encoding="utf-8")
 
 
+# What the page checked of the policy behind "What this node shares", said on the page itself.
+POLICY_CHECKED = ("What this node shares is read from the sharing policy file its commitment names, after checking that "
+                  "the file's digest matches. This page did not check either signature.")
+
+
 def history_page(doc):
     """The static page for one input: the view's stylesheet inline, its script as vendored, the input as JSON."""
     blob = json.dumps(doc, sort_keys=True, separators=(",", ":"))
@@ -415,6 +420,7 @@ def history_page(doc):
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{e(title)}</title><style>{HISTORY_CSS}</style></head><body>\n"
             "<p><a href=\"../../index.html\">Back to the watch page</a></p>\n<div id=\"history\"><noscript>This page needs script to draw the history.</noscript></div>\n"
+            f"<p>{e(POLICY_CHECKED)}</p>\n"
             f"<script type=\"application/json\" id=\"history-input\">{blob}</script>\n"
             f"<script src=\"../../{VIEWER}/history-view.iife.js\"></script>\n"
             "<script>HistoryView.renderHistoryView(JSON.parse(document.getElementById(\"history-input\").textContent), "

@@ -25,6 +25,7 @@ import datetime
 import html
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def card_text(c):
         since = c["started"] or "an unknown date"
     witnessed = ("Witness receipts (an outside party's signed note that it saw a summary): from " + ", ".join(c["witnesses"])
                  if c["witnesses"] else "It carries no witness receipt (an outside party's signed note that it saw a summary), "
-                                        "so nobody outside the seller has confirmed these summaries")
+                                        "so this run has nothing from outside the seller confirming these summaries")
     return (f"since {since} the seller has signed {n} summar{'y' if n == 1 else 'ies'} of its own record book; the latest "
             f"covers {size if size is not None else 'an unknown number of'} {'entry' if size == 1 else 'entries'} (an entry "
             f"is one thing the seller wrote down, not one sale). {witnessed}")
@@ -145,12 +146,14 @@ PARTS = (("Purchase", ("05", "06")), ("Seller's history card", ("07", "12")))
 def step_line(nn, name, res, out, not_run=None):
     """One step in plain words; a failed step names its log (the step's own output, else its finding). `not_run` says why
     a step that needed the run never ran, whatever result loop.sh recorded for it."""
+    d = Path(out) / f"{nn}-{name}"
     if not_run:
-        what = f"not run, because {not_run}"
+        # loop.sh keeps the stopped run's log beside the finding of each step that needed it.
+        log = d / "goose-rehearsal.log"
+        what = f"not run, because {not_run}" + (f" \u2014 see {log}" if log.is_file() else "")
     elif res == "PASS":
         what = f"checked: {CHECKS[nn]}" if nn in CHECKS else "checked"
     elif res in ("FAIL", "MALFORMED"):
-        d = Path(out) / f"{nn}-{name}"
         log = d / "loop-step.log" if (d / "loop-step.log").is_file() else d / "finding.json"
         what = (f"failed: could not confirm that {CHECKS[nn]}" if nn in CHECKS else "failed: its check did not pass") \
             + f" \u2014 see {log}"
@@ -343,8 +346,9 @@ def main(argv=None):
     status = a.out / "status.html"
     out += [("Status page (receipt and the seller's history card)" if receipt else "Status page")
             + f", a file on the computer that ran this demo: {status}",
-            "Open it in a web browser. If that computer has none (a server or a container), copy the file to yours first; "
-            f"from a Docker container: docker cp <container>:{status} .", closing]
+            "Open it in a web browser. If that computer has none (a server or a container), copy the file to yours first. "
+            "From a Docker container, with CONTAINER replaced by its name (docker ps lists it): "
+            f"docker cp {shlex.quote(f'CONTAINER:{status}')} .", closing]
     print("\n".join(out))
     return code
 

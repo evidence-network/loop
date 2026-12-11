@@ -331,9 +331,6 @@ EOF
 }
 publish_commitment
 echo "join: wrote commitment.json and disclosure-policy.json" >&2
-echo "join: to publish, open a pull request adding exactly these two files:" >&2
-echo "join:   $out/publish/$node_pub.json as nodes/commitments/$node_pub.json" >&2
-echo "join:   $out/publish/policies/$node_pub.json as nodes/commitments/policies/$node_pub.json" >&2
 
 # --- 4. Probe the node as a stranger ----------------------------------------
 cap book doctor --profile "$name" --policy "$out/policy.json" \
@@ -386,3 +383,7 @@ json.dump({"join": "evidence-network/join.sh", "capsulectl": version, "capsulect
            "status": status}, open(f"{out}/join.json", "w"), indent=2, sort_keys=True)
 EOF
 echo "join: done; what was done and what is not checked is in $out/join.json" >&2
+# Said only now, when the probe has passed.
+echo "join: to publish, open a pull request adding exactly these two files:" >&2
+echo "join:   $out/publish/$node_pub.json as nodes/commitments/$node_pub.json" >&2
+echo "join:   $out/publish/policies/$node_pub.json as nodes/commitments/policies/$node_pub.json" >&2

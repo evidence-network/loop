@@ -179,7 +179,6 @@ selected=$(python3 -B scripts/test_impact.py --explain)
 # Each run's time last time (outside the temporary LOOP_TOOLS the bare runs get): the longest start first, and a long
 # test class runs one process per test.
 # Shared by every checkout: only timings, and a new worktree orders its runs by them.
-mkdir -p "$HOME/.cache/evidence-network-loop"
 export LOOP_TEST_TIMES="$HOME/.cache/evidence-network-loop/test-times.json"
 case "$selected" in
   ALL) bare python3 scripts/unittest_parallel.py discover -s tests ;;

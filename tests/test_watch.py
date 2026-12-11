@@ -927,6 +927,7 @@ class WatchTest(unittest.TestCase):
                              ("not_run", {"state": "not_checked"}, {"state": "not_checked"}))
         self.assertNotIn("witness-one", page)
         self.assertIn('<a href="../../index.html">Back to the watch page</a>', page)
+        self.assertIn("This page did not check either signature.", page)
         css = (CV / "history-view.css").read_text(encoding="utf-8")
         self.assertIn(f"<style>{css}</style>", page)
 

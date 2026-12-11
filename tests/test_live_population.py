@@ -44,6 +44,8 @@ UNSET_LAB_DIR = ("book_dir names $LAB_DIR, which this step's environment does no
 def need(tool, setup):
     if not tool.is_file():
         msg = f"SKIPPED LOUDLY: {tool} is not installed; run {setup} (needs network)"
+        if os.environ.get("LOOP_REQUIRE_TOOLS") == "1":  # CI, after the setups: a missing tool is an error
+            raise RuntimeError(f"LOOP_REQUIRE_TOOLS=1: {msg}")
         print(msg, file=sys.stderr)
         raise unittest.SkipTest(msg)
 

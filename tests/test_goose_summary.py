@@ -3,6 +3,7 @@ import base64
 import contextlib
 import io
 import json
+import shlex
 import sys
 import tempfile
 import unittest
@@ -81,11 +82,11 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertIn("The seller's history card (the seller's own statement): since Nov 29, 2026 the seller has signed 3 "
                       "summaries of its own record book; the latest covers 6 entries (an entry is one thing the seller wrote "
                       "down, not one sale). It carries no witness receipt (an outside party's signed note that it saw a "
-                      "summary), so nobody outside the seller has confirmed these summaries.", text)
+                      "summary), so this run has nothing from outside the seller confirming these summaries.", text)
         # loop#558: where the page is and how to see it from a machine with no browser
         status = self.out / "status.html"
         self.assertIn(f"a file on the computer that ran this demo: {status}", text)
-        self.assertIn(f"docker cp <container>:{status} .", text)
+        self.assertIn(f"docker cp {shlex.quote(f'CONTAINER:{status}')} .", text)
         self.assertNotIn("deal-cadence", text)  # no stream token in the lines a person reads; it is on the page
         self.assertNotIn("fee", text.lower())
         self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
@@ -116,6 +117,13 @@ class GooseSummaryTest(unittest.TestCase):
         res = results_file(self.root, **{n: "FAIL" for n in DRIVEN.split()})
         _, text = self.run_summary(state, "--work", str(work), "--results", str(res), *extra)
         return text, (self.out / "status.html").read_text()
+
+    def test_a_step_that_did_not_run_names_the_log_of_what_stopped_it(self):
+        log = self.out / "05-deal" / "goose-rehearsal.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("boom\n")
+        text, _ = self.not_run("failed", self.root / "none")
+        self.assertIn(f"05 deal: not run, because the purchase did not complete \u2014 see {log}", text)
 
     def test_a_step_that_did_not_run_says_why_and_never_reads_as_checked(self):  # loop#572
         for extra, why in ((["--install-failed"], "the install failed, so the purchase never started"),
