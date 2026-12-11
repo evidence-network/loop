@@ -119,6 +119,17 @@ class RepointTest(unittest.TestCase):
                 self.env.write_text(text)
                 self.refused(self.run_it(), text, f"still pointing into the build the roll replaces: {name}")
 
+    def test_the_old_path_is_matched_as_a_path_not_as_text(self):
+        base = OLD + "export CAPSULES_SRC=/old/c\n"
+        for line in ("LAB_X=/old/./c", "LAB_X=/old/x/../c/bin", "LAB_X=/usr/bin:/old//c", "LAB_X=--src=/old/c"):
+            with self.subTest(line):
+                self.env.write_text(base + line + "\n")
+                self.refused(self.run_it(), base + line + "\n", "still pointing into the build the roll replaces: LAB_X")
+        # Another path that only holds the old one's text is not in the old build.
+        self.env.write_text(base + "LAB_X=/archive/old/c\nLAB_Y=/old/c-notes\n")
+        r = self.run_it()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_a_variable_pointing_beside_a_moved_file_in_the_old_staged_dir_is_refused(self):
         old = self.tmp / "ml-old"
         old.mkdir()

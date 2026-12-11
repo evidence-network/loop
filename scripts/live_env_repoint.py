@@ -116,6 +116,17 @@ def replaced(before, want):
     return old
 
 
+def points_into(value, paths):
+    """Whether `value`, or an entry of it (a PATH list, an option's argument), is one of `paths` or lies under one, as paths."""
+    gone = [os.path.realpath(p) for p in paths]
+    for entry in [value, *value.split(":"), *re.split(r"[:=\s]+", value)]:
+        if entry.startswith("/"):
+            e = os.path.realpath(entry)
+            if any(e == p or e.startswith(p + os.sep) for p in gone):
+                return True
+    return False
+
+
 def disproved(old, new, want, live):
     """Why the file at `new` may not replace the one at `old`, or "" when it may."""
     try:
@@ -128,8 +139,7 @@ def disproved(old, new, want, live):
     if wrong:
         return "sourcing the new file reads another " + ", ".join(wrong)
     gone = replaced(before, want)
-    stale = sorted(k for k, v in after.items()
-                   if k not in want and any(re.search(re.escape(p) + r"(?=$|[/:\s])", v) for p in gone))
+    stale = sorted(k for k, v in after.items() if k not in want and points_into(v, gone))
     if stale:
         return "still pointing into the build the roll replaces: " + ", ".join(stale)
     lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))

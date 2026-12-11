@@ -263,6 +263,8 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
         for extra, d, why in (("", missing, "not readable as staged: MESH_LLM_RUNTIME"),
                               ('LAB_TOOL="$CAPSULES_BIN"\n', self.d, "still pointing into the build the roll replaces: LAB_TOOL"),
+                              (f"LAB_DOTTED={os.path.dirname(TRUE)}/./{os.path.basename(TRUE)}\n", self.d,
+                               "still pointing into the build the roll replaces: LAB_DOTTED"),
                               ("LAB_NONCE=$RANDOM$RANDOM$RANDOM\n", self.d, "would also change LAB_NONCE")):
             with self.subTest(why):
                 self.env_file.write_text(self.old_env + extra)

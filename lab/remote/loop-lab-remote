@@ -229,7 +229,15 @@ for k in ("MESH_LLM_BIN", "CAPSULES_BIN"):
     old_dir = os.path.dirname(before.get(k, ""))
     if old_dir != d and os.path.isfile(os.path.join(old_dir, ".asg-lab-rebuild")):
         gone.add(old_dir)
-stale = sorted(k for k, v in after.items() if k not in want and any(re.search(re.escape(p) + r"(?=$|[/:\s])", v) for p in gone))
+gone = [os.path.realpath(p) for p in gone]
+def points_into(value):
+    for entry in [value] + value.split(":") + re.split(r"[:=\s]+", value):
+        if entry.startswith("/"):
+            e = os.path.realpath(entry)
+            if any(e == p or e.startswith(p + os.sep) for p in gone):
+                return True
+    return False
+stale = sorted(k for k, v in after.items() if k not in want and points_into(v))
 if stale:
     refuse("still pointing into the build the roll replaces: " + ", ".join(stale))
 lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))
