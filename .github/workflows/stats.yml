@@ -162,7 +162,8 @@ jobs:
         if: steps.paths.outputs.run == 'true'
         env:
           LEAK_LINT_TERMS: ${{ secrets.LEAK_LINT_TERMS }}
-          LEAK_LINT_REVEAL: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          # As in leak-lint.yml: never print matched lines into a public log.
+          LEAK_LINT_REVEAL: "false"
         run: |
           scan="$RUNNER_TEMP/site-scan"
           cp -R _site "$scan"
