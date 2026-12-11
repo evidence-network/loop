@@ -248,6 +248,13 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"export CAPSULES_BIN={self.d}/capsules LEXE_PLUGIN=/w/lexe-wallet\n", self.env_file.read_text())
 
+    def test_roll_apply_keeps_an_operator_right_after_a_value_it_changes(self):
+        self.env_file.write_text(self.old_env.replace(f"CAPSULES_BIN={TRUE}\n", f"CAPSULES_BIN={TRUE}&&LAB_AFTER=yes\n"))
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
+        r = self.wrapper(f"roll-apply {self.KID} {self.d}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"CAPSULES_BIN={self.d}/capsules&&LAB_AFTER=yes\n", self.env_file.read_text())
+
     def test_roll_apply_leaves_the_environment_file_when_the_new_one_does_not_prove(self):
         missing = self.tmp / "stage" / "no-runtime"
         shutil.copytree(self.d, missing)

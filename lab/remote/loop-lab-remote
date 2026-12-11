@@ -180,7 +180,7 @@ for k, v in want.items():
         bad.append(k)
 if bad:
     die("not readable as staged: " + ", ".join(bad))
-word = r"(?:\x27[^\x27]*\x27|\x22(?:\\.|[^\x22\\])*\x22|\\.|[^\s;\x27\x22\\])*"
+word = r"(?:\x27[^\x27]*\x27|\x22(?:\\.|[^\x22\\])*\x22|\\.|[^\s;&|<>()\x27\x22\\])*"
 head_re = re.compile(r"(export\s+)?(?=[A-Za-z_][A-Za-z0-9_]*=)")
 assign_re = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=" + word + r"(\s*)")
 lines, seen = open(path).read().split("\n"), set()

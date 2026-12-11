@@ -26,8 +26,8 @@ import time
 KEYS = ("MESH_LLM_BIN", "MESH_LLM_RUNTIME", "MESH_LLM_SRC", "CAPSULES_BIN", "CAPSULES_SRC")
 PAY_KEYS = ("PAY_LIGHTNING_BIN", "PAY_LIGHTNING_ARCHIVE", "PAY_LIGHTNING_SHA256", "PAY_LIGHTNING_SRC")
 DIR_KEYS = ("MESH_LLM_RUNTIME", "MESH_LLM_SRC", "CAPSULES_SRC", "PAY_LIGHTNING_SRC")
-# One shell word, and the assignments a line starts with (`export A=1 B='two words'`).
-WORD = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;'"\\])*"""
+# One shell word (it ends at a blank or an operator), and the assignments a line starts with (`export A=1 B='two words'`).
+WORD = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\])*"""
 LINE_HEAD = re.compile(r"(export\s+)?(?=[A-Za-z_][A-Za-z0-9_]*=)")
 ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=" + WORD + r"(\s*)")
 
@@ -94,10 +94,12 @@ def default_signals():
         signal.signal(sig, signal.SIG_DFL)
 
 
-def sourced(path):
+def sourced(path, live):
     """Every variable a fresh bash holds after reading the file (`set -a`: a plain assignment counts too); None when it fails."""
-    # Only what a login gives: a value this process inherited from the old file must not hide that the new one lost it (loop#565).
+    # Only what a login gives, and LOOP_LIVE_ENV as the daily run has it when it reads the file (`live`): a value this process
+    # inherited from the old file must not hide that the new one lost it (loop#565).
     clean = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LOGNAME") if k in os.environ}
+    clean["LOOP_LIVE_ENV"] = live
     script = "set -a; . " + shlex.quote(os.path.abspath(path)) + " > /dev/null 2>&1 || exit 1; env -0"
     r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, preexec_fn=default_signals, env=clean)
     if r.returncode != 0:
@@ -108,8 +110,9 @@ def sourced(path):
 
 def disproved(old, new, want):
     """Why the file at `new` may not replace the one at `old`, or "" when it may."""
+    live = os.path.abspath(old)
     try:
-        before, after = sourced(old), sourced(new)
+        before, after = sourced(old, live), sourced(new, live)
     except Exception:  # a hung or broken proof is a failed proof, whatever it raised
         return "the env file could not be sourced"
     if before is None or after is None:

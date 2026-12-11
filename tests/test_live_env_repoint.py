@@ -90,6 +90,20 @@ class RepointTest(unittest.TestCase):
         self.assertEqual(self.read("LEXE_PLUGIN", "LAB_ONLY", "LAB_TWINS", "LAB_DIR", "LAB_PAYMENTS"), [wallet, "lab-1 lab-3", "1", "/lab", "1"])
         self.assertIn(f"export PAY_LIGHTNING_ARCHIVE={pay['PAY_LIGHTNING_ARCHIVE']} LEXE_PLUGIN={wallet}\n", self.env.read_text())
 
+    def test_an_operator_right_after_a_value_is_not_part_of_it(self):
+        self.env.write_text(OLD + "export CAPSULES_BIN=/old/capsules&&export LAB_AFTER=yes;export LAB_LAST=1\n")
+        r = self.run_it()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"export CAPSULES_BIN={self.new['CAPSULES_BIN']}&&export LAB_AFTER=yes;export LAB_LAST=1\n", self.env.read_text())
+        self.assertEqual(self.read("CAPSULES_BIN", "LAB_AFTER", "LAB_LAST"), [self.new["CAPSULES_BIN"], "yes", "1"])
+
+    def test_the_proof_reads_the_file_as_the_daily_run_does_with_loop_live_env_set(self):
+        # An override that applies only inside the daily run (which has LOOP_LIVE_ENV) still counts.
+        old_bin = self.staged({"OLD": "old-capsules"})["OLD"]
+        text = OLD + f'if [ "${{LOOP_LIVE_ENV-}}" = {self.env} ]; then export CAPSULES_BIN={old_bin}; fi\n'
+        self.env.write_text(text)
+        self.refused(self.run_it(), text, "reads another CAPSULES_BIN")
+
     def test_a_rewrite_that_would_change_another_variable_is_refused(self):
         # A value built from a moved one changes with it: nobody asked for that.
         text = OLD + 'export LAB_TOOL="$CAPSULES_BIN-tool"\n'
