@@ -52,7 +52,8 @@ jobs:
         env:
           LEAK_LINT_TERMS: ${{ secrets.LEAK_LINT_TERMS }}
           SCAN_ROOT: ${{ github.event_name == 'pull_request_target' && 'pr' || '.' }}
-          # Print matched lines ONLY on a trusted run (not a fork's pull_request_target). On an
-          # untrusted run a term hit yields one constant verdict.
-          LEAK_LINT_REVEAL: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
+          # Never print matched lines in CI: this repository's Actions logs are public, so a term
+          # hit yields one constant verdict on every event. For the detail, run the lint locally
+          # with LEAK_LINT_REVEAL=1 and the term list.
+          LEAK_LINT_REVEAL: "false"
         run: python3 .github/leak_lint.py "$SCAN_ROOT"

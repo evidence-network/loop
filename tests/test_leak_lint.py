@@ -7,6 +7,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -243,6 +244,42 @@ class LeakLintTest(unittest.TestCase):
         self.repo.commit()
         second = run_lint(self.repo.path, reveal=False)
         self.assertEqual((second.returncode, second.stdout), (1, first.stdout))
+
+    def test_ci_setting_prints_only_the_constant_verdict_on_every_event(self):
+        # Every workflow that is given the term list sets one literal string, no expression:
+        # the same on push, dispatch, schedule and every pull request.
+        settings = {}
+        for path in sorted((LINT.parent / "workflows").glob("*.yml")):
+            text = path.read_text()
+            # Every non-comment line naming the variable, so no other spelling can override it.
+            reveals = [line.strip() for line in text.splitlines()
+                       if "LEAK_LINT_REVEAL" in line and not line.lstrip().startswith("#")]
+            lists = re.findall(r"^\s*LEAK_LINT_TERMS:.*secrets\.", text, re.M)
+            self.assertEqual(reveals, ['LEAK_LINT_REVEAL: "false"'] * len(lists), path.name)
+            if lists:
+                settings[path.name] = reveals
+        self.assertEqual(sorted(settings), ["leak-lint.yml", "stats.yml"])
+        self.repo.write("a.md", "one synthetic-buffer\n/synthetic/private/path\n")
+        self.repo.commit()
+        env = dict(os.environ, LEAK_LINT_TERMS=json.dumps(TERMS),
+                   LEAK_LINT_REVEAL="false", PYTHONDONTWRITEBYTECODE="1")
+        result = subprocess.run([sys.executable, "-B", str(LINT), str(self.repo.path)],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stdout,
+            "leak-lint: content check failed. Details are withheld from CI logs; a maintainer "
+            "can run this check locally with LEAK_LINT_REVEAL=1 and the term list.\n",
+        )
+        self.assertEqual(result.stderr, "")
+
+    def test_a_bracket_id_in_a_file_named_with_a_term_is_withheld(self):
+        self.repo.write("synthetic-buffer.md", "See [some-fake-internal-id] here.\n")
+        self.repo.commit()
+        result = run_lint(self.repo.path, reveal=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("synthetic-buffer", result.stdout + result.stderr)
+        self.assertNotIn("some-fake-internal-id", result.stdout)
 
     def test_untrusted_run_prints_bracket_ids_when_no_term_matched(self):
         self.repo.write("a.md", "See [some-fake-internal-id] here.\n")
