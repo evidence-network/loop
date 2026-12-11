@@ -106,7 +106,8 @@ def card_text(c):
         since = datetime.date.fromisoformat(c["started"]).strftime("%b %-d, %Y")
     except (TypeError, ValueError):
         since = c["started"] or "an unknown date"
-    witnessed = ("Witness receipts (an outside party's signed note that it saw a summary): from " + ", ".join(c["witnesses"])
+    witnessed = ("Witness receipts (an outside party's signed note that it saw a summary), as the seller sent them, not "
+                 "checked in this run: from " + ", ".join(c["witnesses"])
                  if c["witnesses"] else "It carries no witness receipt (an outside party's signed note that it saw a summary), "
                                         "so this run has nothing from outside the seller confirming these summaries")
     return (f"since {since} the seller has signed {n} summar{'y' if n == 1 else 'ies'} of its own record book; the latest "
@@ -136,7 +137,7 @@ CHECKS = {
 UNCHECKED = {
     "08": "not checked yet: nobody outside this run has re-checked its results from its records alone (not built for Goose yet)",
     "09": "not checked: a Goose node cannot raise a dispute over a deal yet, so none was tried",
-    "10": "not checked: no set of rules was run over this run's records (not built for Goose yet)",
+    "10": "not checked: no rules were applied to this run's records (not built for Goose yet)",
     "11": "not checked: the public report page is not built from Goose runs yet",
 }
 # The parts of the run a person asks about, and the steps that must have passed for each to count as checked.
@@ -204,9 +205,10 @@ NODE = "a Goose node this simulated run started"
 
 
 def bought(item):
-    """The offer's item, with what its words mean when it is inference by the token."""
-    if item.startswith("inference:") and "token" in item:
-        return f"{item} (text written by an AI model, counted in tokens, which are pieces of words)"
+    """The offer's item, in plain words when it is inference by the token."""
+    kind, _, amount = item.partition(": ")
+    if kind == "inference" and amount.endswith("tokens"):
+        return f"{amount} of AI-written text (a token is part of a word)"
     return item
 
 
@@ -286,7 +288,7 @@ def main(argv=None):
         closing = ("FAILED: the Goose tools could not be installed, so the purchase never started and no purchase was made"
                    + (f" ({detail})" if detail else "") + f". Next: read {a.log or 'the install log'}; if it names something "
                    "missing on your computer, install that and run this command again. If not, it is a problem in the demo: "
-                   f"report it at {REPORT} and attach that log.")
+                   f"report it at {REPORT} and attach that log (check it for keys or passwords first).")
         headline, code = "Failed: the Goose tools could not be installed", 3
     elif a.state == "failed" and not receipt:
         detail = last_line(a.log)
@@ -335,9 +337,9 @@ def main(argv=None):
     if results:  # loop.sh prints no raw step list for the Goose rehearsal; this is the one a person reads (loop#549)
         out += steps + [""] + checked
     if receipt:
-        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought {bought(receipt['item'])} for "
-                    f"{receipt['amount']} (simulated). The buyer (key starts {receipt['buyer'][:12]}) paid the seller (key "
-                    f"starts {receipt['seller'][:12]}); both are Goose nodes this simulated run started."]
+        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought: {bought(receipt['item'])} for "
+                    f"{receipt['amount']} (simulated). The buyer (key starting {receipt['buyer'][:12]}) paid the seller (key "
+                    f"starting {receipt['seller'][:12]}); both are Goose nodes this simulated run started."]
         c = cards["seller"]
         if c:
             out += [f"{CARD_LABEL}: {card_text(c)}."]
@@ -346,7 +348,7 @@ def main(argv=None):
     status = a.out / "status.html"
     out += [("Status page (receipt and the seller's history card)" if receipt else "Status page")
             + f", a file on the computer that ran this demo: {status}",
-            "Open it in a web browser. If that computer has none (a server or a container), copy the file to yours first. "
+            "Open it in a web browser. If that computer has no web browser (a server or a container), copy the file to yours first. "
             "From a Docker container, with CONTAINER replaced by its name (docker ps lists it): "
             f"docker cp {shlex.quote(f'CONTAINER:{status}')} .", closing]
     print("\n".join(out))

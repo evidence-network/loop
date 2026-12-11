@@ -74,10 +74,9 @@ class GooseSummaryTest(unittest.TestCase):
             code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
         self.assertEqual(code, 0, text)
         # loop#559: both sides by their short keys, and what the item is
-        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens (text written by an AI "
-                      "model, counted in tokens, which are pieces of words) for 0.50 USD (simulated). The buyer (key starts "
-                      "bbbbbbbbbbbb) paid the seller (key starts 555555555555); both are Goose nodes this simulated run "
-                      "started.", text)
+        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought: 1k tokens of AI-written text (a token is "
+                      "part of a word) for 0.50 USD (simulated). The buyer (key starting bbbbbbbbbbbb) paid the seller (key "
+                      "starting 555555555555); both are Goose nodes this simulated run started.", text)
         # loop#568: what each number counts and what a witness receipt is
         self.assertIn("The seller's history card (the seller's own statement): since Nov 29, 2026 the seller has signed 3 "
                       "summaries of its own record book; the latest covers 6 entries (an entry is one thing the seller wrote "
@@ -91,7 +90,7 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertNotIn("fee", text.lower())
         self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
         page = (self.out / "status.html").read_text()
-        for want in ("inference: 1k tokens", "0.50 USD (simulated)", "history_card/2", "deal-cadence/abc",
+        for want in ("1k tokens of AI-written text", "0.50 USD (simulated)", "history_card/2", "deal-cadence/abc",
                      "simulated payment, no money moved", "What it says (the seller&#x27;s own statement)",
                      # loop#548: each side named in plain words, its full key beside it as the exact identifier
                      "<th>Paid by</th><td>the buyer, a Goose node this simulated run started</td>",
@@ -110,7 +109,8 @@ class GooseSummaryTest(unittest.TestCase):
         last = text.splitlines()[-1]
         self.assertTrue(last.startswith("FAILED: the Goose tools could not be installed, so the purchase never started"), last)
         self.assertIn("goose setup failed", last)
-        self.assertIn("report it at https://github.com/evidence-network/loop/issues and attach that log.", last)  # loop#571
+        self.assertIn("report it at https://github.com/evidence-network/loop/issues and attach that log (check it for keys or "
+                      "passwords first).", last)  # loop#571
 
     def not_run(self, state, work, *extra):
         """The summary of a run that stopped: loop.sh records FAIL for each step that needed it."""

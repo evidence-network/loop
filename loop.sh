@@ -183,7 +183,7 @@ elif [ -z "${LOOP_DEPS:-}" ]; then
   # The resolver's one line per row goes to the run's log (resolve_deps.log, beside the snapshot); a person sees one line.
   echo "Looking up the current versions of the parts the demo uses..." >&2
   python3 -B "$ROOT/scripts/resolve_deps.py" --out "$out/deps.json" > /dev/null 2> "$out/resolve_deps.log" \
-    || { cat "$out/resolve_deps.log" >&2; die "cannot resolve the floating versions.lock rows: the current versions of the parts the demo uses could not be looked up, so nothing ran. Next: check your network connection and run this command again; if it fails the same way, report it at https://github.com/evidence-network/loop/issues with $out/resolve_deps.log"; }
+    || { cat "$out/resolve_deps.log" >&2; die "cannot resolve the floating versions.lock rows: the current versions of the parts the demo uses could not be looked up, so nothing ran. Next: check your network connection and run this command again; if it fails the same way, report it at https://github.com/evidence-network/loop/issues and attach $out/resolve_deps.log (check it for keys or passwords first)"; }
   echo "Found all $(grep -c '^resolve_deps: ' "$out/resolve_deps.log" || true) (list in $out/resolve_deps.log)." >&2
   export LOOP_DEPS="$out/deps.json"
 elif [ "$LOOP_DEPS" != "$out/deps.json" ]; then
