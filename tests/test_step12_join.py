@@ -267,6 +267,48 @@ class JoinedNodeAnswersItsPackTest(Tmp):
                          "the node answers standard_history/5 now (evidencebook#1558): list it in join-default-pack.json")
 
 
+class JoinSaysWhatItSharesTest(Tmp):
+    """join.json's `unshared` line follows the policy in force (loop#598)."""
+
+    STRANGER = "a stranger receives checkpoints, checkpoint_range, history_card/1 and history_card/2 only"
+
+    def unshared(self, policy):
+        root = Path(self.tmp.name) / str(len(os.listdir(self.tmp.name)))
+        root.mkdir()
+        for key in ("node", "controller"):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(root / f"{key}.pem")],
+                           check=True, capture_output=True)
+        extra = []
+        if policy is not None:
+            (root / "policy.json").write_text(json.dumps(policy))
+            extra = ["--policy", str(root / "policy.json")]
+        env = dict(os.environ, CAPSULECTL=str(CAPSULECTL), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent))
+        r = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", "node", "--node-key", str(root / "node.pem"),
+                            "--controller-key", str(root / "controller.pem"), "--out", str(root / "out"),
+                            "--home", str(root / "home"), *extra], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        status = json.loads((root / "out" / "join.json").read_text())["status"]
+        return next(x["what"] for x in status if x["state"] == "unshared")
+
+    @needs_capsulectl
+    def test_the_default_policy(self):
+        self.assertEqual(self.unshared(None), f"{self.STRANGER}; history segments go to counterparties; "
+                         "adjudications go to their subjects")
+
+    @needs_capsulectl
+    def test_a_policy_that_turns_everything_off(self):
+        self.assertEqual(
+            self.unshared({"history_segments": "off", "adjudications": "off", "record_at_completion": "off"}),
+            f"{self.STRANGER}; history segments go to no one; adjudications go to no one; "
+            "off: adjudications, history_segments, record_at_completion")
+
+    @needs_capsulectl
+    def test_a_policy_that_names_one_setting_keeps_the_other_defaults(self):
+        self.assertEqual(self.unshared({"history_segments": "off"}),
+                         f"{self.STRANGER}; history segments go to no one; adjudications go to their subjects; "
+                         "off: history_segments")
+
+
 class DoctorBackendTest(Tmp):
     @needs_capsulectl
     def test_rehearsal_population_joins_and_passes_with_revocation_on_the_runs_snapshot(self):

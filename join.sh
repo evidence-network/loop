@@ -330,17 +330,26 @@ cap book doctor --profile "$name" --policy "$out/policy.json" \
 echo "join: probed the node as a stranger with capsulectl book doctor --probe" >&2
 
 # --- What this join is, in the words of the doctor's list --------------------
-python3 - "$out" "$("$capsulectl" --version 2>/dev/null | head -1)" "$("$CAPSULECTL_PLUGIN_ROOTS/capsulectl-book" --version 2>/dev/null | head -1)" <<'EOF'
+python3 - "$out" "$("$capsulectl" --version 2>/dev/null | head -1)" "$("$CAPSULECTL_PLUGIN_ROOTS/capsulectl-book" --version 2>/dev/null | head -1)" "$root/join-default-pack.json" <<'EOF'
 import json, sys
-out, version, book_version = sys.argv[1:]
+out, version, book_version, default_pack = sys.argv[1:]
 c = json.load(open(f"{out}/controller.json"))
 p = json.load(open(f"{out}/policy.json"))
 off = sorted(k for k, v in p.items() if v == "off")
+# What is shared, from the policy in force: `book respond` reads policy.json over its defaults. What a stranger gets
+# does not depend on it, and is the default pack's list.
+shared = {"history_segments": "counterparties", "adjudications": "deliver_to_subjects", **p}
+*first, last = json.load(open(default_pack))["tiers"]["stranger"]["answers"]
+history = {"off": "history segments go to no one",
+           "peers": "history segments go to any peer that signs on capsulectl v0.1.11, and to counterparties only on later versions"
+           }.get(shared["history_segments"], "history segments go to counterparties")
+adjudications = "adjudications go to no one" if shared["adjudications"] == "off" else "adjudications go to their subjects"
+sharing = f"a stranger receives {', '.join(first)} and {last} only; {history}; {adjudications}"
 status = [
     {"state": "self_attested", "what": "every record in the book is sealed by the node key alone"},
     {"state": "unwitnessed", "what": "no witness receipt is held for the book's checkpoint: no witness endpoint is configured"},
     {"state": "unbound", "what": f"the controller binding {c['binding_digest']} is signed by both keys, but no released verifier checks controller-binding/0, so a verifier holds the key unbound"},
-    {"state": "unshared", "what": "a stranger receives checkpoints and history_card/1 only; history segments go to counterparties, adjudications to their subjects" + (f"; off: {', '.join(off)}" if off else "")},
+    {"state": "unshared", "what": sharing + (f"; off: {', '.join(off)}" if off else "")},
 ]
 json.dump({"join": "evidence-network/join.sh", "capsulectl": version, "capsulectl_book": book_version,
            "doctor_probe": True,
