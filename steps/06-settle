@@ -628,6 +628,10 @@ def price_check(found):
     return {"state": "read" if rows and not unread else "not_checked", "exchanges": rows, "unread": unread}
 
 
+def exchanges(n):
+    return f"{n} exchange" + ("" if n == 1 else "s")
+
+
 def price_words(doc):
     """(what was read, what was not) in the detail's words; either may be None. A model name is a node's own text,
     which a finding's detail could read as a claim, so it stays in price.json."""
@@ -635,14 +639,15 @@ def price_words(doc):
     if read:
         rates = sorted({(p["input_msat_per_million"], p["output_msat_per_million"],
                          p.get("cache_discount_percent", 0)) for p in read})
-        said = (f"the peer's price, read from the payer's terms_accepted record of {len(read)} exchanges (price.json): "
-                + "; ".join(f"{i} msat per million input tokens and {o} per million output tokens"
+        said = (f"the peer's price, read from the payer's terms_accepted records for {exchanges(len(read))} (price.json): "
+                + "; ".join(f"{i} msat per million input tokens and {o} msat per million output tokens"
                             + (f", cache discount {d}%" if d else "") for i, o, d in rates))
     if not doc["exchanges"]:
-        return said, "no exchange a payer accepted terms for or paid on is in what was read"
+        return said, "the records read hold no exchange the payer accepted terms for or paid on"
     if doc["unread"]:
-        return said, (f"{doc['unread']} of {len(doc['exchanges'])} exchanges have no one price on a payer's "
-                      "terms_accepted record (no record, no price members, or records that disagree)")
+        return said, (f"{doc['unread']} of {exchanges(len(doc['exchanges']))} {'has' if doc['unread'] == 1 else 'have'} "
+                      "no single agreed price in the payer's terms_accepted records (no record, price members missing, "
+                      "or records that disagree)")
     return said, None
 
 
@@ -659,7 +664,7 @@ def price_report(out, found, proof, details, result):
     if not_read is None:
         return ""
     if result == "PASS":
-        return " " + finding.outside(f"the peer's price, NOT_CHECKED: {not_read}", PRICE_ISSUE)
+        return " " + finding.outside(f"the peer's price is NOT_CHECKED; {not_read}", PRICE_ISSUE)
     details.append(f"the peer's price: NOT_CHECKED, {not_read}")
     return ""
 
@@ -1109,7 +1114,7 @@ def main_lightning(pop, out, started, found, proof, details, not_checked):
                     for k in open_]
     result = "FAIL" if failed else "NOT_CHECKED" if not_checked else "PASS"
     price_gap = price_report(out, found, proof, details, result)
-    detail = "; ".join(details) + ". " + SPEND + price_gap
+    detail = "; ".join(details) + "." + price_gap + " " + SPEND  # beside what was read of the price
     if result == "PASS":
         detail += " " + finding.outside("a public ledger's count of each node's settlements (Lightning has none; the "
                                         "counterparty's signed book stands in)", PUBLIC_LEDGER_ISSUE)
