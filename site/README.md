@@ -145,7 +145,9 @@ python3 -B site/watch.py --daily stats/data/daily --rehearsal stats/data/rehears
   (`vendor/capsule-viewer-0.17.0/`) and, under "What this node shares", only what the policy says
   (`share_standard_history`, `share_history_segments`, `share_record_at_completion`, `share_adjudications`,
   `share_exchange_corroboration`, `share_deal_half`, `stranger_safe`; a mesh node advertises the first five, a Goose
-  node the last two), the view saying "this node's settings don't say" for the rest. Nothing is verified in the build, so every signature, time-stamp and
+  node the last two), the view saying "this node's settings don't say" for the rest. A policy that is a
+  `disclosure-pack/0` is read from its tiers instead (`steps/disclosure_pack.py`; `record_at_completion` is not
+  stated there), and one the profile refuses draws no page (`policy`). Nothing is verified in the build, so every signature, time-stamp and
   second-signature slot reads "not checked here". A card without a page says why in the panel (`no_page`).
 - A node's badge is the number of history cards stapled to its commitment;
   its card lists each one's stream (log id) and the witnesses whose receipts

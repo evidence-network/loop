@@ -1649,6 +1649,38 @@ class PluginToolsRunTest(Tmp):
                       "of names", r["detail"])
         self.assertNotIn(step.SIGNED_WHAT, " ".join(i["what"] for i in r["not_checked"]))
 
+    def pack_join(self, stranger=("checkpoints", "history_card/1"), **over):
+        """A join change: the healthy commitment over a signed disclosure-pack/0 policy listing `stranger`."""
+        vectors = json.loads((ROOT / "tests/fixtures/disclosure-pack/members.json").read_text())["valid"]
+        member = next(r["member"] for r in vectors if r["name"] == "node default")
+        member["tiers"]["stranger"]["answers"] = list(stranger)
+        member.update(over)
+
+        def join(reply):
+            doc, _ = plugin_pair()
+            cc = step.check_commitment_
+            raw = cc.canonical(cc.sign({"key_id": ALICE_DOC["key_id"], "profile": "disclosure-policy/0",
+                                        "policy": member}, ALICE_KEY))
+            doc = cc.sign({**copy.deepcopy(doc), "lcap": {**doc["lcap"], "policy_digest": hashlib.sha256(raw).hexdigest()}},
+                          ALICE_KEY)
+            return {**reply, "commitment": {"commitment": doc, "policy": base64.b64encode(raw).decode()}}
+        return join
+
+    def test_a_disclosure_packs_stranger_tier_is_matched_against_the_listing(self):
+        r = self.run_one(join=self.pack_join())
+        self.assertIn("alice: the answers are matched against its signed commitment and policy, and its nodes/ entry "
+                      "lists the same stranger-safe subjects", r["detail"])
+
+    def test_a_disclosure_pack_listing_less_than_the_entry_is_a_fail(self):
+        r = self.run_one(join=self.pack_join(stranger=("checkpoints",)))
+        self.assertIn("alice: nodes/ lists ['checkpoints', 'history_card/1'] as stranger-safe, but the node's signed "
+                      "policy lists ['checkpoints']", r["detail"])
+
+    def test_a_refused_disclosure_pack_gives_no_signed_terms(self):
+        r = self.run_one(join=self.pack_join(profile="disclosure-pack/1"))
+        self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("do not carry answers.subjects and stranger_safe", r["detail"])
+
     def test_join_returning_no_commitment_leaves_the_match_not_checked(self):
         r = self.run_one(join=lambda reply: {**reply, "commitment": None})
         self.assertIn({"what": f"alice: {step.SIGNED_WHAT}",

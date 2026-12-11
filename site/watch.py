@@ -54,6 +54,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import stats_model  # noqa: E402
 import finding  # noqa: E402
 import history_cards as hc  # noqa: E402
+import disclosure_pack  # noqa: E402
 
 layout = stats_model.layout
 PAGE = "watch"
@@ -241,8 +242,35 @@ SHARES = (("share_standard_history", "standard_history", {"on": True, "off": Fal
           ("share_deal_half", "share_deal_half", {"counterparty": "counterparty"}))
 
 
+def pack_sharing(member):
+    """The View's `sharing` from a disclosure-pack/0 member (profile §7, read backwards), or None when it is refused.
+
+    A setting the tiers do not state alone is left out: `record_at_completion` (a push the holder makes, not an
+    answer), `history_segments` when only some of the three record subjects are listed, and `standard_history` when
+    the identified tier lists a definition digest the build does not know."""
+    if disclosure_pack.refusal(member):
+        return None
+    tiers = member["tiers"]
+    identified, counterparty = set(tiers["identified"]["answers"]), set(tiers["counterparty"]["answers"])
+    out = {"adjudications": "deliver_to_subjects" if "adjudication" in counterparty else "off",
+           "exchange_corroboration": disclosure_pack.EXCHANGE_CORROBORATION in identified,
+           "stranger_safe": disclosure_pack.stranger_answers(member)}
+    records = counterparty & {"record", "exchange", "correlation"}
+    if len(records) in (0, 3):
+        out["history_segments"] = "counterparties" if records else "off"
+    if "deal_half" in counterparty:
+        out["share_deal_half"] = "counterparty"
+    if identified & {"standard_history/5", *disclosure_pack.SERVICE_HISTORY}:
+        out["standard_history"] = True
+    elif not any(disclosure_pack.HEX64.fullmatch(a) and a != disclosure_pack.EXCHANGE_CORROBORATION
+                 for a in identified):
+        out["standard_history"] = False
+    return out
+
+
 def sharing(policy_doc):
-    """The View's `sharing` from a node's advertised disclosure-policy/0, or None when it is not one.
+    """The View's `sharing` from a node's advertised disclosure-policy/0, or None when it is not one, or its
+    `policy` names a profile other than a disclosure-pack/0 it satisfies (pack_sharing).
 
     Only what the policy says is passed on: a member it leaves out, or gives a value the view does not know, is left
     out too, and the view then says the node's settings don't say (a mesh node advertises the five History settings,
@@ -250,6 +278,8 @@ def sharing(policy_doc):
     policy = policy_doc.get("policy") if isinstance(policy_doc, dict) else None
     if not (isinstance(policy_doc, dict) and policy_doc.get("profile") == POLICY_PROFILE and isinstance(policy, dict)):
         return None
+    if disclosure_pack.is_pack(policy):
+        return pack_sharing(policy)
     out = {}
     for src, dst, allowed in SHARES:
         v = policy.get(src)

@@ -78,7 +78,8 @@ under policy_declined, not_authorized or retention_expired cannot be judged
 under another key than the listed one is a failure. The answers are matched
 against the node's signed commitment (loop#161): the one join returns on the node's own
 console, verified below under the listed key with its policy bytes. Its
-signed policy's stranger_safe, not the entry's, says which refusal fails;
+signed policy's stranger_safe (in a disclosure-pack/0 policy, what its
+stranger tier answers), not the entry's, says which refusal fails;
 the nodes/ entry must list the same stranger_safe subjects, and each
 question they cover must be among the subjects and derivations the
 commitment advertises (a difference is a listing misstatement, a failure).
@@ -164,6 +165,7 @@ import binding_verify as bv  # noqa: E402
 import check_commitment as check_commitment_  # noqa: E402
 import history_cards as hc  # noqa: E402
 import daily_report  # noqa: E402
+import disclosure_pack  # noqa: E402
 import finding  # noqa: E402
 import live  # noqa: E402
 import refusal  # noqa: E402
@@ -1045,9 +1047,16 @@ def compare_published(name, node_id, doc, published=None):
 
 def signed_terms(doc, policy):
     """{subjects, derivations, stranger_safe} of a verified commitment and its signed policy bytes, or None when
-    they do not carry them as lists of names."""
+    they do not carry them as lists of names. `stranger_safe` is the policy's member of that name, or what a
+    disclosure-pack/0 policy's stranger tier answers; a pack the profile refuses gives None."""
     try:
-        answers, safe = doc["answers"], json.loads(policy)["policy"]["stranger_safe"]
+        answers, member = doc["answers"], json.loads(policy)["policy"]
+        if not disclosure_pack.is_pack(member):
+            safe = member["stranger_safe"]
+        elif disclosure_pack.refusal(member):
+            return None
+        else:
+            safe = disclosure_pack.stranger_answers(member)
         terms = {"subjects": answers["subjects"], "derivations": answers.get("derivations", []), "stranger_safe": safe}
     except (KeyError, TypeError, ValueError):
         return None
