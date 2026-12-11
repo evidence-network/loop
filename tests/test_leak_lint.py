@@ -251,9 +251,11 @@ class LeakLintTest(unittest.TestCase):
         settings = {}
         for path in sorted((LINT.parent / "workflows").glob("*.yml")):
             text = path.read_text()
-            reveals = re.findall(r"^\s*LEAK_LINT_REVEAL:\s*(.*?)\s*$", text, re.M)
+            # Every non-comment line naming the variable, so no other spelling can override it.
+            reveals = [line.strip() for line in text.splitlines()
+                       if "LEAK_LINT_REVEAL" in line and not line.lstrip().startswith("#")]
             lists = re.findall(r"^\s*LEAK_LINT_TERMS:.*secrets\.", text, re.M)
-            self.assertEqual(reveals, ['"false"'] * len(lists), path.name)
+            self.assertEqual(reveals, ['LEAK_LINT_REVEAL: "false"'] * len(lists), path.name)
             if lists:
                 settings[path.name] = reveals
         self.assertEqual(sorted(settings), ["leak-lint.yml", "stats.yml"])
