@@ -316,23 +316,40 @@ class JoinSaysWhatItSharesTest(Tmp):
                          f"{self.NOT_LISTED}; history segments go to no one; adjudications go to their subjects; "
                          "off: history_segments")
 
-    def test_a_doctor_that_does_not_say_is_not_replaced_by_a_default(self):
-        """join.sh's last script, run on a join whose doctor.json has no `sharing` finding, or one it cannot read."""
+    def line_for(self, detail):
+        """The line join.sh's last script writes for the default pack when doctor's `sharing` finding says `detail`
+        (None: doctor.json has no such finding)."""
         script = (ROOT / "join.sh").read_text().split("# --- What this join is", 1)[1].split("<<'EOF'\n", 1)[1]
         script = script.split("\nEOF\n", 1)[0]
-        out = Path(self.tmp.name) / "out"
+        out = Path(self.tmp.name) / str(len(os.listdir(self.tmp.name)))
         shutil.copytree(FIX / "joined" / "alice", out)
         (out / "disclosure-policy.json").write_text(json.dumps({"policy": json.loads(step.DEFAULT_PACK.read_text())}))
         doctor = json.loads((out / "doctor.json").read_text())
-        others = [f for f in doctor["findings"] if f["check"] != "sharing"]
-        unknown = {"check": "sharing", "state": "on",
-                   "detail": "record_at_completion=counterparty, history_segments=everyone, adjudications=off"}
-        for findings in (others, [*others, unknown]):
-            (out / "doctor.json").write_text(json.dumps({**doctor, "findings": findings}))
-            subprocess.run([sys.executable, "-", str(out), "v", "v"], input=script, text=True, check=True)
-            status = json.loads((out / "join.json").read_text())["status"]
-            self.assertEqual(next(x["what"] for x in status if x["state"] == "unshared"),
-                             f"{self.STRANGER}; what else is shared was not read: capsulectl book doctor did not say")
+        findings = [f for f in doctor["findings"] if f["check"] != "sharing"]
+        if detail is not None:
+            findings.append({"check": "sharing", "state": "on", "detail": detail})
+        (out / "doctor.json").write_text(json.dumps({**doctor, "findings": findings}))
+        subprocess.run([sys.executable, "-", str(out), "v", "v"], input=script, text=True, check=True)
+        status = json.loads((out / "join.json").read_text())["status"]
+        return next(x["what"] for x in status if x["state"] == "unshared")
+
+    def test_a_doctor_that_does_not_say_is_not_replaced_by_a_default(self):
+        unread = f"{self.STRANGER}; what else is shared was not read: capsulectl book doctor did not say"
+        for detail in (None, "record_at_completion=counterparty, history_segments=everyone, adjudications=off",
+                       "record_at_completion=off, history_segments=off"):
+            self.assertEqual(self.line_for(detail), unread, detail)
+
+    def test_only_the_three_settings_doctor_begins_with_are_read(self):
+        # A witness is the operator's own text: a comma in it cannot restate a setting.
+        self.assertEqual(
+            self.line_for("record_at_completion=counterparty, history_segments=counterparties, "
+                          "adjudications=deliver_to_subjects, witness=w, history_segments=off"),
+            f"{self.STRANGER}; history segments go to counterparties; adjudications go to their subjects")
+        # What a newer doctor appends for `peers`.
+        self.assertIn(
+            "history segments go to any peer that signs on capsulectl v0.1.11",
+            self.line_for("record_at_completion=off, history_segments=peers, adjudications=off; "
+                          "history_segments=peers was narrowed to counterparties: record bodies go only to them"))
 
 
 class DoctorBackendTest(Tmp):

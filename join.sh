@@ -331,7 +331,7 @@ echo "join: probed the node as a stranger with capsulectl book doctor --probe" >
 
 # --- What this join is, in the words of the doctor's list --------------------
 python3 - "$out" "$("$capsulectl" --version 2>/dev/null | head -1)" "$("$CAPSULECTL_PLUGIN_ROOTS/capsulectl-book" --version 2>/dev/null | head -1)" <<'EOF'
-import json, sys
+import json, re, sys
 out, version, book_version = sys.argv[1:]
 c = json.load(open(f"{out}/controller.json"))
 # What is shared, said from what this join signed and from what capsulectl itself read: the stranger's list is the
@@ -351,7 +351,9 @@ SAYS = {"record_at_completion": {"counterparty": None, "off": None},
         "adjudications": {"deliver_to_subjects": "adjudications go to their subjects", "off": "adjudications go to no one"}}
 findings = json.load(open(f"{out}/doctor.json")).get("findings", [])
 detail = next((f.get("detail", "") for f in findings if f.get("check") == "sharing"), "")
-read = dict(pair.split("=", 1) for pair in detail.split(", ") if "=" in pair)
+# The detail begins with these three, in this order; what may follow (a witness, a note about `peers`) is free text.
+head = re.fullmatch(", ".join(f"{k}=([a-z_]+)" for k in SAYS) + r"(?:[,;].*)?", detail, re.DOTALL)
+read = dict(zip(SAYS, head.groups())) if head else {}
 if all(read.get(k) in values for k, values in SAYS.items()):
     off = sorted(k for k in SAYS if read[k] == "off")
     shared = "; ".join(SAYS[k][read[k]] for k in ("history_segments", "adjudications"))
