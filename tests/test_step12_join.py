@@ -36,6 +36,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 from local_http import LocalHTTPServer  # noqa: E402
 import staple_stub  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "site"))
+import check_commitment as cc  # noqa: E402
+import watch  # noqa: E402
 
 # The pinned capsule-cli is a stub for this module; tests/test_staple_verify.py runs the real one.
 setUpModule, tearDownModule = staple_stub.module_hooks()
@@ -265,6 +269,63 @@ class JoinedNodeAnswersItsPackTest(Tmp):
         reply, _ = ask("someone", subject={"full_history": None}, derivation="standard_history/5")
         self.assertEqual(reply["reason"], "derivation_unsupported",
                          "the node answers standard_history/5 now (evidencebook#1558): list it in join-default-pack.json")
+
+
+class JoinPublishesItsPairTest(Tmp):
+    """What join.sh says to publish, added to nodes/commitments/ as it says (loop#600)."""
+
+    def join(self, key):
+        root = Path(self.tmp.name)
+        for k in (key, f"{key}-controller"):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(root / f"{k}.pem")],
+                           check=True, capture_output=True)
+        env = dict(os.environ, CAPSULECTL=str(CAPSULECTL), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent))
+        r = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", key, "--node-key", str(root / f"{key}.pem"),
+                            "--controller-key", str(root / f"{key}-controller.pem"), "--out", str(root / f"{key}-out"),
+                            "--home", str(root / f"{key}-home")], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # The two lines "join:   <file> as nodes/commitments/<name>"
+        return re.findall(r"^join:   (\S+) as nodes/commitments/(\S+)$", r.stderr, re.M)
+
+    @needs_capsulectl
+    def test_two_joiners_pairs_pass_the_commitments_check_and_the_watch_page_draws_both(self):
+        root = Path(self.tmp.name)
+        nodes = root / "nodes"
+        ids = []
+        for key in ("one", "two"):
+            printed = self.join(key)
+            self.assertEqual(len(printed), 2, printed)
+            for src, dst in printed:
+                (nodes / "commitments" / dst).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(src, nodes / "commitments" / dst)
+            local = json.loads((root / f"{key}-out" / "commitment.json").read_text())
+            published = json.loads(Path(printed[0][0]).read_text())
+            nid = local["node_id"]
+            ids.append(nid)
+            self.assertEqual(published["lcap"]["policy_uri"], f"policies/{nid}.json")
+            _, der = cc.key_errors(local)
+            self.assertTrue(cc.verify_sig(local, der) and cc.verify_sig(published, der))
+            for doc in (local, published):
+                del doc["sig"], doc["lcap"]["policy_uri"]
+            self.assertEqual(local, published)
+        self.assertNotEqual(*ids)
+        self.assertEqual(cc.main(["check_commitment.py", str(nodes / "commitments")]), 0)
+
+        # The page: the watch fixtures with these two nodes in the places of its first two.
+        fix = ROOT / "tests" / "fixtures"
+        daily = root / "daily"
+        shutil.copytree(fix / "stats" / "daily", daily)
+        for f in daily.glob("*.json"):
+            day = json.loads(f.read_text().replace("1" * 64, ids[0]).replace("2" * 64, ids[1]))
+            day["nodes"].sort(key=lambda n: n["node_id"])
+            f.write_text(json.dumps(day, indent=2, sort_keys=True) + "\n")
+        for nid in ids:
+            (nodes / f"{nid}.json").write_text(json.dumps({"node_id": nid, "key_id": nid}))
+        data = watch.build(str(daily), str(fix / "watch" / "rehearsal"), str(fix / "watch" / "findings"), str(nodes),
+                           str(fix / "watch" / "population"), str(root / "site"), str(root / "no-runs"))
+        for nid in ids:
+            cards = data["nodes"][nid]["history_cards"]
+            self.assertTrue(cards and all(c.get("page") for c in cards), cards)
 
 
 class JoinSaysWhatItSharesTest(Tmp):

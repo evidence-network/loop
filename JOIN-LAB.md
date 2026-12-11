@@ -94,9 +94,15 @@ eval "$(python3 scripts/get_release_tools.py)"
 # 3. Read what it did, and what is still unchecked.
 cat join-out/join.json
 
-# 4. Publish: open a pull request adding commitment.json and
-#    disclosure-policy.json to nodes/commitments/.
+# 4. Publish: open a pull request adding exactly the two files join.sh named
+#    when it finished, both named by your node id (<id>):
+#      join-out/publish/<id>.json          as nodes/commitments/<id>.json
+#      join-out/publish/policies/<id>.json as nodes/commitments/policies/<id>.json
+#    Copy those two only: an --out you used before may hold another key's files.
 ```
+
+The watch page shows your node once it is also listed in `nodes/`
+([nodes/README.md](nodes/README.md)) and appears in a run.
 
 Your book and its profile live under `~/.local/share/evidence-network/my-node`
 (`--home` moves them). join.sh never touches your own capsulectl
