@@ -138,8 +138,10 @@ python3 -B site/watch.py --daily stats/data/daily --rehearsal stats/data/rehears
   from `nodes/<node_id>.json`, its history cards, the day files it is in, its
   state and asks, `records_at_checkpoint`, and the node the reporter runs on.
   No amount or band.
-- Each stapled card of a node with an advertised policy (`nodes/commitments/policies/<node_id>.json`, a
-  `disclosure-policy/0`, read at build time and not tied to the commitment's date) has its own History page,
+- Each stapled card of a node with an advertised policy has its own History page. The policy is the
+  `disclosure-policy/0` file at the commitment's `lcap.policy_uri`, relative to the commitment and inside its folder,
+  used only when its bytes hash to `lcap.policy_digest`; no other path is read. The build does not verify
+  signatures. The page is
   `history/<node_id>/<stream>.html`, linked from the node's panel as the card's `page`. The page draws the card's
   checkpoints (cut time, entries, a SHA-256 anchor of the statement) through the vendored view
   (`vendor/capsule-viewer-0.17.0/`) and, under "What this node shares", only what the policy says
@@ -152,7 +154,8 @@ python3 -B site/watch.py --daily stats/data/daily --rehearsal stats/data/rehears
 - A node's badge is the number of history cards stapled to its commitment;
   its card lists each one's stream (log id) and the witnesses whose receipts
   the card carries, or "unwitnessed", then the link to its History page, or why
-  it has none (`no_page` in the export: `nopolicy`, `policy`, `stream` or `issued_at`). The commitment is read where it is
+  it has none (`no_page` in the export: `nopolicy` (the commitment names no policy), `uri` (not a file in its
+  folder), `missing`, `digest` (not the file the commitment names), `policy`, `pack`, `stream` or `issued_at`). The commitment is read where it is
   committed: `nodes/commitments/<node_id>.json` when there is one (the carrier
   step 03 reads), else the join's `lab/runs/<date>/join/<name>/commitment.json`
   whose `key_id` is the node's. `evidence-commitment/1`'s `history_cards` list

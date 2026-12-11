@@ -199,29 +199,31 @@ POLICY = {"advertise_evidence_requests": "off", "share_adjudications": "off", "s
           "share_standard_history": "off", "stranger_safe": ["checkpoints", "history_card/1"]}
 
 
-def policy(n, **over):
-    """A node's advertised disclosure-policy/0, as nodes/commitments/policies/<node id>.json holds it (unsigned here:
-    the page reads, it does not verify)."""
-    dump(HERE / "nodes" / "commitments" / "policies" / f"{nid(n)}.json",
-         {"profile": "disclosure-policy/0", "key_id": kid(n), "policy": POLICY | over})
+def policy(folder, n, **over):
+    """A node's advertised disclosure-policy/0 beside its commitment, as join.sh writes it (unsigned here: the page
+    reads, it does not verify). Returns the commitment's `lcap` naming it."""
+    path = folder / "disclosure-policy.json"
+    dump(path, {"profile": "disclosure-policy/0", "key_id": kid(n), "policy": POLICY | over})
+    return {"policy_uri": path.name, "policy_digest": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
 def commitments():
-    policy(1)
-    policy(2, share_standard_history="on", share_exchange_corroboration="on", share_history_segments="peers")
-    # node-four advertises no policy file at all: its card has no page, and the panel says why.
     goose()
     root = HERE / "commitments" / "2026-10-28" / "join"
     one = card("node-one-book")
     dump(root / "node-one" / "commitment.json", {
+        "lcap": policy(root / "node-one", 1),
         "profile": "evidence-commitment/0", "node_id": kid(1), "key_id": kid(1), "issued_at": "2026-10-28T06:30:00Z", "ask": {"endpoint": "book:node-one-book"},
         "history_card": {"derivation": "history_card/1", "sha256": hashlib.sha256(one).hexdigest(),
                          "bytes": base64.b64encode(one).decode()}})
     # node-two: two streams, one witnessed; its personal-agents stream was cleared and started again, no history yet.
     dump(root / "node-two" / "commitment.json", {
+        "lcap": policy(root / "node-two", 2, share_standard_history="on", share_exchange_corroboration="on",
+                       share_history_segments="peers"),
         "profile": "evidence-commitment/1", "node_id": kid(2), "key_id": kid(2), "issued_at": "2026-10-28T06:31:00Z", "ask": {"endpoint": "book:node-two-book-a"},
         "history_cards": [staple("node-two-book-a", "mesh-llm", card("node-two-book-a", [{"witness": "witness-one", "sig": "00"}])),
                           staple("node-two-book-b", "muse", card("node-two-book-b", history=False, started="2026-10-20"))]})
+    # node-four's commitment names no policy: its card has no page, and the panel says why.
     dump(root / "node-four" / "commitment.json", {
         "profile": "evidence-commitment/1", "node_id": kid(4), "key_id": kid(4), "issued_at": "2026-10-28T06:32:00Z", "ask": {"endpoint": "book:node-four-agent"},
         "history_cards": [staple("node-four-agent", "muse", card("node-four-agent"))]})

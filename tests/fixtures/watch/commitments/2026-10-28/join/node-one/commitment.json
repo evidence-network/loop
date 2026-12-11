@@ -9,6 +9,10 @@
   },
   "issued_at": "2026-10-28T06:30:00Z",
   "key_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "lcap": {
+    "policy_digest": "241c24d0439336beabda867783de423ba9a253d02a990b8611f6eaad2dcea0be",
+    "policy_uri": "disclosure-policy.json"
+  },
   "node_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
   "profile": "evidence-commitment/0"
 }

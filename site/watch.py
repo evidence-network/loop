@@ -146,7 +146,7 @@ def seed(node_id):
 # --- History cards, from each node's committed commitment ---------------------
 
 def commitments(commitments_dir, nodes_dir, by_id, by_key, rel):
-    """node id -> (the commitment's path, the commitment), newest first wins.
+    """node id -> (the commitment's path, the commitment, the folder it is in), newest first wins.
 
     Where a commitment is committed: nodes/commitments/<node_id>.json, the
     carrier step 03 reads, when there is one; else the join's own copy,
@@ -159,13 +159,42 @@ def commitments(commitments_dir, nodes_dir, by_id, by_key, rel):
         if isinstance(d, dict) and str(d.get("profile", "")).startswith("evidence-commitment/"):
             nid = by_key.get(d.get("key_id"))
             if nid and nid not in out:
-                out[nid] = (rel(p), d)
+                out[nid] = (rel(p), d, p.parent)
     for nid in by_id:
         p = Path(nodes_dir) / "commitments" / f"{nid}.json"
         d = read_json(p)
         if isinstance(d, dict) and str(d.get("profile", "")).startswith("evidence-commitment/"):
-            out[nid] = (rel(p), d)
+            out[nid] = (rel(p), d, p.parent)
     return out
+
+
+def advertised_policy(commitment, folder):
+    """(the policy the commitment names, None) or (None, why it cannot be used). The file is `lcap.policy_uri`,
+    relative to the commitment's folder and inside it, and its bytes must hash to `lcap.policy_digest`; nothing at
+    any other path is read. "nopolicy" only when the commitment names none; else "uri" (not a file in that folder),
+    "missing", "digest" or "policy" (not a JSON object). Signatures are not checked here."""
+    lcap = commitment.get("lcap")
+    uri = lcap.get("policy_uri") if isinstance(lcap, dict) else None
+    if uri is None or uri == "":
+        return None, "nopolicy"
+    # A ":" before the first "/" is a URI scheme (https:, file:), which names no file in the folder.
+    if not isinstance(uri, str) or ":" in uri.split("/")[0] or uri.startswith("/") or "\0" in uri:
+        return None, "uri"
+    try:
+        base = Path(folder).resolve()
+        target = (base / uri).resolve()  # a symlink that leaves the folder is outside it
+        if not target.is_relative_to(base):
+            return None, "uri"
+        raw = target.read_bytes()
+    except (OSError, RuntimeError, ValueError):
+        return None, "missing"
+    if hashlib.sha256(raw).hexdigest() != lcap.get("policy_digest"):
+        return None, "digest"
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None, "policy"
+    return (doc, None) if isinstance(doc, dict) else (None, "policy")
 
 
 def decoded(text):
@@ -299,7 +328,7 @@ def sharing(policy_doc):
     return out
 
 
-def history_input(node_id, stream, answer, policy_doc, built_at):
+def history_input(node_id, stream, answer, policy_doc, built_at, no_policy="nopolicy"):
     """(the `history-view/v0` input for one stream of a node, None) or (None, why no page can be written).
 
     Built from what the card itself says, with nothing verified here: each checkpoint of the card's history is a
@@ -310,7 +339,7 @@ def history_input(node_id, stream, answer, policy_doc, built_at):
     if not isinstance(built_at, str):
         return None, "issued_at"
     if not isinstance(policy_doc, dict):
-        return None, "nopolicy"
+        return None, no_policy
     share = sharing(policy_doc)
     if share is None:
         return None, "policy"
@@ -353,12 +382,12 @@ def slug(stream, taken):
     return name
 
 
-def history_pages(node_id, commitment, policy_doc):
+def history_pages(node_id, commitment, policy_doc, no_policy="nopolicy"):
     """[(card index, relative page path or None, input or None, why not)] for each stapled card, in the order
     `history_cards` lists them: the page path and input when it can be drawn, else why it cannot ("stream": the card
-    names no stream, "issued_at": the commitment has no issue time, "nopolicy": the node has no advertised policy
-    file, "policy": its advertised policy is not a disclosure-policy/0, "pack": its policy gives strangers no
-    checkpoint summaries, which the vendored view cannot say)."""
+    names no stream, "issued_at": the commitment has no issue time, "policy": its advertised policy is not a
+    disclosure-policy/0, "pack": its policy gives strangers no checkpoint summaries, which the vendored view cannot
+    say, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
     entries, one = staples(commitment)
     taken, out = set(), []
     for i, c in enumerate(entries):
@@ -368,7 +397,7 @@ def history_pages(node_id, commitment, policy_doc):
         stream = c.get("stream")
         if not isinstance(stream, str):
             stream = (hc.card_result(answer) or {}).get("evidence_stream") if answer else None
-        doc, why = history_input(node_id, stream, answer, policy_doc, commitment.get("issued_at"))
+        doc, why = history_input(node_id, stream, answer, policy_doc, commitment.get("issued_at"), no_policy)
         out.append((len(out), f"{HISTORY_DIR}/{node_id}/{slug(stream, taken)}.html" if doc else None, doc, why))
     return out
 
@@ -840,10 +869,10 @@ def export(daily, rehearsal, findings, nodes_dir, population_dir, commitments_di
     nodes = {}
     for nid in used:
         n = ({k: by_id[nid].get(k) for k in NODE_FIELDS} | {"listed": True}) if nid in by_id else {"listed": False}
-        path, c = held.get(nid, (None, {}))
+        path, c, folder = held.get(nid, (None, {}, None))
         cards = history_cards(c)
-        policy = read_json(Path(nodes_dir) / "commitments" / "policies" / f"{nid}.json")
-        for i, page, doc, why in history_pages(nid, c, policy):
+        policy, no_policy = advertised_policy(c, folder) if folder else (None, "nopolicy")
+        for i, page, doc, why in history_pages(nid, c, policy, no_policy):
             cards[i]["page" if page else "no_page"] = page or why
             if pages is not None and page:
                 pages[page] = doc

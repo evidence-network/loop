@@ -20,6 +20,10 @@
   ],
   "issued_at": "2026-10-28T06:31:00Z",
   "key_id": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+  "lcap": {
+    "policy_digest": "77397daa68fffa4c3d8076064dca429327af7ad613972d8d1dbf10a00a12be54",
+    "policy_uri": "disclosure-policy.json"
+  },
   "node_id": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
   "profile": "evidence-commitment/1"
 }

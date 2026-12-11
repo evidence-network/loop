@@ -322,6 +322,8 @@
   function cut(s) { return s.length > 16 ? s.slice(0, 12) + "..." : s; }
   // Why a stapled card has no History page (watch.py `no_page`).
   var NO_PAGE = { nopolicy: "it advertises no policy", policy: "its advertised policy can't be read", stream: "the card names no stream",
+                  uri: "the policy it names is not a file in its published folder", missing: "the policy it names is not published",
+                  digest: "the published policy file is not the one it signed",
                   issued_at: "its commitment has no issue time", pack: "its policy gives strangers no checkpoint summaries, which this page can't show yet" };
   // Each card: its stream, community and witnesses, then the link to its History page (the shared capsule-viewer
   // History view draws it) or why there is none.
