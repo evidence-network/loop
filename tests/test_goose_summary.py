@@ -72,11 +72,20 @@ class GooseSummaryTest(unittest.TestCase):
         with mock.patch.object(goose_summary.history_cards, "card_checkpoints", return_value=cps):
             code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
         self.assertEqual(code, 0, text)
-        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens for 0.50 USD (simulated), "
-                      "paid by the buyer to the seller (both Goose nodes this simulated run started; seller's key starts "
-                      "555555555555).", text)
-        self.assertIn("The seller's history card (the seller's own statement): 3 checkpoints (signed summaries of its "
-                      "log) since Nov 29, 2026, the latest covering 6 log entries, no witness receipts.", text)
+        # loop#559: both sides by their short keys, and what the item is
+        self.assertIn("Purchase: yes (simulated payment, no money moved). Bought inference: 1k tokens (text written by an AI "
+                      "model, counted in tokens, which are pieces of words) for 0.50 USD (simulated). The buyer (key starts "
+                      "bbbbbbbbbbbb) paid the seller (key starts 555555555555); both are Goose nodes this simulated run "
+                      "started.", text)
+        # loop#568: what each number counts and what a witness receipt is
+        self.assertIn("The seller's history card (the seller's own statement): since Nov 29, 2026 the seller has signed 3 "
+                      "summaries of its own record book; the latest covers 6 entries (an entry is one thing the seller wrote "
+                      "down, not one sale). It carries no witness receipt (an outside party's signed note that it saw a "
+                      "summary), so nobody outside the seller has confirmed these summaries.", text)
+        # loop#558: where the page is and how to see it from a machine with no browser
+        status = self.out / "status.html"
+        self.assertIn(f"a file on the computer that ran this demo: {status}", text)
+        self.assertIn(f"docker cp <container>:{status} .", text)
         self.assertNotIn("deal-cadence", text)  # no stream token in the lines a person reads; it is on the page
         self.assertNotIn("fee", text.lower())
         self.assertTrue(text.splitlines()[-1].startswith("DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet"))
@@ -90,6 +99,7 @@ class GooseSummaryTest(unittest.TestCase):
                      f"<th>Seller&#x27;s key (its exact identifier)</th><td><code>{SELLER}</code>"):
             self.assertIn(want, page)
         self.assertNotIn("(key)", page)
+        self.assertIn('<meta name=viewport content="width=device-width,initial-scale=1">', page)  # loop#550
 
     def test_a_failed_install_says_the_purchase_never_started(self):
         log = self.root / "install.log"
@@ -99,6 +109,33 @@ class GooseSummaryTest(unittest.TestCase):
         last = text.splitlines()[-1]
         self.assertTrue(last.startswith("FAILED: the Goose tools could not be installed, so the purchase never started"), last)
         self.assertIn("goose setup failed", last)
+        self.assertIn("report it at https://github.com/evidence-network/loop/issues and attach that log.", last)  # loop#571
+
+    def not_run(self, state, work, *extra):
+        """The summary of a run that stopped: loop.sh records FAIL for each step that needed it."""
+        res = results_file(self.root, **{n: "FAIL" for n in DRIVEN.split()})
+        _, text = self.run_summary(state, "--work", str(work), "--results", str(res), *extra)
+        return text, (self.out / "status.html").read_text()
+
+    def test_a_step_that_did_not_run_says_why_and_never_reads_as_checked(self):  # loop#572
+        for extra, why in ((["--install-failed"], "the install failed, so the purchase never started"),
+                           ([], "the purchase did not complete")):
+            with self.subTest(why=why):
+                work = self.root / "none"
+                text, page = self.not_run("failed", work, *extra)
+                for shown in (text, page):
+                    self.assertIn(f"05 deal: not run, because {why}", shown)
+                    self.assertNotIn("05 deal: failed", shown)
+                    self.assertIn("08 verify: not checked yet", shown)  # a step the run never feeds keeps its own words
+
+    def test_a_run_that_stopped_after_the_purchase_keeps_the_receipt(self):  # loop#572
+        text, page = self.not_run("failed", work_dir(self.root))
+        self.assertIn("Purchase: yes", text)
+        self.assertIn("<h2>Receipt</h2>", page)
+        for shown in (text, page):
+            self.assertIn("05 deal: not run, because the run stopped after the purchase", shown)
+            self.assertNotIn("never started", shown)
+            self.assertNotIn("purchase did not complete", shown)
 
     def test_the_run_that_stopped_before_the_end_made_no_purchase_even_with_a_ledger_row(self):
         # The ledger is written before the buyer's call that records the payment, so it alone proves nothing.
@@ -197,6 +234,17 @@ class GooseSummaryTest(unittest.TestCase):
 
 
 
+class ProgressTest(unittest.TestCase):
+    def test_a_long_wait_prints_that_it_is_still_working_and_keeps_the_output(self):  # loop#476
+        import goose_rehearsal
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            r = goose_rehearsal.run_showing_progress(
+                [sys.executable, "-c", "import time; print('a'); time.sleep(0.5); print('b')"], None, every=0.1)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["a", "b"]))
+        self.assertIn("still working (", err.getvalue())
+
+
 class StepLinesTest(unittest.TestCase):
     """The step list in plain words (loop#549): in step order, what each passed step checked, what each unchecked step
     leaves unchecked, a failed step's log, and whether the purchase and the card were checked, from the steps that passed."""
@@ -238,9 +286,10 @@ class StepLinesTest(unittest.TestCase):
         log.write_text("boom\n")
         code, text = self.summary(results_file(self.root, **{"12": "FAIL", "05": "MALFORMED"}))
         self.assertEqual(code, 3)
-        self.assertIn(f"12 join: failed: each node joined, and a stranger's request for its history card was answered with a "
-                      f"card that checks out \u2014 see {log}", text)
-        self.assertIn(f"05 deal: failed: both sides signed their half of the same deal and each holds the other's \u2014 see "
+        self.assertIn(f"12 join: failed: could not confirm that each node joined, and a stranger's request for its history "
+                      f"card was answered with a card that checks out \u2014 see {log}", text)
+        self.assertIn(f"05 deal: failed: could not confirm that both sides signed their half of the same deal and each holds "
+                      f"the other's \u2014 see "
                       f"{self.out / '05-deal' / 'finding.json'}", text)
         self.assertIn("Purchase (steps 05 and 06): not checked, step 05 did not pass.", text)
         self.assertIn("Seller's history card (steps 07 and 12): not checked, step 12 did not pass.", text)
