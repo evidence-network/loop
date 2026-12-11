@@ -109,8 +109,8 @@ class GooseSummaryTest(unittest.TestCase):
         last = text.splitlines()[-1]
         self.assertTrue(last.startswith("FAILED: the Goose tools could not be installed, so the purchase never started"), last)
         self.assertIn("goose setup failed", last)
-        self.assertIn("report it at https://github.com/evidence-network/loop/issues and attach that log (check it for keys or "
-                      "passwords first).", last)  # loop#571
+        self.assertIn("report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords "
+                      "from it first).", last)  # loop#571
 
     def not_run(self, state, work, *extra):
         """The summary of a run that stopped: loop.sh records FAIL for each step that needed it."""

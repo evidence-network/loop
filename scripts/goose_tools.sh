@@ -104,7 +104,7 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
   echo "Building the demo's tools, $n of 5: $what..." >&2
   if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
     tail -n 20 "$logs/$s.log" >&2
-    echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (check it for keys or passwords first)." >&2
+    echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords from it first)." >&2
     exit 1
   fi
 done

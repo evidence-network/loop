@@ -106,8 +106,8 @@ def card_text(c):
         since = datetime.date.fromisoformat(c["started"]).strftime("%b %-d, %Y")
     except (TypeError, ValueError):
         since = c["started"] or "an unknown date"
-    witnessed = ("Witness receipts (an outside party's signed note that it saw a summary), as the seller sent them, not "
-                 "checked in this run: from " + ", ".join(c["witnesses"])
+    witnessed = ("Witness receipts (an outside party's signed note that it saw a summary) from " + ", ".join(c["witnesses"])
+                 + ", as the seller sent them; this run did not check them"
                  if c["witnesses"] else "It carries no witness receipt (an outside party's signed note that it saw a summary), "
                                         "so this run has nothing from outside the seller confirming these summaries")
     return (f"since {since} the seller has signed {n} summar{'y' if n == 1 else 'ies'} of its own record book; the latest "
@@ -288,7 +288,7 @@ def main(argv=None):
         closing = ("FAILED: the Goose tools could not be installed, so the purchase never started and no purchase was made"
                    + (f" ({detail})" if detail else "") + f". Next: read {a.log or 'the install log'}; if it names something "
                    "missing on your computer, install that and run this command again. If not, it is a problem in the demo: "
-                   f"report it at {REPORT} and attach that log (check it for keys or passwords first).")
+                   f"report it at {REPORT} and attach that log (remove any keys or passwords from it first).")
         headline, code = "Failed: the Goose tools could not be installed", 3
     elif a.state == "failed" and not receipt:
         detail = last_line(a.log)
