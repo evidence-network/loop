@@ -349,6 +349,8 @@ def history_input(node_id, stream, answer, policy_doc, built_at, no_policy="nopo
     if disclosure_pack.is_pack(member):
         if "checkpoints" not in disclosure_pack.stranger_answers(member):
             return None, "pack"
+        if member["judged"]:  # a judged row may refuse what the tier lists
+            return None, "judged"
     elif "stranger_safe" not in member:
         return None, "unsaid"
     elif "stranger_safe" not in share:  # sharing() could not read it
@@ -395,7 +397,7 @@ def history_pages(node_id, commitment, policy_doc, no_policy="nopolicy"):
     `history_cards` lists them: the page path and input when it can be drawn, else why it cannot ("stream": the card
     names no stream, "issued_at": the commitment has no issue time, "policy": its advertised policy is not a
     disclosure-policy/0, "pack": its policy gives strangers no checkpoint summaries, which the vendored view cannot
-    say, "unsaid": its policy does not say whether it does, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
+    say, "judged": its rules may refuse them, "unsaid": its policy does not say whether it does, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
     entries, one = staples(commitment)
     taken, out = set(), []
     for i, c in enumerate(entries):

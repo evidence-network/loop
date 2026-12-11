@@ -325,6 +325,7 @@
                   uri: "the policy its commitment names is outside its published folder", missing: "the policy its commitment names is not published",
                   digest: "the published policy file doesn't match the one its commitment names",
                   issued_at: "its commitment has no issue time", pack: "its policy gives strangers no checkpoint summaries, which this page can't show yet",
+                  judged: "its policy may refuse strangers its checkpoint summaries, which this page can't show yet",
                   unsaid: "its policy does not say whether strangers get checkpoint summaries" };
   // Each card: its stream, community and witnesses, then the link to its History page (the shared capsule-viewer
   // History view draws it) or why there is none.

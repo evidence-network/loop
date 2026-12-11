@@ -864,7 +864,7 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(watch.advertised_policy(c, FIX), (None, "nopolicy"))
 
     def test_597_the_panel_has_words_for_each_reason(self):
-        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "pack", "unsaid"):
+        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "pack", "judged", "unsaid"):
             self.assertRegex(self.js, rf"\b{why}: \"")
 
     def test_597_a_card_whose_policy_cannot_be_used_says_why(self):
@@ -1049,6 +1049,15 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual((page is not None, why), (offers, None if offers else "pack"), nid_[:12])
             offered.append(offers)
         self.assertIn(False, offered)  # main publishes such policies today
+
+    def test_601_a_pack_with_judged_rows_has_no_page(self):
+        commitment = json.loads((FIX / "goose" / "commitment.json").read_text())
+        member = json.loads((ROOT / "join-default-pack.json").read_text())
+        member["judged"] = [{"id": "j-1", "pack": "p", "version": "1", "digest": "a" * 64}]
+        policy = {"profile": "disclosure-policy/0", "policy": member}
+        self.assertIsNone(watch.disclosure_pack.refusal(member))
+        self.assertEqual([(page, why) for _, page, _, why in watch.history_pages("5" * 64, commitment, policy)],
+                         [(None, "judged")])
 
     def test_p_a_card_whose_checkpoints_cannot_be_read_is_unreadable(self):
         g = FIX / "goose"
