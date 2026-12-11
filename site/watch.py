@@ -246,7 +246,8 @@ def pack_sharing(member):
     """The View's `sharing` from a disclosure-pack/0 member (profile §7, read backwards), or None when it is refused.
 
     A setting the tiers do not state, or that the view has no true words for, is left out. `record_at_completion` is
-    a push the holder makes, not an answer. `history_segments` is left out when only some of the three record
+    a push the holder makes, not an answer, and so is sending a verdict: `adjudications` is passed only as off.
+    `stranger_safe` is left out when the pack has judged rows, which may refuse what the tier lists. `history_segments` is left out when only some of the three record
     subjects are listed. `standard_history` and `exchange_corroboration` are never passed as on: a pack lists them
     for requesters who sign, and the view's lines say anyone (capsule-viewer#1391). `standard_history` is passed as
     off only when the counterparty tier lists a Service History derivation and the identified tier lists no history
@@ -255,8 +256,11 @@ def pack_sharing(member):
         return None
     tiers = member["tiers"]
     identified, counterparty = set(tiers["identified"]["answers"]), set(tiers["counterparty"]["answers"])
-    out = {"adjudications": "deliver_to_subjects" if "adjudication" in counterparty else "off",
-           "stranger_safe": disclosure_pack.stranger_answers(member)}
+    out = {}
+    if "adjudication" not in counterparty:
+        out["adjudications"] = "off"
+    if not member["judged"]:
+        out["stranger_safe"] = disclosure_pack.stranger_answers(member)
     records = counterparty & {"record", "exchange", "correlation"}
     if len(records) in (0, 3):
         out["history_segments"] = "counterparties" if records else "off"

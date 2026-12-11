@@ -64,7 +64,8 @@ it cites. The judge checks, on those bytes:
     stores' policy check (evidencebook PolicyCheck), that result decides
     instead of the reason: a MISMATCH is a policy_mismatch FAIL naming its
     policy, request and refusal digests, each held to the sealed records, and
-    NOT_CHECKED is not counted as answered.
+    NOT_CHECKED is not counted as answered. So a refusal the checker reads as
+    MATCH passes even where its reason alone would fail it.
 
 `goose` (the Goose rehearsal, population.json `goose.asks`): two evidencebook Goose nodes, which host no server, advertise
 a Nostr mailbox in their signed commitments (`ask.nostr`, binding nostr-mailbox-v0) and ask each other through it
@@ -611,6 +612,7 @@ def judge_ask(ask_dir, adv, asker_key, events, verdict, verifier, not_checked=No
                             f"{refused or outcome}")
         if st.get("outcome") == "refusal" and stranger_safe(request, adv):
             verdict_r = refusal_verdict(st.get("reason"), request_profile(request))
+            # The ambiguous reasons give "fail" under evidence-interop/1 only (refusal_verdict).
             judged = (verdict_r == "fail" and st.get("reason") in (*WITHHOLDING_REASONS, *AMBIGUOUS_REASONS)
                       and disclosure_pack.is_pack(adv["policy"]) and adv["policy"]["judged"])
             if verdict_r == "fail" and not judged:
@@ -1031,33 +1033,35 @@ def ledger_extract(ledger, node_id, request, posted, back, saw, within):
 
 
 STATUSES = ("MATCH", "MISMATCH", "NOT_CHECKED")
-# The one result the plugin's own check writes without a policy_digest (capsules-plugin peer_commitments.rs); the
-# stores' PolicyCheck words the same case differently.
-PLUGIN_NOTHING_HELD = "no commitment held for the peer"
+# The stores' PolicyCheck words for having held no commitment (capsule-evidence go/store/policy_check.go). The
+# plugin's own result for that case has the same members, so only the words tell them apart.
+CHECKER_NOTHING_HELD = "no commitment was held when the request was made"
 
 
-def checker_shape(check):
+def checker_shape(check, req_statement):
     """Whether a sealed policy_check is the stores' PolicyCheck result ({status, why, finding}) rather than the
-    plugin's own ({status, why, policy_digest}). The plugin's carries policy_digest except when it held no
-    commitment, which it says in its own words."""
+    plugin's own ({status, why, policy_digest}). The plugin's carries policy_digest whenever the sealed request
+    retains a commitment. A NOT_CHECKED with neither is read as the checker's only in the checker's own words, so
+    any other wording leaves the reason to be judged."""
     if "finding" in check:
         return True
     if "policy_digest" in check:
         return False
     status = check.get("status")
-    return status in ("MATCH", "MISMATCH") or (status == "NOT_CHECKED" and check.get("why") != PLUGIN_NOTHING_HELD)
+    return status in ("MATCH", "MISMATCH") or (status == "NOT_CHECKED" and (
+        req_statement.get("commitment") is not None or check.get("why") == CHECKER_NOTHING_HELD))
 
 
 def checker_status(extract):
     """The status of the checker's result in an ask's sealed refusal, or None: no one sealed request and refusal in
     the extract, or the plugin's own shape, which judge_live_line and judge_exchange_line judge by the reason."""
     try:
-        (_,), (out,) = extract["requests"], extract["outcomes"]
-        out_h = out["header"]
+        (req,), (out,) = extract["requests"], extract["outcomes"]
+        req_statement, out_h = req["header"]["statement"], out["header"]
         check = out_h["statement"]["verification"]["policy_check"]
         if out_h["record_type"] != RESPONSE_RECORD or out_h["statement"]["outcome"] != "refusal":
             return None
-        if not checker_shape(check):
+        if not checker_shape(check, req_statement):
             return None
         return check.get("status") if check.get("status") in STATUSES else "unknown"
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -1181,7 +1185,7 @@ def judge_sealed(extract, node_id, request, posted, back, saw, within, policy_di
             check = (st.get("verification") or {}).get("policy_check")
             check = check if isinstance(check, dict) else {}
             status, shown = check.get("status"), check.get("policy_digest")
-            if checker_shape(check):
+            if checker_shape(check, req_h["statement"]):
                 found_errs, found_notes = judge_checker_result(check, req_h["statement"], digest,
                                                                st.get("response_digest"))
                 errs += found_errs
@@ -1194,7 +1198,7 @@ def judge_sealed(extract, node_id, request, posted, back, saw, within, policy_di
             elif status != "MATCH":
                 errs.append(f"the refusal's policy_check has no status the step knows ({status!r}); it must be "
                             "MATCH, MISMATCH or NOT_CHECKED")
-            if not checker_shape(check) and (
+            if not checker_shape(check, req_h["statement"]) and (
                     status in ("MATCH", "MISMATCH") or shown is not None):
                 if policy_digest is None:
                     notes.append("the peer's commitment is not at hand, so the refusal's policy_check cannot be tied to "

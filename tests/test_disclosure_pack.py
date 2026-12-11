@@ -55,7 +55,8 @@ class VectorTest(unittest.TestCase):
         for name, member in VALID.items():
             with self.subTest(name):
                 self.assertIsNone(disclosure_pack.refusal(member))
-                self.assertEqual(sharing(member)["stranger_safe"], member["tiers"]["stranger"]["answers"])
+                self.assertEqual(sharing(member).get("stranger_safe"),
+                                 None if member["judged"] else member["tiers"]["stranger"]["answers"])
                 self.assertEqual(terms(member)["stranger_safe"], member["tiers"]["stranger"]["answers"])
 
     def test_every_refused_member_is_refused_by_each_reader(self):
@@ -97,7 +98,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_person_default(self):
         self.assertEqual(sharing(VALID["person default"]),
-                         {"adjudications": "deliver_to_subjects", "exchange_corroboration": False,
+                         {"exchange_corroboration": False,
                           "history_segments": "counterparties", "share_deal_half": "counterparty",
                           "stranger_safe": STRANGER})  # standard_history/5 has no true line in the view
 
@@ -223,14 +224,18 @@ class CheckerResultTest(unittest.TestCase):
             self.assertIn("no signed refusal reason", step07.reason_differs(extract, reply))
 
     def test_which_shape_a_sealed_check_is(self):
+        held, none = {"commitment": {"policy_digest": "3" * 64}}, {}
         shape = step07.checker_shape
-        self.assertTrue(shape(self.mismatch()))
-        self.assertTrue(shape({"status": "MATCH", "why": "w"}))
-        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "no commitment was held when the request was made"}))
-        # The plugin's own: its digest, or its words for holding no commitment.
-        self.assertFalse(shape({"status": "MISMATCH", "why": "w", "policy_digest": "3" * 64}))
-        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer"}))
-        self.assertFalse(shape({"state": "MISMATCH"}))
+        self.assertTrue(shape(self.mismatch(), none))
+        self.assertTrue(shape({"status": "MATCH", "why": "w"}, held))
+        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "w"}, held))
+        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "no commitment was held when the request was made"},
+                              none))
+        # The plugin's own: its digest, or nothing held in any words but the checker's.
+        self.assertFalse(shape({"status": "MISMATCH", "why": "w", "policy_digest": "3" * 64}, held))
+        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer"}, none))
+        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "reworded"}, none))
+        self.assertFalse(shape({"state": "MISMATCH"}, held))
 
 
 if __name__ == "__main__":
