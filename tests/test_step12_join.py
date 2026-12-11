@@ -352,7 +352,7 @@ class JoinSaysWhatItSharesTest(Tmp):
             f"{self.STRANGER}; history segments go to counterparties; adjudications go to their subjects")
         # What a newer doctor appends for `peers`.
         self.assertIn(
-            "history segments go to any peer that signs on capsulectl v0.1.11",
+            "history segments go to any peer that signs its request (capsulectl v0.1.11",
             self.line_for("record_at_completion=off, history_segments=peers, adjudications=off; "
                           "history_segments=peers was narrowed to counterparties: record bodies go only to them"))
 

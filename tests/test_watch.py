@@ -952,7 +952,7 @@ class WatchTest(unittest.TestCase):
         member["tiers"]["stranger"]["answers"] = ["history_card/1"]  # what `capsulectl commitment publish` writes
         self.assertEqual([(page, doc, why) for _, page, doc, why in watch.history_pages("5" * 64, commitment, policy)],
                          [(None, None, "pack")])
-        self.assertIn("pack: \"this page can't yet say what its policy shares\"",
+        self.assertIn("pack: \"its policy gives strangers no checkpoint summaries, which this page can't show yet\"",
                       (ROOT / "site" / "watch.js").read_text())
 
     def test_p_a_card_whose_checkpoints_cannot_be_read_is_unreadable(self):

@@ -25,10 +25,10 @@
 #      into doctor.json.
 # The signed share policy: with no --policy the node answers under capsulectl
 # book's documented defaults and signs the disclosure-pack/0 member for them,
-# join-default-pack.json, which lists only what a joined book answers. A --policy file is a share policy (history_segments
-# and the like), signed as you wrote it: it is not converted to a pack. A
-# --policy file that is already a pack is refused, because `book respond`
-# cannot answer under one.
+# join-default-pack.json, which lists only what a joined book answers. A
+# --policy file is a share policy (history_segments and the like), signed as
+# you wrote it: it is not converted to a pack. A --policy file that is already
+# a pack is refused, because `book respond` cannot answer under one.
 # join.json lists what was done, what is self-attested, unwitnessed,
 # unchecked, unbound and unshared. join.sh checks nothing itself: the loop's
 # step 12 (steps/12-join) verifies DIR.
@@ -346,7 +346,7 @@ else:
 SAYS = {"record_at_completion": {"counterparty": None, "off": None},
         "history_segments": {"counterparties": "history segments go to counterparties",
                              "prospective": "history segments go to counterparties",
-                             "peers": "history segments go to any peer that signs on capsulectl v0.1.11, and to counterparties only on later versions",
+                             "peers": "history segments go to any peer that signs its request (capsulectl v0.1.11; later versions: counterparties only)",
                              "off": "history segments go to no one"},
         "adjudications": {"deliver_to_subjects": "adjudications go to their subjects", "off": "adjudications go to no one"}}
 findings = json.load(open(f"{out}/doctor.json")).get("findings", [])
