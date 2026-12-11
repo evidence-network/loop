@@ -473,7 +473,9 @@ def check_binding_record(node_dir, at, not_checked=None, lines=None):
 def stands_for(member, runtime):
     """Whether the `policy` member join.sh signed stands for the policy the node answers under: the same object (a
     --policy, signed as it is), or, when the node answers under join.sh's default share policy, the committed
-    disclosure-pack/0 member for it."""
+    disclosure-pack/0 member for it. A pack is never what a node answers under: `book respond` cannot read one."""
+    if disclosure_pack.is_pack(runtime):
+        return False
     if member == runtime:
         return True
     if runtime != DEFAULT_SHARE_POLICY or disclosure_pack.refusal(member):

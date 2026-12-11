@@ -195,6 +195,75 @@ class StapleSignatureTest(Tmp):
         self.assertEqual([n["what"] for n in nc], ["alice: the stapled history_card/2 signature verifies"])
 
 
+class JoinedNodeAnswersItsPackTest(Tmp):
+    """The other side of the default pack: a node join.sh made is asked everything the member lists."""
+
+    @needs_capsulectl
+    def test_a_joined_node_answers_every_entry_its_member_lists(self):
+        root = Path(self.tmp.name)
+        for key in ("node", "controller"):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(root / f"{key}.pem")],
+                           check=True, capture_output=True)
+        env = dict(os.environ, CAPSULECTL=str(CAPSULECTL), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent),
+                   XDG_CONFIG_HOME=str(root / "home" / "config"))
+        joined = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", "node", "--node-key", str(root / "node.pem"),
+                                 "--controller-key", str(root / "controller.pem"), "--out", str(root / "out"),
+                                 "--home", str(root / "home")], capture_output=True, text=True, env=env)
+        self.assertEqual(joined.returncode, 0, joined.stderr)
+        book = json.loads((root / "out" / "book.json").read_text())["book_id"]
+
+        def cap(*args):
+            return subprocess.run([str(CAPSULECTL), *args], capture_output=True, text=True, env=env)
+
+        def ask(requester, **request):
+            """(the reply, what the responder wrote on stderr) for one request to the node."""
+            for f in ("in.json", "request.json", "answer.json"):
+                (root / f).unlink(missing_ok=True)
+            (root / "in.json").write_text(json.dumps({**request, "coverage": {"min_freshness": 1}}))
+            r = cap("book", "request", "--profile", "node-stranger", "--request", str(root / "in.json"),
+                    "--responder", book, "--output", str(root / "request.json"))
+            if r.returncode:
+                return None, r.stderr
+            r = cap("book", "respond", "--profile", "node", "--policy", str(root / "out" / "policy.json"),
+                    "--request", str(root / "request.json"), "--output", str(root / "answer.json"),
+                    *(["--requester", requester] if requester else []))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads((root / "answer.json").read_text()), r.stderr
+
+        # A record naming "peer" makes peer a counterparty: the node's Close of yesterday with it.
+        closed = cap("book", "close", "--profile", "node", "--counterparty", "peer", "--period", "day")
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        record = json.loads(closed.stdout)["record_id"]
+        self.assertEqual(cap("cll", "checkpoint", "create", "--profile", "node").returncode, 0)
+
+        stranger = {"checkpoints": {"subject": {"checkpoints": None}},
+                    "checkpoint_range": {"subject": {"checkpoint_range": [0, 0]}},
+                    "history_card/1": {"subject": {"checkpoints": None}, "derivation": "history_card/1"},
+                    "history_card/2": {"subject": {"checkpoints": None}, "derivation": "history_card/2"}}
+        tiers = json.loads(step.DEFAULT_PACK.read_text())["tiers"]
+        self.assertEqual(sorted(tiers["stranger"]["answers"]), sorted(stranger))
+        self.assertEqual((tiers["identified"]["answers"], tiers["under_contract"]["answers"]), ([], []))
+        self.assertEqual(tiers["counterparty"]["answers"],
+                         ["record", "exchange", "correlation", "deal_half", "adjudication"])
+        for name, request in stranger.items():
+            reply, said = ask(None, **request)
+            self.assertIn("artifact", reply, f"{name}: {said}")
+        reply, said = ask("peer", subject={"record": record})
+        self.assertIn("artifact", reply, said)
+        for form in ("exchange", "correlation"):
+            # Nothing on this book has that id: the ask gets past who-may-ask and finds nothing.
+            _, said = ask("peer", subject={form: record})
+            self.assertIn("the gate decided no_such_subject", said, form)
+        for sent in ("deal_half", "adjudication"):
+            # What the node sends a counterparty, not a question: no request can name it, so none is refused.
+            reply, said = ask("peer", subject={"exchange": record}, derivation=sent)
+            self.assertIsNone(reply, sent)
+            self.assertIn("neither a registered token form nor a definition digest", said)
+        reply, _ = ask("someone", subject={"full_history": None}, derivation="standard_history/5")
+        self.assertEqual(reply["reason"], "derivation_unsupported",
+                         "the node answers standard_history/5 now (evidencebook#1558): list it in join-default-pack.json")
+
+
 class DoctorBackendTest(Tmp):
     @needs_capsulectl
     def test_rehearsal_population_joins_and_passes_with_revocation_on_the_runs_snapshot(self):
@@ -208,6 +277,8 @@ class DoctorBackendTest(Tmp):
         self.assertIn("revocation PASS: no statement applies in the list evidence-network/loop step 12", r["detail"])
         self.assertEqual(set(r["pinned"]), {"capsulectl", "capsulectl-book", "aac-go", "capsule-cli"})
         for node in ("alice", "bob"):
+            signed = json.loads((self.out / node / "disclosure-policy.json").read_text())
+            self.assertEqual(signed["policy"], json.loads(step.DEFAULT_PACK.read_text()))
             doctor = {f["check"]: f["state"] for f in
                       json.loads((self.out / node / "doctor.json").read_text())["findings"]}
             self.assertEqual((doctor["probe_checkpoints"], doctor["probe_history_card"]), ("match", "match"))
@@ -381,6 +452,8 @@ class DoctorBackendTest(Tmp):
         one_for_true["tiers"]["stranger"]["budget"]["placeholder"] = 1
         for member in (widened, one_for_true, None):
             self.assertEqual(step.check_policy_match(node, self.advertise(node, member)), [wrong])
+        (node / "policy.json").write_text(json.dumps(pack))  # a pack is nothing the node can answer under
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [wrong])
         (node / "policy.json").write_text(json.dumps({**step.DEFAULT_SHARE_POLICY, "adjudications": "off"}))
         self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [wrong])
 
@@ -389,7 +462,10 @@ class DoctorBackendTest(Tmp):
         self.assertEqual(json.loads(line), step.DEFAULT_SHARE_POLICY)
 
     def test_the_default_pack_is_the_stores_reading_of_the_default_share_policy(self):
-        # capsule-evidence go/store TestEarlierReadingPack, "loop join.sh default SharePolicy", pins this member.
+        # capsule-evidence's EarlierReading.Pack() of the default share policy with "standard_history": "off". It is
+        # the shared vector "loop join.sh default SharePolicy" without standard_history/5 for signed requesters:
+        # a joined book does not answer that derivation (evidencebook#1558), and a holder lists only what it answers
+        # (profile section 3).
         budget = {"asks": None, "per": "P7D", "placeholder": True}
         self.assertEqual(json.loads(step.DEFAULT_PACK.read_text()), {
             "profile": "disclosure-pack/0", "baseline": "disclosure-baseline@1",
@@ -397,7 +473,7 @@ class DoctorBackendTest(Tmp):
                         "payload_content", "reasoning"],
             "tiers": {"stranger": {"answers": ["checkpoints", "checkpoint_range", "history_card/1", "history_card/2"],
                                    "budget": budget},
-                      "identified": {"answers": ["standard_history/5"], "budget": budget},
+                      "identified": {"answers": [], "budget": budget},
                       "counterparty": {"answers": ["record", "exchange", "correlation", "deal_half", "adjudication"],
                                        "budget": budget},
                       "under_contract": {"answers": []}},

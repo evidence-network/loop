@@ -24,8 +24,8 @@
 #   4. probes the node as a stranger would: `capsulectl book doctor --probe`,
 #      into doctor.json.
 # The signed share policy: with no --policy the node answers under capsulectl
-# book's documented defaults and signs their disclosure-pack/0 member,
-# join-default-pack.json. A --policy file is a share policy (history_segments
+# book's documented defaults and signs the disclosure-pack/0 member for them,
+# join-default-pack.json, which lists only what a joined book answers. A --policy file is a share policy (history_segments
 # and the like), signed as you wrote it: it is not converted to a pack. A
 # --policy file that is already a pack is refused, because `book respond`
 # cannot answer under one.
