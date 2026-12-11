@@ -2133,6 +2133,28 @@ class Step08Live06Test(unittest.TestCase):
         f, entries = self.plant(forge)
         self.assertEqual(entries["06-settle"]["status"], "failed")
 
+    def test_a_forged_price_fails(self):
+        def forge(d):
+            doc = load(d / "price.json")
+            doc["state"] = "read"
+            dump(d / "price.json", doc)
+        f, entries = self.plant(forge)
+        self.assertEqual(entries["06-settle"]["status"], "failed")
+        self.assertIn("price.json re-derived is not the recorded price.json", entries["06-settle"]["problems"])
+
+    def test_a_live_06_from_before_the_price_is_reproduced(self):
+        def old(d):  # no accepted_terms in recorded.json and no price.json
+            for p in d.glob("*/recorded.json"):
+                rec = load(p)
+                del rec["accepted_terms"]
+                dump(p, rec)
+            (d / "price.json").unlink()
+            rec = load(d / "finding.json")
+            rec["proof"] = [x for x in rec["proof"] if x["path"] != "price.json"]
+            dump(d / "finding.json", rec)
+        f, entries = self.plant(old)
+        self.assertEqual(entries["06-settle"]["status"], "reproduced", entries["06-settle"]["problems"])
+
     def test_an_old_shape_live_06_bundle_is_not_reproduced(self):
         def old(d):  # a live 06 from before checks.json and counterparty.json
             for n in ("checks.json", "counterparty.json"):
