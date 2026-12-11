@@ -35,9 +35,10 @@ it cites. The judge checks, on those bytes:
     listed key (the commitment's key_id) and checkpoint key, recorded by the
     deadline, and its reply bytes verify again under those keys in a fresh
     verifier book (pinned capsulectl-book);
-  - a refusal is not of a subject the asked node's advertised policy answers
-    (its stranger-safe subjects and derivations, answers in the commitment, or
-    an exchange or record subject under history_segments "peers") for a reason
+  - a refusal is not of a subject the asked node's advertised policy answers a
+    stranger (its stranger-safe subjects and derivations, answers in the
+    commitment; for a disclosure-pack/0 policy, what its stranger tier lists,
+    and NOT_CHECKED when the pack has judged rows) for a reason
     that withholds it: no_such_subject and derivation_unsupported are a FAIL;
     policy_declined and not_authorized are NOT_CHECKED, as an honest node also
     sends them for limits no policy promises past (capsules-plugin#112, #114),
@@ -50,14 +51,21 @@ it cites. The judge checks, on those bytes:
     only coverage_unsatisfiable, deadline_unmet, request_malformed and
     request_unauthenticated blame the request; retention_expired is NOT_CHECKED,
     as no node publishes a retention commitment to judge it against (loop#60),
-    and any other reason, or none, is a FAIL;
+    and any other reason, or none, is a FAIL. history_segments "peers" is read
+    as "counterparties" (evidencebook docs/design/117-disclosure-pack.md
+    section 9);
   - an absence's window opens at the request record and closes no earlier
     than the deadline, and the carrier delivered no reply by the deadline; a
     sent request with no recorded outcome is a failure.
     Not judged here: a refusal of a request from a real counterparty (the
     rehearsal's exchange ask is about the asker's own first record, so only a
     stranger-safe refusal is checked); the `reporter` backend judges it, on a
-    step 05 half.
+    step 05 half. Where the asker's sealed record carries the result of the
+    stores' policy check (evidencebook PolicyCheck), that result decides
+    instead of the reason: a MISMATCH is a policy_mismatch FAIL naming its
+    policy, request and refusal digests, each held to the sealed records, and
+    NOT_CHECKED is not counted as answered. So a refusal the checker reads as
+    MATCH passes even where its reason alone would fail it.
 
 `goose` (the Goose rehearsal, population.json `goose.asks`): two evidencebook Goose nodes, which host no server, advertise
 a Nostr mailbox in their signed commitments (`ask.nostr`, binding nostr-mailbox-v0) and ask each other through it
@@ -137,6 +145,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_commitment  # noqa: E402
 import daily_report  # noqa: E402
+import disclosure_pack  # noqa: E402
 import finding  # noqa: E402
 import ledger_proof  # noqa: E402
 import live  # noqa: E402
@@ -266,26 +275,26 @@ def advertisement(adv_dir, name="commitment.json"):
         adv["policy"] = load(adv_dir / adv["policy_uri"])["policy"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         return None, [f"the commitment does not give the node's keys, policy and answers_within ({e})"]
+    if disclosure_pack.is_pack(adv["policy"]):
+        refused = disclosure_pack.refusal(adv["policy"])
+        if refused:
+            return None, [f"the asked node's disclosure pack is not a valid disclosure-pack/0 (failed at: {refused})"]
     return adv, []
 
 
 def stranger_safe(request, adv):
-    """Whether the advertised answers make this request public: a listed derivation, or a listed bare subject."""
+    """Whether the advertised policy answers this request to a stranger: a listed derivation, or a listed bare
+    subject. A disclosure-pack/0 policy lists them in its stranger tier, and the commitment must answer the subject."""
+    subjects = list(request.get("subject", {}))
+    if disclosure_pack.is_pack(adv.get("policy")):
+        listed = disclosure_pack.stranger_answers(adv["policy"])
+        if "derivation" in request:
+            return request["derivation"] in listed and all(x in adv["subjects"] for x in subjects)
+        return (subjects in (["checkpoints"], ["checkpoint_range"])
+                and subjects[0] in listed and subjects[0] in adv["subjects"])
     if "derivation" in request:
         return request["derivation"] in adv["derivations"]
-    return list(request.get("subject", {})) == ["checkpoints"] and "checkpoints" in adv["subjects"]
-
-
-def policy_answers(request, adv, requester_authenticated=True):
-    """Whether the advertised policy answers this request to this asker."""
-    if stranger_safe(request, adv):
-        return True
-    kind = next(iter(request.get("subject", {})), None)
-    if kind in ("exchange", "record"):
-        # "peers" answers any authenticated peer; "counterparties" only a party
-        # every record the subject names names as its counterparty; "off" no one.
-        return requester_authenticated and adv["policy"].get("history_segments") == "peers"
-    return False
+    return subjects == ["checkpoints"] and "checkpoints" in adv["subjects"]
 
 
 # --- Backend "book": asks between joined rehearsal books ---------------------
@@ -601,16 +610,20 @@ def judge_ask(ask_dir, adv, asker_key, events, verdict, verifier, not_checked=No
             if outcome != st.get("outcome"):
                 errs.append(f"{name}: the reply does not verify again under the listed key: "
                             f"{refused or outcome}")
-        if st.get("outcome") == "refusal" and policy_answers(request, adv, requester_authenticated=not mailbox):
-            what = "stranger-safe" if stranger_safe(request, adv) else "answered to this asker"
+        if st.get("outcome") == "refusal" and stranger_safe(request, adv):
             verdict_r = refusal_verdict(st.get("reason"), request_profile(request))
-            if verdict_r == "fail":
+            # The ambiguous reasons give "fail" under evidence-interop/1 only (refusal_verdict).
+            judged = (verdict_r == "fail" and st.get("reason") in (*WITHHOLDING_REASONS, *AMBIGUOUS_REASONS)
+                      and disclosure_pack.is_pack(adv["policy"]) and adv["policy"]["judged"])
+            if verdict_r == "fail" and not judged:
                 errs.append(f"{name}: {asked(request)} is refused ({st.get('reason')}), but the advertised policy "
-                            f"lists it as {what}")
-            elif verdict_r == "not_checked":
+                            "lists it as stranger-safe")
+            elif judged or verdict_r == "not_checked":
                 if not_checked is not None:
-                    merge(not_checked, [refusal_not_checked(f"{name}: the refusal of {asked(request)}",
-                                                            st.get("reason"))])
+                    what = f"{name}: the refusal of {asked(request)}"
+                    merge(not_checked, [{"what": what, "why": disclosure_pack.JUDGED_ROWS,
+                                         "issue": disclosure_pack.ISSUE} if judged
+                                        else refusal_not_checked(what, st.get("reason"))])
                 return errs, None  # not judged allowed, so not counted as answered
         answered = None if errs else recorded_at
         return errs, answered
@@ -1019,6 +1032,93 @@ def ledger_extract(ledger, node_id, request, posted, back, saw, within):
             "outcomes": extract_rows(got)}
 
 
+STATUSES = ("MATCH", "MISMATCH", "NOT_CHECKED")
+# What the plugin puts in a sealed policy_check that the stores' PolicyCheck decided (capsules-plugin,
+# evidencebook#1138 step 4). Its earlier records, {status, why, policy_digest} or, with no commitment held, {status,
+# why}, carry no `checker`.
+CHECKER = "policy_check/0"
+
+
+def checker_shape(check):
+    """Whether a sealed policy_check is the stores' PolicyCheck result: it says so in `checker`, or carries the
+    checker's `finding`. Anything else is the plugin's earlier shape, judged as before."""
+    return check.get("checker") == CHECKER or "finding" in check
+
+
+def checker_status(extract):
+    """The status of the checker's result in an ask's sealed refusal, or None: no one sealed request and refusal in
+    the extract, or the plugin's own shape, which judge_live_line and judge_exchange_line judge by the reason."""
+    try:
+        (_,), (out,) = extract["requests"], extract["outcomes"]
+        out_h = out["header"]
+        check = out_h["statement"]["verification"]["policy_check"]
+        if out_h["record_type"] != RESPONSE_RECORD or out_h["statement"]["outcome"] != "refusal":
+            return None
+        if not checker_shape(check):
+            return None
+        return check.get("status") if check.get("status") in STATUSES else "unknown"
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def reason_differs(extract, reply_path):
+    """An error when the signed refusal in the kept reply (verify_reply_signature checks its signature) gives another
+    reason than the one the asker's record sealed and its policy check judged, else None. The reply's own
+    `verification`, which the reporter's line quotes, is not signed."""
+    sealed = extract["outcomes"][0]["header"]["statement"]["verification"].get("reason")
+    try:
+        signed = json.loads(Path(reply_path).read_text(encoding="utf-8"))["answer"]["reason"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "the kept reply carries no signed refusal reason to hold the sealed record's policy check to"
+    if signed == sealed:
+        return None
+    return (f"the signed refusal gives the reason {signed}, but the sealed record's policy check judged the reason "
+            f"{sealed}")
+
+
+def judge_checker_result(check, req_statement, request_sha, response_sha):
+    """(errors, not_checked reasons) for the checker's result on a sealed refusal. A MISMATCH is the finding
+    policy_mismatch, reported only when its three digests are this ask's: the policy the sealed request retains (the
+    one in force when it asked), the sealed request's, and the reply the sealed response names. Otherwise the
+    evidence disagrees with itself, which fails without saying the node broke its policy."""
+    status, finding_ = check.get("status"), check.get("finding")
+    if status not in STATUSES:
+        return [f"the refusal's policy_check has no status the step knows ({status!r}); it must be "
+                "MATCH, MISMATCH or NOT_CHECKED"], []
+    retained = req_statement.get("commitment")
+    retained = retained.get("policy_digest") if isinstance(retained, dict) else None
+    errs, notes = [], []
+    if "policy_digest" in check and check["policy_digest"] != retained:
+        named_policy = f"the refusal's policy_check names policy {check['policy_digest']}"
+        errs.append(f"{named_policy}, but the sealed request retains none" if retained is None
+                    else f"{named_policy}, not the {retained} the sealed request retains")
+    if status != "MISMATCH":
+        if "finding" in check:
+            errs.append(f"the refusal's policy_check carries a finding, but its status is {status}")
+        if status == "NOT_CHECKED":
+            notes.append(f"the refusal's policy check is NOT_CHECKED in the sealed record: {check.get('why')}")
+        return errs, notes
+    if not isinstance(finding_, dict) or finding_.get("finding") != "policy_mismatch":
+        return errs + ["the refusal's policy check is MISMATCH with no policy_mismatch finding"], notes
+    if retained is None:
+        errs.append("the refusal's policy_mismatch finding cannot be tied to a policy: the sealed request retains none")
+    named = [finding_.get(k) for k in ("policy_digest", "request_digest", "refusal_digest")]
+    held = (("policy", retained, "the sealed request retains"),
+            ("request", request_sha, "of the sealed request"),
+            ("refusal", response_sha, "of the reply the response record seals"))
+    for said, (what, want, whose) in zip(named, held):
+        if what == "policy" and retained is None:
+            continue
+        if not (isinstance(said, str) and disclosure_pack.HEX64.fullmatch(said) and said == want):
+            names = f"the refusal's policy_mismatch finding names {what} {said}"
+            errs.append(f"{names}, but the sealed records give none to hold it to" if want is None
+                        else f"{names}, not the {want} {whose}")
+    if not errs:
+        errs.append("policy_mismatch: the node refused what its policy answers this asker (policy {}, request {}, refusal {})"
+                    .format(*named))
+    return errs, notes
+
+
 def judge_sealed(extract, node_id, request, posted, back, saw, within, policy_digest=None):
     """(errors, not_checked reasons) for one live ask, from its ledger extract (ledger_extract): its
     evidence_request is in the asker's book, and an evidence_response or a recorded_absence citing it agrees with
@@ -1078,7 +1178,12 @@ def judge_sealed(extract, node_id, request, posted, back, saw, within, policy_di
             check = (st.get("verification") or {}).get("policy_check")
             check = check if isinstance(check, dict) else {}
             status, shown = check.get("status"), check.get("policy_digest")
-            if status == "MISMATCH":
+            if checker_shape(check):
+                found_errs, found_notes = judge_checker_result(check, req_h["statement"], digest,
+                                                               st.get("response_digest"))
+                errs += found_errs
+                notes += found_notes
+            elif status == "MISMATCH":
                 errs.append("the refusal is checked against the policy the peer's commitment pins and does not match")
             elif status == "NOT_CHECKED":
                 notes.append("the refusal's policy check (capsules-plugin PR #112) is NOT_CHECKED in the sealed record: "
@@ -1086,7 +1191,8 @@ def judge_sealed(extract, node_id, request, posted, back, saw, within, policy_di
             elif status != "MATCH":
                 errs.append(f"the refusal's policy_check has no status the step knows ({status!r}); it must be "
                             "MATCH, MISMATCH or NOT_CHECKED")
-            if status in ("MATCH", "MISMATCH") or shown is not None:
+            if not checker_shape(check) and (
+                    status in ("MATCH", "MISMATCH") or shown is not None):
                 if policy_digest is None:
                     notes.append("the peer's commitment is not at hand, so the refusal's policy_check cannot be tied to "
                                  "the policy it pins")
@@ -1601,6 +1707,12 @@ def judge_reporter_in(pop, out, book_tool, book_work):
                 errs, notes = judge_sealed(extract, entry["node_id"], request, sent_at, back,
                                            saw if saw in ("verified", "refusal") else None,
                                            adv["within"] if adv else None, adv["policy_digest"] if adv else None)
+                checked = checker_status(extract) if saw == "refusal" else None
+                differs = (reason_differs(extract, attempt / f"{stem}.response.json")
+                           if checked is not None else None)
+                if differs:
+                    failures.append(f"{name}: {qname}: {differs}")
+                sealed_ok = checked is None or (checked == "MATCH" and not errs and not differs)
                 failures += [f"{name}: {qname}: {e}" for e in errs]
                 merge(not_checked, [{"what": f"{name}: {qname}: the sealed request and its outcome", "why": n,
                                      "issue": SEAL_ISSUE} for n in notes])
@@ -1619,8 +1731,11 @@ def judge_reporter_in(pop, out, book_tool, book_work):
                                                        request, sent_at, back)
                     failures += [f"{name}: {qname}: {e}" for e in perrs]
                     merge(not_checked, pnotes)
-                fail, nc2 = (judge_exchange_line(line, entry, request_profile(request)) if stem == EXCHANGE
-                             else judge_live_line(stem, line, entry, request_profile(request), request))
+                if checked is not None and "listed_key=match" in line.split():
+                    fail, nc2 = None, None  # the checker's result decides, judged with the sealed records above
+                else:
+                    fail, nc2 = (judge_exchange_line(line, entry, request_profile(request)) if stem == EXCHANGE
+                                 else judge_live_line(stem, line, entry, request_profile(request), request))
                 cited_ok = True
                 if stem == EXCHANGE and not fail and saw == "verified":
                     cite_errs, cite_notes = exchange_records_cite(attempt / f"{stem}.response.json", half)
@@ -1632,7 +1747,7 @@ def judge_reporter_in(pop, out, book_tool, book_work):
                     failures.append(f"{name}: {fail}")
                 if nc2:
                     merge(not_checked, [{**nc2, "what": f"{name}: {nc2['what']}"}])
-                if not fail and not nc2 and cited_ok and saw in ("verified", "refusal"):  # a refusal not judged allowed is not one
+                if not fail and not nc2 and cited_ok and sealed_ok and saw in ("verified", "refusal"):  # a refusal not judged allowed is not one
                     if late:
                         said.append(f"{qname} back after the deadline, counted absent")
                         continue

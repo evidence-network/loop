@@ -304,13 +304,12 @@ class PolicyTest(unittest.TestCase):
     def test_what_the_advertised_policy_answers(self):
         hc = {"subject": {"checkpoints": None}, "derivation": "history_card/1"}
         exchange = {"subject": {"exchange": "a" * 64}}
-        self.assertTrue(step.policy_answers(hc, self.ADV))
-        self.assertTrue(step.policy_answers({"subject": {"checkpoints": None}}, self.ADV))
-        self.assertFalse(step.policy_answers({"subject": {"full_history": None}}, self.ADV))
-        self.assertFalse(step.policy_answers(exchange, self.ADV))  # counterparties only
-        peers = {**self.ADV, "policy": {"history_segments": "peers"}}
-        self.assertTrue(step.policy_answers(exchange, peers))
-        self.assertFalse(step.policy_answers(exchange, peers, requester_authenticated=False))
+        self.assertTrue(step.stranger_safe(hc, self.ADV))
+        self.assertTrue(step.stranger_safe({"subject": {"checkpoints": None}}, self.ADV))
+        self.assertFalse(step.stranger_safe({"subject": {"full_history": None}}, self.ADV))
+        self.assertFalse(step.stranger_safe(exchange, self.ADV))  # counterparties only
+        # "peers" is read as "counterparties" (evidencebook disclosure pack, section 9).
+        self.assertFalse(step.stranger_safe(exchange, {**self.ADV, "policy": {"history_segments": "peers"}}))
 
 
 def iso(t):
@@ -337,6 +336,12 @@ def seal_records(ledger, peer, asked, outcome):
                               "statement": {"request": sent, "responder_ref": peer}, "committed_at": iso(at)})]
     digest = step.request_digest(sent)
     cites = [{"type": "cites", "target": rid}]
+    retained = None  # what the sealed request keeps of the commitment held at ask time
+    if outcome.startswith("checker_") and outcome not in ("checker_unretained", "checker_nothing_held"):
+        retained = "d" * 64  # not the policy the node's commitment pins now: it changed since the ask
+        lines = [ask_record(rid, {"record_type": "evidence_request", "epistemic_type": "observed_event", "links": [],
+                                  "statement": {"request": sent, "responder_ref": peer,
+                                                "commitment": {"policy_digest": retained}}, "committed_at": iso(at)})]
     close = at + dt.timedelta(seconds=60)
     window = {"opened": iso(at), "closed": iso(close)}
     verification = {"state": "artifact"}
@@ -345,6 +350,28 @@ def seal_records(ledger, peer, asked, outcome):
             "record_type": "evidence_response", "epistemic_type": "observed_event", "links": cites,
             "statement": {"outcome": "artifact", "request_digest": "0" * 64 if outcome == "wrong_digest" else digest,
                           "verification": verification}, "committed_at": iso(at)}))
+    elif outcome.startswith("checker_"):  # the plugin's record of the stores' PolicyCheck result
+        reply = "e" * 64
+        found = {"finding": "policy_mismatch", "policy_digest": retained or ALICE["lcap"]["policy_digest"],
+                 "request_digest": digest, "refusal_digest": reply}
+        status = {"checker_match": "MATCH", "checker_other_reason_match": "MATCH", "checker_not_checked": "NOT_CHECKED",
+                  "checker_nothing_held": "NOT_CHECKED"}.get(outcome, "MISMATCH")
+        check = {"status": status, "checker": "policy_check/0",
+                 "why": "no commitment held for the peer" if outcome == "checker_nothing_held" else "w"}
+        if retained:
+            check["policy_digest"] = retained
+        if status == "MISMATCH":
+            altered = outcome.removeprefix("checker_other_")
+            if altered != outcome:
+                found[f"{altered}_digest"] = "f" * 64
+            check["finding"] = found
+        lines.append(ask_record(f"{n + 1:064x}", {
+            "record_type": "evidence_response", "epistemic_type": "observed_event", "links": cites,
+            "statement": {"outcome": "refusal", "request_digest": digest, "response_digest": reply,
+                          "verification": {"state": "refusal", "policy_check": check,
+                                           "reason": "request_malformed" if outcome == "checker_other_reason_match"
+                                           else "policy_declined"}},
+            "committed_at": iso(at)}))
     elif outcome.startswith("refusal_") and outcome != "refusal_for_artifact":  # the plugin's policy_check: {status, why, policy_digest} (peer_commitments.rs)
         digest_pinned = ALICE["lcap"]["policy_digest"]
         check = {"refusal_mismatch": {"status": "MISMATCH", "why": "w", "policy_digest": digest_pinned},
@@ -352,6 +379,7 @@ def seal_records(ledger, peer, asked, outcome):
                  "refusal_not_checked": {"status": "NOT_CHECKED", "why": "w", "policy_digest": digest_pinned},
                  "refusal_unknown_status": {"status": "PERHAPS", "why": "w", "policy_digest": digest_pinned},
                  "refusal_state_key": {"state": "MISMATCH"},
+                 "refusal_nothing_held": {"status": "NOT_CHECKED", "why": "no commitment held for the peer"},
                  "refusal_other_policy": {"status": "MATCH", "why": "w", "policy_digest": "f" * 64}}[outcome]
         lines.append(ask_record(f"{n + 1:064x}", {
             "record_type": "evidence_response", "epistemic_type": "observed_event", "links": cites,
@@ -647,7 +675,7 @@ class ReporterBackendTest(Tmp):
             console.close()
         self.assertEqual(finding.check(self.out.parent), [])
         record = json.loads((self.out / "finding.json").read_text())
-        self.assert_rederives(record, json.loads((pop_dir / "population.json").read_text()))
+        self.rederived = self.assert_rederives(record, json.loads((pop_dir / "population.json").read_text()))
         return record
 
     def assert_rederives(self, record, pop):
@@ -665,6 +693,7 @@ class ReporterBackendTest(Tmp):
             self.assertEqual(canon(again["not_checked"]), canon(record["not_checked"]))
             self.assertEqual((work / "first-answered.json").read_bytes(),
                              (self.out / "first-answered.json").read_bytes())
+        return again
 
     def issues(self, r):
         return sorted({i["issue"] for i in r["not_checked"]})
@@ -1005,6 +1034,43 @@ class ReporterBackendTest(Tmp):
         self.assertEqual(r["result"], "FAIL", r["detail"])
         self.assertIn("not the", r["detail"])
 
+    def test_the_checkers_mismatch_is_a_policy_mismatch_fail(self):
+        r = self.refusal_run("checker_mismatch")
+        self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("policy_mismatch: the node refused what its policy answers this asker (policy " + "d" * 64, r["detail"])
+        # Held to the retained policy, not the one the node's commitment pins today.
+        self.assertNotIn("finding names", r["detail"])
+
+    def test_the_checkers_match_is_read_clean(self):
+        r = self.refusal_run("checker_match")
+        self.assertNotEqual(r["result"], "FAIL", r["detail"])
+
+    def test_a_sealed_check_of_another_reason_than_the_signed_refusal_is_a_fail(self):
+        # The only reply is the refusal, so counting it as answered would show in first-answered.json. The unsigned
+        # `verification.reason` agreeing with the sealed record changes nothing: test_disclosure_pack's
+        # test_the_sealed_reason_is_held_to_the_signed_refusal_not_the_unsigned_verification.
+        r = self.run_live({"checkpoints": "refusal", "history_card": "absence"}, ledger=self.ledger(),
+                          sealed={"checkpoints": "checker_other_reason_match"})
+        self.assertIsNone(json.loads((self.out / "first-answered.json").read_text())["answered_at"])
+        self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("the signed refusal gives the reason policy_declined", r["detail"])
+        self.assertIn("judged the reason request_malformed", r["detail"])
+
+    def test_a_finding_digest_that_is_not_this_asks_is_a_fail(self):
+        for what in ("policy", "request", "refusal"):
+            with self.subTest(what):
+                self.setUp()
+                r = self.refusal_run(f"checker_other_{what}")
+                self.assertEqual(r["result"], "FAIL", r["detail"])
+                for detail in (r["detail"], self.rederived["detail"]):  # and offline, from the proof alone
+                    self.assertIn(f"finding names {what} {'f' * 64}", detail)
+                    self.assertNotIn("policy_mismatch: the node refused", detail)
+
+    def test_a_mismatch_matching_todays_commitment_but_no_retained_policy_is_a_fail(self):
+        r = self.refusal_run("checker_unretained")
+        self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("the sealed request retains none", r["detail"])
+
     # --- the exchange ask about a half step 05 left (evidence-network/loop#94) ---
     HALF = "a" * 64
 
@@ -1121,6 +1187,29 @@ class ReporterBackendTest(Tmp):
         self.assertIn("the exchange answer is refused (policy_declined)", r["detail"])
         request = json.loads(next(self.out.glob("lab-1/attempts/*/exchange.request.json")).read_text())
         self.assertEqual(request["profile"], "evidence-interop/1")
+
+    def test_the_checkers_not_checked_decides_over_the_refusals_reason(self):
+        # A finite budget can explain policy_declined under /1: the checker says NOT_CHECKED, and the reason alone
+        # no longer fails it.
+        asker, extra = self.exchange_dirs()
+        r = self.run_live({"checkpoints": "absence", "history_card": "absence", "exchange": "refusal"},
+                          ledger=asker, node_extra=extra, sealed={"exchange": "checker_not_checked"})
+        self.assertEqual(r["result"], "NOT_CHECKED", r["detail"])
+        self.assertNotIn("the exchange answer is refused", r["detail"])
+        self.assertTrue(any("NOT_CHECKED in the sealed record" in i["why"] for i in r["not_checked"]))
+
+    def test_the_checkers_not_checked_with_nothing_retained_decides_too(self):
+        asker, extra = self.exchange_dirs()
+        r = self.run_live({"checkpoints": "absence", "history_card": "absence", "exchange": "refusal"},
+                          ledger=asker, node_extra=extra, sealed={"exchange": "checker_nothing_held"})
+        self.assertEqual(r["result"], "NOT_CHECKED", r["detail"])
+
+    def test_the_plugins_nothing_held_leaves_the_reason_to_decide_as_before(self):
+        asker, extra = self.exchange_dirs()
+        r = self.run_live({"checkpoints": "absence", "history_card": "absence", "exchange": "refusal"},
+                          ledger=asker, node_extra=extra, sealed={"exchange": "refusal_nothing_held"})
+        self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("the exchange answer is refused (policy_declined)", r["detail"])
 
     def test_an_earlier_v0_exchange_proof_is_judged_as_it_was_recorded(self):
         # A proof from a run that asked under /0 keeps its reading: its policy_declined is not checked.
