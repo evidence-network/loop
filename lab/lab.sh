@@ -801,9 +801,11 @@ node_config() {
   local name=$1
   # The grant lets mesh-llm ask the plugin's admission hook at backend_selected (capsules-plugin INSTALL.md,
   # "Admit or refuse peers"); without it the plugin is never asked and seals no admission_decision (step 04).
+  # deadline_ms 30000 (the host's maximum): the host gives every hook of a phase the smallest limit granted on it, and pay-lightning's,
+  # on the same phase, waits up to 28 s for the seller. At 250 it was cut off, and a buyer and seller stayed stuck until a restart (loop#565).
   printf 'version = 1\n\n[[plugin]]\nname = "capsules"\nenabled = true\ncommand = "%s"\nargs = []\n' "$CAPSULES_BIN"
   printf '\n[plugin.openai_exchange_grant]\nendpoints = ["chat_completions", "completions", "responses"]\n'
-  printf 'phases = ["backend_selected"]\nadmission = true\ndeadline_ms = 250\nmax_body_bytes = 1048576\n'
+  printf 'phases = ["backend_selected"]\nadmission = true\ndeadline_ms = 30000\nmax_body_bytes = 1048576\n'
   printf 'max_queue_bytes = 4194304\nmax_in_flight = 32\nfailure_policy = "required"\n'
   # LAB-ONLY FAULT INJECTION (LAB_TWINS=1, twin B only): a per-model system prompt, so this node's answer
   # differs from twin A's under the same model hash and weights digest. Written to twin-fault.json by `twins`.

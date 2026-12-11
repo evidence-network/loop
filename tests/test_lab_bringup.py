@@ -786,6 +786,19 @@ class PayPluginStartTest(unittest.TestCase):
         for port, budget in ((9811, 20000), (9812, 9000), (9813, 20000)):
             self.assertRegex(r.stdout, rf"http://127\.0\.0\.1:{port}/api/plugins/pay-lightning/tools/control .*daily_budget_msat.*{budget}")
 
+    def test_no_hook_grant_on_a_phase_pay_lightning_uses_is_shorter_than_its_wait(self):
+        # loop#565: the host gives every hook of a phase the smallest deadline_ms granted on it, and pay-lightning's hook waits up
+        # to 28 s for the seller, so a shorter grant to any plugin on one of its phases cuts the payment off.
+        r = lab_sh("--dry-run", "start", env={**self.env, "LAB_PAY_PLUGIN": "pay-lightning"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        grants = re.findall(r"\[plugin\.openai_exchange_grant\]\n((?:[ \t]*[a-z_]+ = .*\n)+)", r.stdout)
+        self.assertEqual(len(grants), r.stdout.count("[plugin.openai_exchange_grant]"))
+        self.assertTrue(grants)
+        for text in grants:
+            phases = re.search(r"^\s*phases = (.*)$", text, re.M).group(1)
+            if any(p in phases for p in ("request_received", "backend_selected", "exchange_finished")):
+                self.assertGreaterEqual(int(re.search(r"^\s*deadline_ms = (\d+)$", text, re.M).group(1)), 30000, text)
+
     def test_without_the_plugin_the_legacy_stanza_stays_and_no_policy_is_set(self):
         r = lab_sh("--dry-run", "start", env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
