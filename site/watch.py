@@ -406,8 +406,8 @@ HISTORY_CSS = (HERE / VIEWER / "history-view.css").read_text(encoding="utf-8")
 
 
 # What the page checked of the policy behind "What this node shares", said on the page itself.
-POLICY_CHECKED = ("What this node shares is read from the sharing policy file its commitment names, after checking that "
-                  "the file's digest matches. This page did not check either signature.")
+POLICY_CHECKED = ("Checked when this page was built: the sharing policy file this node's commitment names matches the "
+                  "digest in the commitment. Neither signature was checked.")
 
 
 def history_page(doc):
