@@ -90,10 +90,11 @@ GAP_ISSUE = "evidence-network/loop#157"
 BINDING = HERE / "10-judge.d" / "binding.json"
 COMPILED = "packs/inference-deals/compiled/compiled.json"
 # The pack's own evaluator (loop#157): evidencebook-skills' scripts/ at the commit the run resolved (versions.lock's inference-deals
-# row floats on main; the evaluator's helpers change with it, so the whole scripts/ tree is fetched, never a fixed list), fetched by
-# 10-judge.setup.sh beside the pack and never kept in this repository. The setup writes `.blobs` next to them, each file's git blob id
-# in the fetched commit, and the step runs a file only while its bytes are that blob: the bytes run are the bytes of the commit the
-# run recorded, whatever main holds today.
+# row floats on main; what the evaluator imports changes with it, so the whole scripts/ tree is fetched, never a list of files), with
+# a venv of the packages its requirements.txt names, both made by 10-judge.setup.sh beside the pack and never kept in this
+# repository. The step runs itself under that venv's Python (loop#605). The setup writes `.blobs`, each file's git blob id in the
+# fetched commit, and the step runs the pack only while every file's bytes are its blob: the bytes run are the bytes of the commit
+# the run recorded, whatever main holds today.
 EVALUATOR = "scripts/evaluators/inference_deals.py"
 PINNED = ["capsulectl", "capsulectl-book"]
 ASSERTS = ("a deterministic pack runs over every record of the run up to the as-of instant that step 08 "
@@ -321,25 +322,50 @@ def pack_blobs(where):
         return {}
 
 
+# The directories the pack's own code puts on sys.path and imports from.
+PACK_ROOTS = ("scripts", "scripts/evaluators")
+
+
 class _PackFinder:
-    """Serves the pack's top-level helper modules (scripts/*.py) from the bytes just checked, so an import inside the evaluator
-    never reads a file from disk: the bytes run are the bytes verified."""
+    """Serves the pack's modules and packages from the bytes just checked, so an import inside the evaluator never reads a
+    pack file from disk: the bytes run are the bytes verified."""
 
     def __init__(self, source, where):
         self.source, self.where = source, where
 
-    def find_spec(self, name, path=None, target=None):
-        f = f"scripts/{name}.py"
-        if path is None and f in self.source:
-            import importlib.util
-            return importlib.util.spec_from_loader(name, self, origin=str(self.where / f))
+    def find(self, name):
+        """(file, is a package) of the pack's module `name`, or None."""
+        rel = name.replace(".", "/")
+        for root in PACK_ROOTS:
+            for f, package in ((f"{root}/{rel}.py", False), (f"{root}/{rel}/__init__.py", True)):
+                if f in self.source:
+                    return f, package
         return None
+
+    def names(self):
+        """The top-level names an import could take from the pack."""
+        out = set()
+        for f in self.source:
+            for root in PACK_ROOTS:
+                if f.startswith(root + "/"):
+                    out.add(f[len(root) + 1:].split("/")[0].removesuffix(".py"))
+        return out - {"__init__"}
+
+    def find_spec(self, name, path=None, target=None):
+        hit = self.find(name)
+        if not hit:
+            return None
+        f, package = hit
+        spec = importlib.util.spec_from_loader(name, self, origin=str(self.where / f), is_package=package)
+        if package:
+            spec.submodule_search_locations = [str((self.where / f).parent)]
+        return spec
 
     def create_module(self, spec):
         return None
 
     def exec_module(self, module):
-        f = f"scripts/{module.__spec__.name}.py"
+        f = self.find(module.__spec__.name)[0]
         module.__file__ = str(self.where / f)
         exec(compile(self.source[f], module.__file__, "exec"), module.__dict__)
 
@@ -355,8 +381,6 @@ def load_evaluator():
                          "steps/10-judge.setup.sh fetches it", GAP_ISSUE)
     source = {}
     for f, blob in blobs.items():
-        if not f.startswith("scripts/") or not f.endswith(".py"):
-            continue
         try:
             data = (where / f).read_bytes()
         except OSError:
@@ -364,13 +388,14 @@ def load_evaluator():
                              "steps/10-judge.setup.sh fetches it", GAP_ISSUE)
         if git_blob(data) != blob:
             raise NotChecked("the pinned pack's own evaluator", f"{where / f} is not blob {blob} of {repo} {ref}", GAP_ISSUE)
-        source[f] = data
+        if f.endswith(".py"):
+            source[f] = data
     # The pack's modules are the pinned ones only while the evaluator loads: any module it added to sys.modules by a name of its own
     # scripts/ is dropped afterwards, and sys.path is put back (the pinned modules put their own directory on it).
-    own = {Path(f).stem for f in source if f.count("/") == 1}
+    finder = _PackFinder(source, where)
+    own = finder.names()
     saved = {name: sys.modules.get(name) for name in own}
     saved_path = list(sys.path)
-    finder = _PackFinder(source, where)
     sys.meta_path.insert(0, finder)
     for name in own:
         sys.modules.pop(name, None)
@@ -387,6 +412,8 @@ def load_evaluator():
         sys.meta_path.remove(finder)
         sys.path[:] = saved_path
         sys.modules.pop("inference_deals_pinned", None)
+        for name in [n for n in sys.modules if n.split(".")[0] in own and "." in n]:
+            del sys.modules[name]
         for name, old in saved.items():
             if old is None:
                 sys.modules.pop(name, None)
@@ -811,7 +838,38 @@ def judge(out, records, capsulectl, judge_key, tmp):
     return problems, lines
 
 
+def pack_venv():
+    """The venv 10-judge.setup.sh made beside the pack the run resolved."""
+    return tools_dir() / "packs" / f"inference-deals-{pin('inference-deals')[1]}" / "venv"
+
+
+def enter_pack_venv():
+    """Run this step again under the pack venv's Python, which holds what the pack's requirements.txt names and none of the
+    host's own packages (-I: nor any PYTHONPATH names). With no venv (the pack is not set up, or the run has no snapshot) the
+    step goes on and says so."""
+    try:
+        venv = pack_venv()
+    except (RuntimeError, OSError, ValueError, KeyError):
+        return
+    python = venv / "bin" / "python"
+    if python.is_file() and Path(sys.prefix).resolve() != venv.resolve():
+        os.execv(str(python), [str(python), "-I", "-B", str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
+def check_evaluator():
+    """Load the pinned evaluator, for the setup: exit 1, saying what is missing, when it does not load."""
+    try:
+        load_evaluator()
+    except NotChecked as e:
+        print(f"10-judge: the pinned pack's evaluator does not load: {e.args[1]}", file=sys.stderr)
+        return 1
+    print("10-judge: the pinned pack's evaluator loads", file=sys.stderr)
+    return 0
+
+
 def main(argv=None):
+    if (sys.argv[1:] if argv is None else argv) == ["--check-evaluator"]:
+        return check_evaluator()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--population", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
@@ -898,4 +956,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    enter_pack_venv()
     sys.exit(main())

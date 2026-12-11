@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -54,6 +55,18 @@ def contract_file(pack):
 
 HAS_TOOLS = all(p.is_file() for p in step.tools()) and _has_pack()
 LIVE_CHAIN = ROOT / "tests" / "fixtures" / "step10" / "live-chain"
+
+
+def _pack_packages():
+    """The step runs under the pack venv's Python; this process imports the step instead, so it takes that venv's packages."""
+    try:
+        venv = step.pack_venv()
+    except (RuntimeError, OSError, ValueError, KeyError):
+        return
+    sys.path.extend(str(d) for d in venv.glob("lib/python*/site-packages"))
+
+
+_pack_packages()
 
 
 def _has_evaluator():
@@ -656,7 +669,7 @@ class JudgeTest(Base):
             where = TOOLS_DIR / "packs" / f"inference-deals-{finding.need('inference-deals')[1]}"
             blobs = step.pack_blobs(where)
             self.assertIn(step.EVALUATOR, blobs)
-            self.assertTrue(all(f.startswith("scripts/") and f.endswith(".py") for f in blobs), sorted(blobs))
+            self.assertTrue(all(f.startswith("scripts/") for f in blobs), sorted(blobs))
             for f, blob in blobs.items():
                 self.assertEqual(step.git_blob((where / f).read_bytes()), blob, f)
         setup = (STEPS / "10-judge.setup.sh").read_text()
@@ -1040,6 +1053,128 @@ class FixtureTest(unittest.TestCase):
         got = load(again / "08-verify" / "verified.json")
         want = load(committed / "verified.json")
         self.assertEqual({**got, "run": None}, {**want, "run": None})
+
+
+class SetupTest(unittest.TestCase):
+    """10-judge.setup.sh against a small pack in a local repository (loop#605): the whole scripts/ tree and a venv with what
+    requirements.txt names, proved by loading the evaluator. No network: the one requirement is a wheel made here."""
+
+    EVALUATOR_SOURCE = ("import pathlib, sys\nimport loopfake_dep\nassert loopfake_dep.WHERE == 'venv'\n"
+                        "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\nimport helper\n")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="10-setup-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        # A tree holding only what the setup runs, with capsulectl's own setup stubbed out.
+        self.root = self.tmp / "loop"
+        (self.root / "steps").mkdir(parents=True)
+        for name in ("10-judge", "10-judge.setup.sh", "deps.sh", "finding.py"):
+            shutil.copy(STEPS / name, self.root / "steps" / name)
+        shutil.copytree(STEPS / "10-judge.d", self.root / "steps" / "10-judge.d")
+        shutil.copytree(ROOT / "scripts", self.root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ROOT / "versions.lock", self.root / "versions.lock")
+        stub = self.root / "steps" / "12-join.setup.sh"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        wheels = self.tmp / "wheels"
+        wheels.mkdir()
+        with zipfile.ZipFile(wheels / "loopfake_dep-1.0-py3-none-any.whl", "w") as z:
+            z.writestr("loopfake_dep/__init__.py", "WHERE = 'venv'\n")
+            z.writestr("loopfake_dep-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: loopfake_dep\nVersion: 1.0\n")
+            z.writestr("loopfake_dep-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nGenerator: t\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+            z.writestr("loopfake_dep-1.0.dist-info/RECORD", "")
+        self.wheels = wheels
+
+    def publish(self, **changed):
+        """Commit the fake pack, with `changed` files over it, and return the run's dependency snapshot naming that commit."""
+        deps = json.loads(Path(os.environ["LOOP_DEPS"]).read_text())
+        row = next(d for d in deps["dependencies"] if d["name"] == "inference-deals")
+        repo = self.tmp / "remote" / row["repository"]
+        files = {
+            "packs/inference-deals/compiled/compiled.json": '{"contract_ref": "c@1"}',
+            "contracts/c/1.json": "{}",
+            "requirements.txt": "# the scripts need these\nloopfake_dep  # comment\n"
+                                "loopfake-tests-only @ git+https://example.invalid/x.git\n",
+            "scripts/evaluators/inference_deals.py": self.EVALUATOR_SOURCE,
+            # As the real pack does: a top-level module puts evaluators/ on the path and imports a module there, and a package.
+            "scripts/helper.py": "import pathlib, sys\nsys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'evaluators'))\n"
+                                 "import beside\nfrom pkg import part\n",
+            "scripts/evaluators/beside.py": "X = 1\n",
+            "scripts/pkg/__init__.py": "",
+            "scripts/pkg/part.py": "Y = 2\n",
+            "scripts/pkg/data.json": "{}",
+            **changed,
+        }
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        def git(*a):
+            return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        if not (repo / ".git").exists():
+            git("init", "-q")
+            git("config", "uploadpack.allowAnySHA1InWant", "true")
+        git("add", ".")
+        git("commit", "-q", "--allow-empty", "-m", "pack")
+        self.sha = git("rev-parse", "HEAD")
+        row["sha"] = self.sha
+        snapshot = self.tmp / "deps.json"
+        snapshot.write_text(json.dumps(deps))
+        self.pack = self.tmp / "tools" / "packs" / f"inference-deals-{self.sha}"
+        return snapshot
+
+    def setup_step(self, snapshot, **env):
+        e = {**os.environ, "LOOP_DEPS": str(snapshot), "LOOP_TOOLS": str(self.tmp / "tools"), "LOOP_DEPS_BASE": str(self.tmp / "remote"),
+             "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(self.wheels), **env}
+        return subprocess.run(["bash", str(self.root / "steps" / "10-judge.setup.sh")], env=e, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=300)
+
+    def test_the_whole_tree_and_its_requirements_are_taken_and_the_evaluator_loads_from_a_venv_of_its_own(self):
+        snapshot = self.publish()
+        # A package of the same name on the host's path is not the one the evaluator gets.
+        host = self.tmp / "host" / "loopfake_dep"
+        host.mkdir(parents=True)
+        (host / "__init__.py").write_text("WHERE = 'host'\n")
+        r = self.setup_step(snapshot, PYTHONPATH=str(host.parent))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("the pinned pack's evaluator loads", r.stderr)
+        listed = {ln.split(None, 1)[1] for ln in (self.pack / ".blobs").read_text().splitlines()}
+        self.assertTrue({"scripts/evaluators/inference_deals.py", "scripts/evaluators/beside.py", "scripts/pkg/part.py",
+                         "scripts/pkg/data.json"} <= listed, listed)
+        self.assertNotIn("example.invalid", (self.pack / "requirements.install.txt").read_text())
+        r = self.setup_step(snapshot)  # again: kept, and proved again
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already in", r.stderr)
+        (self.pack / "scripts" / "pkg" / "data.json").write_text("[]")  # a data file changed after the fetch
+        r = self.setup_step(snapshot)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("scripts/pkg/data.json", r.stderr)
+
+    def test_a_module_the_evaluator_needs_and_nothing_provides_fails_the_setup_by_name(self):
+        r = self.setup_step(self.publish(**{"scripts/evaluators/beside.py": "import loop_nothing_provides_this\n"}))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("does not load", r.stderr)
+        self.assertIn("loop_nothing_provides_this", r.stderr)
+        self.assertEqual(list(self.pack.glob(".ready*")), [])
+
+    def test_a_requirement_that_cannot_be_installed_fails_the_setup(self):
+        r = self.setup_step(self.publish(**{"requirements.txt": "loopfake_dep\nloopfake_not_published\n"}))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("loopfake_not_published", r.stderr)
+        self.assertIn("cannot install the pack's requirements", r.stderr)
+        self.assertEqual(list(self.pack.glob(".ready*")), [])
+
+    def test_a_directory_of_the_old_layout_for_the_same_commit_is_built_again(self):
+        snapshot = self.publish()
+        # What the earlier setup left: the pack's files and no venv, no mark.
+        for name in ("packs/inference-deals/compiled/compiled.json", "contracts/c/1.json", "scripts/evaluators/inference_deals.py"):
+            (self.pack / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.pack / name).write_text('{"contract_ref": "c@1"}')
+        (self.pack / ".blobs").write_text("0 scripts/evaluators/inference_deals.py\n")
+        r = self.setup_step(snapshot)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.pack / "venv" / "bin" / "python").exists())
+        self.assertEqual(len(list(self.pack.glob(".ready*"))), 1)
 
 
 if __name__ == "__main__":
