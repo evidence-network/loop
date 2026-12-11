@@ -36,8 +36,10 @@ from there. A pinned pack whose terms the binding does not bind, or with a term 
 says which stand-in record files feed which term. When the pinned pack is not fetched, the step is NOT_CHECKED,
 never a PASS. The pack's own evaluator reads a node's real Mesh book records. On a live run, live 05 keeps each
 node's own chain (`<node>/ledger/capsules.jsonl`, binding.json `inputs`), and step 10 runs the pinned evaluator
-(`scripts/evaluators/inference_deals.py` and the three modules it imports, at the `inference-deals` pin, each held to
-its git blob id; `10-judge.setup.sh` fetches them beside the pack, none is kept here) over those chains, read whole:
+(`scripts/evaluators/inference_deals.py` and what it imports, from the pack's whole `scripts/` tree at the
+`inference-deals` pin, each file held to its git blob id; `10-judge.setup.sh` fetches the tree beside the pack, makes a
+venv there with what the pack's `requirements.txt` names, under which the step runs, and fails by name when the
+evaluator does not load, so a live run stops before it pays; none of it is kept here) over those chains, read whole:
 its `collect` and `judge_deal`, per deal, with a `shop_preauth` deal not counted, as the pack's own run does
 (loop#157). Only the bounds differ (Sherlock2 confirmed, Buzz b1effd94): a chain is in the window as its step is, by
 the step's finding `finished` (item 3 above), never by the dates in its entries, so each chain is read whole, with no
