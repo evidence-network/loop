@@ -351,9 +351,11 @@ SAYS = {"record_at_completion": {"counterparty": None, "off": None},
         "adjudications": {"deliver_to_subjects": "adjudications go to their subjects", "off": "adjudications go to no one"}}
 findings = json.load(open(f"{out}/doctor.json")).get("findings", [])
 detail = next((f.get("detail", "") for f in findings if f.get("check") == "sharing"), "")
-# The detail begins with these three, in this order; what may follow (a witness, a note about `peers`) is free text.
+# The detail begins with these three, in this order; what may follow (a witness, a note about `peers` after a ";") is
+# free text. Missing, out of order, or named a second time among the comma-separated settings, they are not read.
 head = re.fullmatch(", ".join(f"{k}=([a-z_]+)" for k in SAYS) + r"(?:[,;].*)?", detail, re.DOTALL)
-read = dict(zip(SAYS, head.groups())) if head else {}
+listed = [part.split("=", 1)[0] for part in detail.split(";", 1)[0].split(", ")]
+read = dict(zip(SAYS, head.groups())) if head and all(listed.count(k) == 1 for k in SAYS) else {}
 if all(read.get(k) in values for k, values in SAYS.items()):
     off = sorted(k for k in SAYS if read[k] == "off")
     shared = "; ".join(SAYS[k][read[k]] for k in ("history_segments", "adjudications"))

@@ -335,15 +335,20 @@ class JoinSaysWhatItSharesTest(Tmp):
 
     def test_a_doctor_that_does_not_say_is_not_replaced_by_a_default(self):
         unread = f"{self.STRANGER}; what else is shared was not read: capsulectl book doctor did not say"
-        for detail in (None, "record_at_completion=counterparty, history_segments=everyone, adjudications=off",
-                       "record_at_completion=off, history_segments=off"):
+        three = "record_at_completion=counterparty, history_segments=counterparties, adjudications=deliver_to_subjects"
+        for detail in (None, "", "record_at_completion=counterparty, history_segments=everyone, adjudications=off",
+                       "record_at_completion=off, history_segments=off",  # one missing
+                       "history_segments=off, record_at_completion=off, adjudications=off",  # reordered
+                       "record_at_completion=off, history_segments=off, history_segments=off, adjudications=off",
+                       f"{three}, history_segments=off",  # repeated after the three
+                       f"{three}, witness=w, adjudications=off",  # a witness's text that reads as a setting
+                       f"note: {three}"):
             self.assertEqual(self.line_for(detail), unread, detail)
 
     def test_only_the_three_settings_doctor_begins_with_are_read(self):
-        # A witness is the operator's own text: a comma in it cannot restate a setting.
         self.assertEqual(
             self.line_for("record_at_completion=counterparty, history_segments=counterparties, "
-                          "adjudications=deliver_to_subjects, witness=w, history_segments=off"),
+                          "adjudications=deliver_to_subjects, witness=w.example"),
             f"{self.STRANGER}; history segments go to counterparties; adjudications go to their subjects")
         # What a newer doctor appends for `peers`.
         self.assertIn(
