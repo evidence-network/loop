@@ -1044,7 +1044,12 @@ class ReporterBackendTest(Tmp):
         self.assertNotEqual(r["result"], "FAIL", r["detail"])
 
     def test_a_sealed_check_of_another_reason_than_the_signed_refusal_is_a_fail(self):
-        r = self.refusal_run("checker_other_reason_match")
+        # The only reply is the refusal, so counting it as answered would show in first-answered.json. The unsigned
+        # `verification.reason` agreeing with the sealed record changes nothing: test_disclosure_pack's
+        # test_the_sealed_reason_is_held_to_the_signed_refusal_not_the_unsigned_verification.
+        r = self.run_live({"checkpoints": "refusal", "history_card": "absence"}, ledger=self.ledger(),
+                          sealed={"checkpoints": "checker_other_reason_match"})
+        self.assertIsNone(json.loads((self.out / "first-answered.json").read_text())["answered_at"])
         self.assertEqual(r["result"], "FAIL", r["detail"])
         self.assertIn("the signed refusal is for policy_declined", r["detail"])
         self.assertIn("judged a refusal for request_malformed", r["detail"])
