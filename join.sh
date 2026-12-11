@@ -23,6 +23,12 @@
 #      other book as probe/cards/<log id>.*);
 #   4. probes the node as a stranger would: `capsulectl book doctor --probe`,
 #      into doctor.json.
+# The signed share policy: with no --policy the node answers under capsulectl
+# book's documented defaults and signs their disclosure-pack/0 member,
+# join-default-pack.json. A --policy file is a share policy (history_segments
+# and the like), signed as you wrote it: it is not converted to a pack. A
+# --policy file that is already a pack is refused, because `book respond`
+# cannot answer under one.
 # join.json lists what was done, what is self-attested, unwitnessed,
 # unchecked, unbound and unshared. join.sh checks nothing itself: the loop's
 # step 12 (steps/12-join) verifies DIR.
@@ -65,7 +71,7 @@ while [ $# -gt 0 ]; do
     --answers-within) answers_within="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --home) home="$2"; shift 2 ;;
-    -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "join.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -75,6 +81,11 @@ done
 [[ "$name" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "join.sh: --name is lowercase letters, digits and hyphens" >&2; exit 2; }
 [ -x "$capsulectl" ] || { echo "join.sh: no capsulectl at $capsulectl (run steps/12-join.setup.sh)" >&2; exit 2; }
 command -v openssl >/dev/null || { echo "join.sh: openssl is required" >&2; exit 2; }
+
+if [ -n "$policy" ] && python3 -c 'import json,sys; sys.exit(0 if "profile" in json.load(open(sys.argv[1])) else 1)' "$policy" 2>/dev/null; then
+  echo "join.sh: --policy takes a share policy (history_segments and the like), not a disclosure-pack/0 member: capsulectl book respond cannot answer under one" >&2
+  exit 2
+fi
 
 home="${home:-$HOME/.local/share/evidence-network/$name}"
 mkdir -p "$out/probe" "$home"
@@ -188,9 +199,12 @@ EOF
 echo "join: created book $book_id with a checkpoint over its first record" >&2
 
 # The share policy this node answers under, and advertises by digest.
+# signed_member is what disclosure-policy.json signs as its `policy`.
+signed_member="$out/policy.json"
 if [ -n "$policy" ]; then
   cp "$policy" "$out/policy.json"
 else
+  signed_member="$root/join-default-pack.json"
   # capsulectl-book's documented defaults, written out so they have a digest.
   printf '%s\n' '{"adjudications":"deliver_to_subjects","history_segments":"counterparties","record_at_completion":"counterparty"}' >"$out/policy.json"
 fi
@@ -254,20 +268,21 @@ echo "join: a stranger asked the node for checkpoints and the history_card/1 of 
 # scripts/check_commitment.py's signer; step 12 verifies it with that checker. Its checkpoint member
 # carries the book's checkpoint attestation whole: the book, its checkpoint
 # key and the signed checkpoint statement. The share policy the node answers
-# under (policy.json) is published signed by the node key, as
-# disclosure-policy/0, in disclosure-policy.json beside the commitment.
+# under is published signed by the node key, as disclosure-policy/0, in
+# disclosure-policy.json beside the commitment: the default's pack member, or
+# your --policy as it is (signed_member).
 # Publishing it is a pull request adding both to nodes/commitments/; join.sh
 # never pushes.
 publish_commitment() {
-  python3 - "$root" "$out" "$node_key" "$book_id" "$node_pub" "$checkpoint_pub" "$answers_within" "$now" "$home/books.tsv" <<'EOF'
+  python3 - "$root" "$out" "$node_key" "$book_id" "$node_pub" "$checkpoint_pub" "$answers_within" "$now" "$home/books.tsv" "$signed_member" <<'EOF'
 import base64, hashlib, json, sys
-root, out, key, book_id, node, checkpoint_key, within, now, books = sys.argv[1:]
+root, out, key, book_id, node, checkpoint_key, within, now, books, signed_member = sys.argv[1:]
 sys.path.insert(0, f"{root}/scripts")
 import check_commitment as cc
 import history_cards as hc
 b64 = lambda raw: base64.b64encode(raw).decode("ascii")
 policy = cc.sign({"profile": cc.POLICY_PROFILE, "key_id": node,
-                  "policy": json.load(open(f"{out}/policy.json"))}, key)
+                  "policy": json.load(open(signed_member))}, key)
 policy_bytes = (json.dumps(policy, indent=2, sort_keys=True) + "\n").encode()
 open(f"{out}/disclosure-policy.json", "wb").write(policy_bytes)
 book = json.load(open(f"{out}/book.json"))

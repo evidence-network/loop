@@ -314,6 +314,10 @@ def history_input(node_id, stream, answer, policy_doc, built_at):
     share = sharing(policy_doc)
     if share is None:
         return None, "policy"
+    member = policy_doc.get("policy")
+    if disclosure_pack.is_pack(member) and "checkpoints" not in disclosure_pack.stranger_answers(member):
+        # The vendored view needs `sharing` on this page, and with any it says anyone gets the checkpoint summaries.
+        return None, "pack"
     rows, readable = [], True
     for statement, payload in hc.card_statements(answer):
         issued, size = (payload or {}).get("issued_at"), (payload or {}).get("log_size")
@@ -353,7 +357,8 @@ def history_pages(node_id, commitment, policy_doc):
     """[(card index, relative page path or None, input or None, why not)] for each stapled card, in the order
     `history_cards` lists them: the page path and input when it can be drawn, else why it cannot ("stream": the card
     names no stream, "issued_at": the commitment has no issue time, "nopolicy": the node has no advertised policy
-    file, "policy": its advertised policy is not a disclosure-policy/0)."""
+    file, "policy": its advertised policy is not a disclosure-policy/0, "pack": its policy gives strangers no
+    checkpoint summaries, which the vendored view cannot say)."""
     entries, one = staples(commitment)
     taken, out = set(), []
     for i, c in enumerate(entries):

@@ -56,6 +56,21 @@ class JoinRefusedPluginTest(Tmp):
         self.assertIn("chmod go-w", r.stderr)
 
 
+@unittest.skipUnless(shutil.which("openssl"), "openssl is not installed: join.sh checks its keys with it")
+class JoinPackPolicyTest(Tmp):
+    def test_a_policy_file_that_is_already_a_pack_is_refused(self):
+        fake = self.tmp / "capsulectl"
+        fake.write_text("#!/bin/sh\nexit 1\n")
+        fake.chmod(0o755)
+        r = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", "lab-1", "--node-key", "n.pem",
+                            "--controller-key", "c.pem", "--out", str(self.tmp / "out"),
+                            "--home", str(self.tmp / "home"), "--policy", str(ROOT / "join-default-pack.json")],
+                           capture_output=True, text=True, env=dict(os.environ, CAPSULECTL=str(fake)))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("not a disclosure-pack/0 member", r.stderr)
+        self.assertFalse((self.tmp / "out").exists())
+
+
 class SetupPermissionsTest(Tmp):
     def test_already_built_tools_are_made_not_group_writable(self):
         sys.path.insert(0, str(ROOT / "steps"))

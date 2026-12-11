@@ -48,7 +48,9 @@ keys; it never says who that is.
 2. creates your book and cuts its first checkpoint;
 3. writes your commitment in step 03's format (`evidence-commitment/1`,
    [steps/03-advertise.md](steps/03-advertise.md)), signed by your node key,
-   with your sharing policy, signed too, beside it (`disclosure-policy.json`).
+   with your sharing policy, signed too, beside it (`disclosure-policy.json`):
+   the defaults as a `disclosure-pack/0` member, or your own `--policy` file as
+   you wrote it (it is not converted).
    It staples one `history_card/1` answer per book your node serves, each
    given to a stranger: a throwaway stranger asks `checkpoints`, then
    `history_card/1` of each book, and the requests and answers are kept for

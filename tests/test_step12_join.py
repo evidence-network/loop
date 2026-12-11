@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -360,6 +361,47 @@ class DoctorBackendTest(Tmp):
         self.assertEqual(errs, ["the node answers under a policy that is not the one it advertises"])
         self.assertEqual(self.conclude(errs, [], step.PROOF)["result"], "FAIL")
         self.assertEqual(finding.check(self.out.parent), [])
+
+    def advertise(self, node, member):
+        """`node` with `member` as its signed policy's `policy`, and what it then advertises."""
+        path = node / "disclosure-policy.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "policy": member}))
+        return {**step.advertised(node), "policy_digest": step.sha256(path)}
+
+    def test_the_default_pack_stands_for_the_default_share_policy_and_nothing_else(self):
+        node = self.joined()
+        (node / "policy.json").write_text(json.dumps(step.DEFAULT_SHARE_POLICY))
+        pack = json.loads(step.DEFAULT_PACK.read_text())
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [])
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, step.DEFAULT_SHARE_POLICY)), [])
+        wrong = "the node answers under a policy that is not the one it advertises"
+        widened = json.loads(step.DEFAULT_PACK.read_text())
+        widened["tiers"]["identified"]["answers"].append("record")
+        one_for_true = json.loads(step.DEFAULT_PACK.read_text())
+        one_for_true["tiers"]["stranger"]["budget"]["placeholder"] = 1
+        for member in (widened, one_for_true, None):
+            self.assertEqual(step.check_policy_match(node, self.advertise(node, member)), [wrong])
+        (node / "policy.json").write_text(json.dumps({**step.DEFAULT_SHARE_POLICY, "adjudications": "off"}))
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [wrong])
+
+    def test_join_sh_writes_the_default_share_policy_the_step_expects(self):
+        line = re.search(r"printf '%s\\n' '(\{\"adjudications\".*?\})' >", (ROOT / "join.sh").read_text()).group(1)
+        self.assertEqual(json.loads(line), step.DEFAULT_SHARE_POLICY)
+
+    def test_the_default_pack_is_the_stores_reading_of_the_default_share_policy(self):
+        # capsule-evidence go/store TestEarlierReadingPack, "loop join.sh default SharePolicy", pins this member.
+        budget = {"asks": None, "per": "P7D", "placeholder": True}
+        self.assertEqual(json.loads(step.DEFAULT_PACK.read_text()), {
+            "profile": "disclosure-pack/0", "baseline": "disclosure-baseline@1",
+            "private": ["amounts", "counterparty_identities", "exact_timestamps", "free_text", "other_customers",
+                        "payload_content", "reasoning"],
+            "tiers": {"stranger": {"answers": ["checkpoints", "checkpoint_range", "history_card/1", "history_card/2"],
+                                   "budget": budget},
+                      "identified": {"answers": ["standard_history/5"], "budget": budget},
+                      "counterparty": {"answers": ["record", "exchange", "correlation", "deal_half", "adjudication"],
+                                       "budget": budget},
+                      "under_contract": {"answers": []}},
+            "judged": [], "max_request_bytes": 65536})
 
     def test_a_refusal_of_a_subject_the_policy_answers_to_anyone_is_a_fail(self):
         node = self.joined()
