@@ -295,18 +295,44 @@ class JoinSaysWhatItSharesTest(Tmp):
         self.assertEqual(self.unshared(None), f"{self.STRANGER}; history segments go to counterparties; "
                          "adjudications go to their subjects")
 
+    NOT_LISTED = "the signed policy does not list what a stranger receives"
+
     @needs_capsulectl
     def test_a_policy_that_turns_everything_off(self):
         self.assertEqual(
             self.unshared({"history_segments": "off", "adjudications": "off", "record_at_completion": "off"}),
-            f"{self.STRANGER}; history segments go to no one; adjudications go to no one; "
+            f"{self.NOT_LISTED}; history segments go to no one; adjudications go to no one; "
             "off: adjudications, history_segments, record_at_completion")
+
+    @needs_capsulectl
+    def test_keys_are_read_as_capsulectl_reads_them_whatever_their_case(self):
+        self.assertEqual(self.unshared({"HISTORY_SEGMENTS": "off", "ADJUDICATIONS": "off"}),
+                         f"{self.NOT_LISTED}; history segments go to no one; adjudications go to no one; "
+                         "off: adjudications, history_segments")
 
     @needs_capsulectl
     def test_a_policy_that_names_one_setting_keeps_the_other_defaults(self):
         self.assertEqual(self.unshared({"history_segments": "off"}),
-                         f"{self.STRANGER}; history segments go to no one; adjudications go to their subjects; "
+                         f"{self.NOT_LISTED}; history segments go to no one; adjudications go to their subjects; "
                          "off: history_segments")
+
+    def test_a_doctor_that_does_not_say_is_not_replaced_by_a_default(self):
+        """join.sh's last script, run on a join whose doctor.json has no `sharing` finding, or one it cannot read."""
+        script = (ROOT / "join.sh").read_text().split("# --- What this join is", 1)[1].split("<<'EOF'\n", 1)[1]
+        script = script.split("\nEOF\n", 1)[0]
+        out = Path(self.tmp.name) / "out"
+        shutil.copytree(FIX / "joined" / "alice", out)
+        (out / "disclosure-policy.json").write_text(json.dumps({"policy": json.loads(step.DEFAULT_PACK.read_text())}))
+        doctor = json.loads((out / "doctor.json").read_text())
+        others = [f for f in doctor["findings"] if f["check"] != "sharing"]
+        unknown = {"check": "sharing", "state": "on",
+                   "detail": "record_at_completion=counterparty, history_segments=everyone, adjudications=off"}
+        for findings in (others, [*others, unknown]):
+            (out / "doctor.json").write_text(json.dumps({**doctor, "findings": findings}))
+            subprocess.run([sys.executable, "-", str(out), "v", "v"], input=script, text=True, check=True)
+            status = json.loads((out / "join.json").read_text())["status"]
+            self.assertEqual(next(x["what"] for x in status if x["state"] == "unshared"),
+                             f"{self.STRANGER}; what else is shared was not read: capsulectl book doctor did not say")
 
 
 class DoctorBackendTest(Tmp):

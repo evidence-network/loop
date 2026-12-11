@@ -330,26 +330,39 @@ cap book doctor --profile "$name" --policy "$out/policy.json" \
 echo "join: probed the node as a stranger with capsulectl book doctor --probe" >&2
 
 # --- What this join is, in the words of the doctor's list --------------------
-python3 - "$out" "$("$capsulectl" --version 2>/dev/null | head -1)" "$("$CAPSULECTL_PLUGIN_ROOTS/capsulectl-book" --version 2>/dev/null | head -1)" "$root/join-default-pack.json" <<'EOF'
+python3 - "$out" "$("$capsulectl" --version 2>/dev/null | head -1)" "$("$CAPSULECTL_PLUGIN_ROOTS/capsulectl-book" --version 2>/dev/null | head -1)" <<'EOF'
 import json, sys
-out, version, book_version, default_pack = sys.argv[1:]
+out, version, book_version = sys.argv[1:]
 c = json.load(open(f"{out}/controller.json"))
-p = json.load(open(f"{out}/policy.json"))
-off = sorted(k for k, v in p.items() if v == "off")
-# What is shared, from the policy in force: `book respond` reads policy.json over its defaults. What a stranger gets
-# does not depend on it, and is the default pack's list.
-shared = {"history_segments": "counterparties", "adjudications": "deliver_to_subjects", **p}
-*first, last = json.load(open(default_pack))["tiers"]["stranger"]["answers"]
-history = {"off": "history segments go to no one",
-           "peers": "history segments go to any peer that signs on capsulectl v0.1.11, and to counterparties only on later versions"
-           }.get(shared["history_segments"], "history segments go to counterparties")
-adjudications = "adjudications go to no one" if shared["adjudications"] == "off" else "adjudications go to their subjects"
-sharing = f"a stranger receives {', '.join(first)} and {last} only; {history}; {adjudications}"
+# What is shared, said from what this join signed and from what capsulectl itself read: the stranger's list is the
+# signed member's, if it has one, and the rest is `book doctor`'s `sharing` finding, never a reading of policy.json
+# here and never a default.
+member = json.load(open(f"{out}/disclosure-policy.json"))["policy"]
+if "tiers" in member:
+    *first, last = member["tiers"]["stranger"]["answers"]
+    stranger = f"a stranger receives {', '.join(first)} and {last} only"
+else:
+    stranger = "the signed policy does not list what a stranger receives"
+SAYS = {"record_at_completion": {"counterparty": None, "off": None},
+        "history_segments": {"counterparties": "history segments go to counterparties",
+                             "prospective": "history segments go to counterparties",
+                             "peers": "history segments go to any peer that signs on capsulectl v0.1.11, and to counterparties only on later versions",
+                             "off": "history segments go to no one"},
+        "adjudications": {"deliver_to_subjects": "adjudications go to their subjects", "off": "adjudications go to no one"}}
+findings = json.load(open(f"{out}/doctor.json")).get("findings", [])
+detail = next((f.get("detail", "") for f in findings if f.get("check") == "sharing"), "")
+read = dict(pair.split("=", 1) for pair in detail.split(", ") if "=" in pair)
+if all(read.get(k) in values for k, values in SAYS.items()):
+    off = sorted(k for k in SAYS if read[k] == "off")
+    shared = "; ".join(SAYS[k][read[k]] for k in ("history_segments", "adjudications"))
+    shared += f"; off: {', '.join(off)}" if off else ""
+else:
+    shared = "what else is shared was not read: capsulectl book doctor did not say"
 status = [
     {"state": "self_attested", "what": "every record in the book is sealed by the node key alone"},
     {"state": "unwitnessed", "what": "no witness receipt is held for the book's checkpoint: no witness endpoint is configured"},
     {"state": "unbound", "what": f"the controller binding {c['binding_digest']} is signed by both keys, but no released verifier checks controller-binding/0, so a verifier holds the key unbound"},
-    {"state": "unshared", "what": sharing + (f"; off: {', '.join(off)}" if off else "")},
+    {"state": "unshared", "what": f"{stranger}; {shared}"},
 ]
 json.dump({"join": "evidence-network/join.sh", "capsulectl": version, "capsulectl_book": book_version,
            "doctor_probe": True,
