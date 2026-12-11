@@ -271,6 +271,14 @@ class LeakLintTest(unittest.TestCase):
         )
         self.assertEqual(result.stderr, "")
 
+    def test_a_bracket_id_in_a_file_named_with_a_term_is_withheld(self):
+        self.repo.write("synthetic-buffer.md", "See [some-fake-internal-id] here.\n")
+        self.repo.commit()
+        result = run_lint(self.repo.path, reveal=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("synthetic-buffer", result.stdout + result.stderr)
+        self.assertNotIn("some-fake-internal-id", result.stdout)
+
     def test_untrusted_run_prints_bracket_ids_when_no_term_matched(self):
         self.repo.write("a.md", "See [some-fake-internal-id] here.\n")
         self.repo.commit()

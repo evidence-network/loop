@@ -383,7 +383,8 @@ def classify(
 
 
 def scan(root: Path, terms: dict[str, tuple[str, ...]]) -> tuple[list[str], list[str]]:
-    """(bracket-only hits, hits on lines where a term matched), each `path:line:classes: text`."""
+    """(bracket-only hits, hits that carry a term: on the line, or in the path a printed entry
+    would show), each `path:line:classes: text`."""
     allow = _load_allowlist(Path(__file__).resolve().parent.parent)
     bracket_only: list[str] = []
     term_hits: list[str] = []
@@ -400,6 +401,8 @@ def scan(root: Path, terms: dict[str, tuple[str, ...]]) -> tuple[list[str], list
             # whatever its name or suffix (versions.lock, .verification, ATTEMPT, .pem).
             continue
         encoded = _proof_encoded_values(text)
+        rel = str(f.relative_to(root))
+        path_has_term = bool(classify(rel, terms)[1])
         for i, line in enumerate(text.splitlines(), start=1):
             stripped = line.strip()
             if stripped in allow:
@@ -408,8 +411,8 @@ def scan(root: Path, terms: dict[str, tuple[str, ...]]) -> tuple[list[str], list
             if not bracket and not classes:
                 continue
             labels = ([BRACKET_CLASS] if bracket else []) + classes
-            entry = f"{f.relative_to(root)}:{i}:{','.join(labels)}: {stripped}"
-            (term_hits if classes else bracket_only).append(entry)
+            entry = f"{rel}:{i}:{','.join(labels)}: {stripped}"
+            (term_hits if classes or path_has_term else bracket_only).append(entry)
     return bracket_only, term_hits
 
 
