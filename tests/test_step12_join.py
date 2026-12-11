@@ -1676,6 +1676,19 @@ class PluginToolsRunTest(Tmp):
         self.assertIn("alice: nodes/ lists ['checkpoints', 'history_card/1'] as stranger-safe, but the node's signed "
                       "policy lists ['checkpoints']", r["detail"])
 
+    def test_a_refusal_a_judged_row_may_explain_is_not_checked(self):
+        row = {"id": "r", "pack": "p", "version": "1", "digest": "a" * 64}
+        member = json.loads((ROOT / "tests/fixtures/disclosure-pack/members.json").read_text())["valid"][0]["member"]
+        doc = {"answers": {"subjects": ["checkpoints"]}}
+        signed = step.signed_terms(doc, json.dumps({"policy": {**member, "judged": [row]}}).encode())
+        line = "refusal reason=no_such_subject listed_key=match"
+        fail, nc = step.judge_reporter_line("checkpoints", line, {}, signed)
+        self.assertIsNone(fail)
+        self.assertEqual(nc["why"], step.disclosure_pack.JUDGED_ROWS)
+        fail, _ = step.judge_reporter_line("checkpoints", line, {},
+                                           step.signed_terms(doc, json.dumps({"policy": member}).encode()))
+        self.assertIn("lists it as stranger-safe", fail)
+
     def test_a_refused_disclosure_pack_gives_no_signed_terms(self):
         r = self.run_one(join=self.pack_join(profile="disclosure-pack/1"))
         self.assertEqual(r["result"], "FAIL", r["detail"])

@@ -69,6 +69,7 @@ class VectorTest(unittest.TestCase):
         base = VALID["node default"]
         for member in ({"profile": None}, {**base, "tiers": []}, {**base, "private": [{}]},
                        {**base, "judged": [[]]}, {**base, "max_request_bytes": True},
+                       {**base, "settings": {"a": [{"b": 2**53}]}},
                        {**base, "tiers": {**base["tiers"], "stranger": {"answers": [[]], "budget": {}}}}):
             with self.subTest(member=member):
                 self.assertIsNotNone(disclosure_pack.refusal(member))
@@ -97,7 +98,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(sharing(VALID["person default"]),
                          {"adjudications": "deliver_to_subjects", "exchange_corroboration": False,
                           "history_segments": "counterparties", "share_deal_half": "counterparty",
-                          "standard_history": True, "stranger_safe": STRANGER})
+                          "stranger_safe": STRANGER})  # standard_history/5 is not the view's Service History
 
     def test_each_setting_comes_from_its_tier(self):
         member = json.loads(json.dumps(VALID["node default"]))
@@ -180,11 +181,16 @@ class CheckerResultTest(unittest.TestCase):
         for what in ("policy", "request", "refusal"):
             with self.subTest(what):
                 errs, _ = self.judge(self.mismatch(**{f"{what}_digest": "f" * 64}))
-                self.assertTrue(any(f"the finding names {what} {'f' * 64}" in e for e in errs), errs)
+                self.assertEqual(len(errs), 1, errs)  # the inconsistency, not a claim that the node broke its policy
+                self.assertIn(f"finding names {what} {'f' * 64}", errs[0])
+
+    def test_a_digest_that_is_not_a_sha256_is_refused_even_when_both_sides_agree(self):
+        errs, _ = self.judge(self.mismatch(policy_digest="x"), retained="x")
+        self.assertIn("finding names policy x", errs[0])
 
     def test_a_mismatch_with_no_retained_policy_fails(self):
         errs, _ = self.judge(self.mismatch(), retained=None)
-        self.assertTrue(any("retains no policy" in e for e in errs), errs)
+        self.assertTrue(any("the sealed request retains none" in e for e in errs), errs)
 
     def test_a_mismatch_without_its_finding_and_a_finding_without_a_mismatch_fail(self):
         self.assertIn("no policy_mismatch finding", self.judge({"status": "MISMATCH", "why": "w"})[0][0])
@@ -192,16 +198,14 @@ class CheckerResultTest(unittest.TestCase):
         self.assertIn("no status the step knows", self.judge({"status": "PERHAPS", "finding": {}})[0][0])
 
     def test_which_shape_a_sealed_check_is(self):
-        held, none = {"commitment": {"policy_digest": "3" * 64}}, {}
         shape = step07.checker_shape
-        self.assertTrue(shape(self.mismatch(), none, False))
-        self.assertTrue(shape({"status": "MATCH", "why": "w"}, held, False))
-        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "w"}, held, False))
-        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "w"}, none, True))
-        # The plugin's own: its digest, or nothing held for a node that advertises no pack.
-        self.assertFalse(shape({"status": "MISMATCH", "why": "w", "policy_digest": "3" * 64}, held, False))
-        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer"}, none, False))
-        self.assertFalse(shape({"state": "MISMATCH"}, held, False))
+        self.assertTrue(shape(self.mismatch()))
+        self.assertTrue(shape({"status": "MATCH", "why": "w"}))
+        self.assertTrue(shape({"status": "NOT_CHECKED", "why": "no commitment was held when the request was made"}))
+        # The plugin's own: its digest, or its words for holding no commitment.
+        self.assertFalse(shape({"status": "MISMATCH", "why": "w", "policy_digest": "3" * 64}))
+        self.assertFalse(shape({"status": "NOT_CHECKED", "why": "no commitment held for the peer"}))
+        self.assertFalse(shape({"state": "MISMATCH"}))
 
 
 if __name__ == "__main__":

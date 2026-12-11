@@ -247,7 +247,8 @@ def pack_sharing(member):
 
     A setting the tiers do not state alone is left out: `record_at_completion` (a push the holder makes, not an
     answer), `history_segments` when only some of the three record subjects are listed, and `standard_history` when
-    the identified tier lists a definition digest the build does not know."""
+    the identified tier lists a definition digest the build does not know, or `standard_history/5` without a Service
+    History derivation (the view's two lines for it speak of the Service History only)."""
     if disclosure_pack.refusal(member):
         return None
     tiers = member["tiers"]
@@ -260,10 +261,10 @@ def pack_sharing(member):
         out["history_segments"] = "counterparties" if records else "off"
     if "deal_half" in counterparty:
         out["share_deal_half"] = "counterparty"
-    if identified & {"standard_history/5", *disclosure_pack.SERVICE_HISTORY}:
+    if identified & set(disclosure_pack.SERVICE_HISTORY):
         out["standard_history"] = True
-    elif not any(disclosure_pack.HEX64.fullmatch(a) and a != disclosure_pack.EXCHANGE_CORROBORATION
-                 for a in identified):
+    elif "standard_history/5" not in identified and not any(
+            disclosure_pack.HEX64.fullmatch(a) and a != disclosure_pack.EXCHANGE_CORROBORATION for a in identified):
         out["standard_history"] = False
     return out
 

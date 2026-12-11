@@ -1,7 +1,8 @@
 """Reading a `disclosure-pack/0` member: the `policy` member of a node's signed disclosure-policy/0 file.
 
 evidencebook docs/disclosure-pack-profile-v0.md. `refusal` refuses what schemas/disclosure-pack.schema.json refuses,
-checked against its shared vectors (tests/fixtures/disclosure-pack/members.json); loop installs no schema validator.
+checked against its shared vectors (tests/fixtures/disclosure-pack/members.json), and an integer past the profile's
+±(2^53-1) anywhere in the member, which the schema cannot say of `settings`; loop installs no schema validator.
 A member with no `profile` is one of the earlier shapes, which each reader reads as before. Nothing here decides a
 refusal: the policy check is the stores' PolicyCheck, whose result step 07 reads.
 """
@@ -21,6 +22,9 @@ EXCHANGE_CORROBORATION = "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa0
 SERVICE_HISTORY = ("1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",  # service_history/3
                    "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b")  # service_history/4
 MAX_INT = 2**53 - 1
+# Why a refusal a stranger-tier answer would otherwise fail is not checked, and where that is tracked.
+JUDGED_ROWS = "the policy has judged rows, which may refuse this request, and the step runs none"
+ISSUE = "action-state-group/evidencebook#1138"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 CLASS = re.compile(r"[a-z][a-z0-9_]*")
 PER = re.compile(r"P(?:[0-9]+D(?:T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+S)?|[0-9]+M(?:[0-9]+S)?|[0-9]+S))?"
@@ -56,6 +60,15 @@ def _budget(budget, stranger):
     if stranger and asks is not None and "shared" not in budget:
         return False
     return isinstance(per, str) and bool(PER.fullmatch(per)) and any(c in "123456789" for c in per)
+
+
+def _unsafe_integer(value):
+    """Whether `value` holds an integer with no JCS form (profile section 1)."""
+    if isinstance(value, dict):
+        return any(_unsafe_integer(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_unsafe_integer(v) for v in value)
+    return isinstance(value, int) and abs(value) > MAX_INT
 
 
 def refusal(member):
@@ -95,7 +108,7 @@ def refusal(member):
         return "judged"
     if not _int(member["max_request_bytes"], 1):
         return "max_request_bytes"
-    if not isinstance(member.get("settings", {}), dict):
+    if not isinstance(member.get("settings", {}), dict) or _unsafe_integer(member.get("settings")):
         return "settings"
     return None
 

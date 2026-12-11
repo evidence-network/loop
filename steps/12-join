@@ -1048,7 +1048,9 @@ def compare_published(name, node_id, doc, published=None):
 def signed_terms(doc, policy):
     """{subjects, derivations, stranger_safe} of a verified commitment and its signed policy bytes, or None when
     they do not carry them as lists of names. `stranger_safe` is the policy's member of that name, or what a
-    disclosure-pack/0 policy's stranger tier answers; a pack the profile refuses gives None."""
+    disclosure-pack/0 policy's stranger tier answers; a pack the profile refuses gives None. `judged_rows` is added
+    for a pack that has them: a row may refuse what the tier lists."""
+    judged = False
     try:
         answers, member = doc["answers"], json.loads(policy)["policy"]
         if not disclosure_pack.is_pack(member):
@@ -1057,10 +1059,13 @@ def signed_terms(doc, policy):
             return None
         else:
             safe = disclosure_pack.stranger_answers(member)
+            judged = bool(member["judged"])
         terms = {"subjects": answers["subjects"], "derivations": answers.get("derivations", []), "stranger_safe": safe}
     except (KeyError, TypeError, ValueError):
         return None
-    return terms if all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in terms.values()) else None
+    if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in terms.values()):
+        return None
+    return {**terms, "judged_rows": True} if judged else terms
 
 
 def check_node_tools(name, entry, console, node_dir, timeout=30, fetched=None, wire=None):
@@ -1231,6 +1236,9 @@ def judge_reporter_line(stem, line, entry, signed=None, request=None):
                 return None, {"what": f"the {name} probe answer",
                               "why": f"the node refused it for a reason that blames the request ({reason})",
                               "issue": PROBE_ISSUE}
+            if signed and signed.get("judged_rows"):
+                return None, {"what": f"the refusal of the {name} probe", "why": disclosure_pack.JUDGED_ROWS,
+                              "issue": disclosure_pack.ISSUE}
         who = "the node's signed policy" if signed else "the node"
         why = (f"is refused, but {who} lists it as stranger-safe" if state == "refusal"
                else "does not verify under the announced key")
