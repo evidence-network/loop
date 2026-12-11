@@ -19,6 +19,8 @@ UNDER_CONTRACT = ("range", "full_history")
 # Derivations a tier lists by the SHA-256 of their definition document's JCS form (Mesh-LLM/capsules-plugin
 # derivations/, as evidencebook testdata/disclosure-pack/generate.py names them).
 EXCHANGE_CORROBORATION = "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+SERVICE_HISTORY = ("1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",  # service_history/3
+                   "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b")  # service_history/4
 MAX_INT = 2**53 - 1
 # Why a refusal a stranger-tier answer would otherwise fail is not checked, and where that is tracked.
 JUDGED_ROWS = "the policy has judged rows, which may refuse this request, and the step runs none"

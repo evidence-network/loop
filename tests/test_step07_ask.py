@@ -1035,7 +1035,7 @@ class ReporterBackendTest(Tmp):
     def test_the_checkers_mismatch_is_a_policy_mismatch_fail(self):
         r = self.refusal_run("checker_mismatch")
         self.assertEqual(r["result"], "FAIL", r["detail"])
-        self.assertIn("policy_mismatch: the node refused what its policy answers (policy " + "d" * 64, r["detail"])
+        self.assertIn("policy_mismatch: the node refused what its policy answers this asker (policy " + "d" * 64, r["detail"])
         # Held to the retained policy, not the one the node's commitment pins today.
         self.assertNotIn("finding names", r["detail"])
 
@@ -1051,8 +1051,8 @@ class ReporterBackendTest(Tmp):
                           sealed={"checkpoints": "checker_other_reason_match"})
         self.assertIsNone(json.loads((self.out / "first-answered.json").read_text())["answered_at"])
         self.assertEqual(r["result"], "FAIL", r["detail"])
-        self.assertIn("the signed refusal is for policy_declined", r["detail"])
-        self.assertIn("judged a refusal for request_malformed", r["detail"])
+        self.assertIn("the signed refusal gives the reason policy_declined", r["detail"])
+        self.assertIn("judged the reason request_malformed", r["detail"])
 
     def test_a_finding_digest_that_is_not_this_asks_is_a_fail(self):
         for what in ("policy", "request", "refusal"):

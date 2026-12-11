@@ -107,8 +107,16 @@ class WatchTest(unittest.TestCase):
         tiers["counterparty"]["answers"] = []
         tiers["identified"]["answers"] = []
         self.assertEqual(sharing(member), {"adjudications": "off", "exchange_corroboration": False,
-                                           "history_segments": "off", "standard_history": False,
-                                           "stranger_safe": STRANGER})
+                                           "history_segments": "off", "stranger_safe": STRANGER})
+
+    def test_service_history_is_off_for_others_only_when_a_counterparty_gets_it(self):
+        # The view's "off" line says the other side of an exchange gets it, so a pack that gives it to neither says nothing.
+        member = json.loads(json.dumps(VALID["node default"]))
+        member["tiers"]["identified"]["answers"] = []
+        self.assertNotIn("standard_history", sharing(member))
+        for digest in disclosure_pack.SERVICE_HISTORY:
+            member["tiers"]["counterparty"]["answers"] = [digest]
+            self.assertIs(sharing(member)["standard_history"], False)
 
     def test_what_only_a_signing_requester_gets_is_not_drawn_as_open_to_anyone(self):
         out = sharing(VALID["known definition digests"])
@@ -179,7 +187,7 @@ class CheckerResultTest(unittest.TestCase):
 
     def test_a_mismatch_names_its_three_digests(self):
         errs, _ = self.judge(self.mismatch())
-        self.assertEqual(errs, ["policy_mismatch: the node refused what its policy answers (policy " + "3" * 64
+        self.assertEqual(errs, ["policy_mismatch: the node refused what its policy answers this asker (policy " + "3" * 64
                                 + ", request " + self.REQUEST + ", refusal " + self.REPLY + ")"])
 
     def test_each_digest_is_held_to_the_sealed_records(self):
@@ -208,7 +216,7 @@ class CheckerResultTest(unittest.TestCase):
             reply = Path(tmp) / "reply.json"
             unsigned = {"state": "refusal", "reason": "request_malformed"}
             reply.write_text(json.dumps({"answer": {"reason": "policy_declined"}, "verification": unsigned}))
-            self.assertIn("the signed refusal is for policy_declined", step07.reason_differs(extract, reply))
+            self.assertIn("the signed refusal gives the reason policy_declined", step07.reason_differs(extract, reply))
             reply.write_text(json.dumps({"answer": {"reason": "request_malformed"}, "verification": unsigned}))
             self.assertIsNone(step07.reason_differs(extract, reply))
             reply.write_text(json.dumps({"verification": unsigned}))

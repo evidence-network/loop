@@ -248,8 +248,9 @@ def pack_sharing(member):
     A setting the tiers do not state, or that the view has no true words for, is left out. `record_at_completion` is
     a push the holder makes, not an answer. `history_segments` is left out when only some of the three record
     subjects are listed. `standard_history` and `exchange_corroboration` are never passed as on: a pack lists them
-    for requesters who sign, and the view's lines say anyone. `standard_history` is passed as off only when the
-    identified tier lists neither it nor a definition digest the build does not know."""
+    for requesters who sign, and the view's lines say anyone (capsule-viewer#1391). `standard_history` is passed as
+    off only when the counterparty tier lists a Service History derivation and the identified tier lists no history
+    derivation: the view's "off" line says the other side of an exchange gets it."""
     if disclosure_pack.refusal(member):
         return None
     tiers = member["tiers"]
@@ -263,7 +264,7 @@ def pack_sharing(member):
         out["share_deal_half"] = "counterparty"
     if disclosure_pack.EXCHANGE_CORROBORATION not in identified:
         out["exchange_corroboration"] = False
-    if "standard_history/5" not in identified and not any(
+    if counterparty & set(disclosure_pack.SERVICE_HISTORY) and "standard_history/5" not in identified and not any(
             disclosure_pack.HEX64.fullmatch(a) and a != disclosure_pack.EXCHANGE_CORROBORATION for a in identified):
         out["standard_history"] = False
     return out

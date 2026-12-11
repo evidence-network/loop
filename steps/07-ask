@@ -39,8 +39,7 @@ it cites. The judge checks, on those bytes:
     stranger (its stranger-safe subjects and derivations, answers in the
     commitment; for a disclosure-pack/0 policy, what its stranger tier lists,
     and NOT_CHECKED when the pack has judged rows) for a reason
-    that withholds it. history_segments "peers" is read as "counterparties"
-    (evidencebook docs/design/117-disclosure-pack.md section 9). The reasons: no_such_subject and derivation_unsupported are a FAIL;
+    that withholds it: no_such_subject and derivation_unsupported are a FAIL;
     policy_declined and not_authorized are NOT_CHECKED, as an honest node also
     sends them for limits no policy promises past (capsules-plugin#112, #114),
     except to a request under evidence-interop/1, where they are policy only and
@@ -52,7 +51,9 @@ it cites. The judge checks, on those bytes:
     only coverage_unsatisfiable, deadline_unmet, request_malformed and
     request_unauthenticated blame the request; retention_expired is NOT_CHECKED,
     as no node publishes a retention commitment to judge it against (loop#60),
-    and any other reason, or none, is a FAIL;
+    and any other reason, or none, is a FAIL. history_segments "peers" is read
+    as "counterparties" (evidencebook docs/design/117-disclosure-pack.md
+    section 9);
   - an absence's window opens at the request record and closes no earlier
     than the deadline, and the carrier delivered no reply by the deadline; a
     sent request with no recorded outcome is a failure.
@@ -276,7 +277,7 @@ def advertisement(adv_dir, name="commitment.json"):
     if disclosure_pack.is_pack(adv["policy"]):
         refused = disclosure_pack.refusal(adv["policy"])
         if refused:
-            return None, [f"the asked node's disclosure pack is refused at {refused}"]
+            return None, [f"the asked node's disclosure pack is not a valid disclosure-pack/0 (failed at: {refused})"]
     return adv, []
 
 
@@ -1074,7 +1075,8 @@ def reason_differs(extract, reply_path):
         return "the kept reply carries no signed refusal reason to hold the sealed record's policy check to"
     if signed == sealed:
         return None
-    return f"the signed refusal is for {signed}, but the sealed record's policy check judged a refusal for {sealed}"
+    return (f"the signed refusal gives the reason {signed}, but the sealed record's policy check judged the reason "
+            f"{sealed}")
 
 
 def judge_checker_result(check, req_statement, request_sha, response_sha):
@@ -1090,8 +1092,9 @@ def judge_checker_result(check, req_statement, request_sha, response_sha):
     retained = retained.get("policy_digest") if isinstance(retained, dict) else None
     errs, notes = [], []
     if "policy_digest" in check and check["policy_digest"] != retained:
-        errs.append(f"the refusal's policy_check names policy {check['policy_digest']}, not the {retained} the "
-                    "sealed request retains")
+        named_policy = f"the refusal's policy_check names policy {check['policy_digest']}"
+        errs.append(f"{named_policy}, but the sealed request retains none" if retained is None
+                    else f"{named_policy}, not the {retained} the sealed request retains")
     if status != "MISMATCH":
         if "finding" in check:
             errs.append(f"the refusal's policy_check carries a finding, but its status is {status}")
@@ -1110,9 +1113,11 @@ def judge_checker_result(check, req_statement, request_sha, response_sha):
         if what == "policy" and retained is None:
             continue
         if not (isinstance(said, str) and disclosure_pack.HEX64.fullmatch(said) and said == want):
-            errs.append(f"the refusal's policy_mismatch finding names {what} {said}, not the {want} {whose}")
+            names = f"the refusal's policy_mismatch finding names {what} {said}"
+            errs.append(f"{names}, but the sealed records give none to hold it to" if want is None
+                        else f"{names}, not the {want} {whose}")
     if not errs:
-        errs.append("policy_mismatch: the node refused what its policy answers (policy {}, request {}, refusal {})"
+        errs.append("policy_mismatch: the node refused what its policy answers this asker (policy {}, request {}, refusal {})"
                     .format(*named))
     return errs, notes
 
