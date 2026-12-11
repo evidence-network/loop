@@ -86,7 +86,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 if [ -z "${LOOP_DEPS:-}" ]; then
   python3 -B "$ROOT/scripts/resolve_deps.py" --out "$work/deps.json" > /dev/null 2> "$work/resolve.log" \
-    || { cat "$work/resolve.log" >&2; echo "goose_tools: cannot resolve the dependencies the setups build from (network?)" >&2; exit 1; }
+    || { cat "$work/resolve.log" >&2; echo "goose_tools: cannot resolve the dependencies the setups build from: check your network and run this again; if it fails the same way, report it at https://github.com/evidence-network/loop/issues" >&2; exit 1; }
   export LOOP_DEPS="$work/deps.json"
 fi
 
@@ -104,7 +104,7 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
   echo "Building the demo's tools, $n of 5: $what..." >&2
   if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
     tail -n 20 "$logs/$s.log" >&2
-    echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again." >&2
+    echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords from it first)." >&2
     exit 1
   fi
 done

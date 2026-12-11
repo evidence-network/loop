@@ -112,13 +112,34 @@ def git(*args, cwd):
     return r.stdout.strip()
 
 
+def copy_checkout(root, dest, names=COPY):
+    """Copy `names` of the checkout at root into dest, without __pycache__: tests running in parallel write it while
+    this copy and the git commands after it read the tree (loop#580)."""
+    for name in names:
+        if (root / name).is_dir():
+            shutil.copytree(root / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copy2(root / name, dest / name)
+
+
+class CopyCheckoutTest(unittest.TestCase):
+    def test_pycache_does_not_reach_the_scratch_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, dest = Path(tmp) / "root", Path(tmp) / "dest"
+            (root / "scripts" / "__pycache__").mkdir(parents=True)
+            (root / "scripts" / "__pycache__" / "sentinel.pyc").write_bytes(b"x")
+            (root / "scripts" / "a.py").write_text("")
+            dest.mkdir()
+            copy_checkout(root, dest, ["scripts"])
+            self.assertEqual([p.relative_to(dest).as_posix() for p in sorted(dest.rglob("*"))], ["scripts", "scripts/a.py"])
+
+
 class LiveDailyTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="live-daily-"))
         src = self.tmp / "src"
         src.mkdir()
-        for name in COPY:
-            (shutil.copytree if (ROOT / name).is_dir() else shutil.copy2)(ROOT / name, src / name)
+        copy_checkout(ROOT, src)
         git("init", "-q", "-b", "main", cwd=src)
         git("-c", "user.name=t", "-c", "user.email=t@example.com", "add", ".", cwd=src)
         git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "copy", cwd=src)

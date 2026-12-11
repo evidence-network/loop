@@ -35,6 +35,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -95,6 +96,20 @@ def step06_inputs(pop, work, deal):
         deal["buyer"]: "goose-controller-buyer", deal["seller"]: "goose-controller-seller"}})
 
 
+def run_showing_progress(cmd, env, every=20):
+    """subprocess.run with its output captured, printing a line every `every` seconds so a person sees it is working
+    (loop#476)."""
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    started = time.monotonic()
+    while True:
+        try:
+            out, err = p.communicate(timeout=every)
+        except subprocess.TimeoutExpired:
+            print(f"  still working ({time.monotonic() - started:.0f} seconds so far)...", file=sys.stderr, flush=True)
+        else:
+            return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--work", type=Path)
@@ -117,8 +132,7 @@ def main(argv=None):
     run = work / "run"
     env = {**os.environ, "LOOP_GOOSE_SRC": str(src), "PYTHONDONTWRITEBYTECODE": "1", **node_env(a.tools)}
     print("Purchase, part 1 of 2: the buyer and the seller agree, pay and close a simulated deal...", file=sys.stderr, flush=True)
-    r = subprocess.run([str(python), "-B", str(HERE / "goose_session.py"), str(run), str(work / "population" / "rail")],
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
+    r = run_showing_progress([str(python), "-B", str(HERE / "goose_session.py"), str(run), str(work / "population" / "rail")], env)
     (work / "scripted_run.log").write_text(r.stdout + r.stderr)
     if r.returncode != 0:
         print("goose_rehearsal: the scripted run failed; the end of its log:\n" + "\n".join(
@@ -130,8 +144,7 @@ def main(argv=None):
     # with no output of its own, so this line says so before it starts (loop#476).
     print("Purchase, part 2 of 2: each side asks the other for records, then waits about 2 minutes on purpose, to check "
           "that an answer sent after the deadline is recorded as no answer...", file=sys.stderr, flush=True)
-    r = subprocess.run([str(python), "-B", str(HERE / "goose_ask_session.py"), str(asks), str(run)], stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, env=env)
+    r = run_showing_progress([str(python), "-B", str(HERE / "goose_ask_session.py"), str(asks), str(run)], env)
     (work / "ask_session.log").write_text(r.stdout + r.stderr)
     if r.returncode != 0:
         print("goose_rehearsal: the ask session failed; the end of its log:\n" + "\n".join(

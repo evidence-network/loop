@@ -160,7 +160,9 @@ class LoopTest(unittest.TestCase):
         # results are the findings.
         steps = [x for x in r.stdout.splitlines() if x[:2].isdigit()]
         self.assertEqual([x.split(":")[0] for x in steps], [f"{n} {self.GOOSE_NAMES[n]}" for n in sorted(self.GOOSE_NAMES)])
-        self.assertTrue(all(": not checked" in x for x in steps), steps)
+        # A step with a Goose input did not run, and says why (loop#572); the others say what stays unchecked.
+        self.assertTrue(all(": not checked" in x or x.endswith(": not run, because the Goose tools are not installed, so the "
+                                                               "purchase never started") for x in steps), steps)
         self.assertNotIn("NOT_CHECKED", r.stdout)
         out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
         self.assertEqual({self.finding(f"{n}-{d}", out)["result"] for n, d in self.GOOSE_NAMES.items()}, {"NOT_CHECKED"})
@@ -183,7 +185,8 @@ class LoopTest(unittest.TestCase):
         self.assertIn("Purchase: no.", lines)
         self.assertTrue(lines[-1].startswith("NOTHING RAN: the Goose tools are not installed"), lines[-1])
         self.assertIn("Next: run scripts/goose_tools.sh, then this command again.", lines[-1])
-        self.assertIn("(1 of 12)", r.stderr)  # progress while it works
+        self.assertIn("Running a simulated purchase", r.stderr)  # progress while it works
+        self.assertNotRegex(r.stderr, r"\(\d+ of \d+\)")  # no step runs, so none is counted (loop#569)
 
     def test_a_first_run_installs_the_tools_then_runs_and_a_failed_install_says_what_failed(self):
         calls = self.dir / "installs"

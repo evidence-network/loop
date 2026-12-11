@@ -13,8 +13,10 @@
 #
 # Exits non-zero on the first failure (--full lets stage 1 and the cross stage, which run beside the step tests, both
 # finish and print their logs before it fails on either). Runs from any directory; writes nothing into the checkout (the rehearsal
-# runs, the site and the summaries go to a temporary directory). The step tools install under LOOP_TOOLS
-# (default ~/.cache/evidence-network-loop), as loop.sh's; the jobs that install nothing in CI run without them.
+# runs, the site and the summaries go to a temporary directory). The step tools install under LOOP_TOOLS; unset, under
+# loop-tools in this checkout's own git directory, so a check never rebuilds the tools another checkout is using
+# (loop#500; loop.sh's default is the shared ~/.cache/evidence-network-loop). The jobs that install nothing in CI run
+# without them.
 #
 # Needs python3, git, go, cargo, openssl 3, bash 4+, GNU timeout (loop.sh), flock (macOS: brew install flock; without
 # it scripts/loop_data.sh takes no lock and tests.test_workshop_refresh fails), network (the pins, the newest live
@@ -74,8 +76,11 @@ base=$(git rev-parse origin/main)
 # Each CI job starts on a fresh runner: the jobs below that install nothing see no step tools, so their tool-backed
 # tests skip as in CI rather than run against whatever an earlier run left in LOOP_TOOLS. commitments sees only the
 # capsule-cli its setup builds. The site job and --full use LOOP_TOOLS itself.
-tools=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}
+# (check-tools: begin)
+# A branch that moves a pin rebuilds tools at its pin, so each checkout has its own; `git worktree remove` deletes them.
+tools=${LOOP_TOOLS:-$(git rev-parse --absolute-git-dir)/loop-tools}
 export LOOP_TOOLS=$tools
+# (check-tools: end)
 mkdir -p "$tools/capsule-cli" "$tmp/no-tools" "$tmp/commitments-tools"
 ln -s "$tools/capsule-cli" "$tmp/commitments-tools/capsule-cli"
 # Two dependency snapshots (scripts/resolve_deps.py): the unit tests run on made-up commits (scripts/test_deps.py: no network, no dependence on
@@ -173,7 +178,8 @@ step "reports (reports.yml)"
 selected=$(python3 -B scripts/test_impact.py --explain)
 # Each run's time last time (outside the temporary LOOP_TOOLS the bare runs get): the longest start first, and a long
 # test class runs one process per test.
-export LOOP_TEST_TIMES="$tools/test-times.json"
+# Shared by every checkout: only timings, and a new worktree orders its runs by them.
+export LOOP_TEST_TIMES="$HOME/.cache/evidence-network-loop/test-times.json"
 case "$selected" in
   ALL) bare python3 scripts/unittest_parallel.py discover -s tests ;;
   "") echo "no unit test module depends on what this change touches" ;;

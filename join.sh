@@ -13,8 +13,9 @@
 #      first record and cuts a checkpoint over it, in book.json;
 #   3. writes the node's commitment, commitment.json (evidence-commitment/1,
 #      steps/03-advertise.md), signed by the node key, with its signed share
-#      policy in disclosure-policy.json, to open as a pull request to
-#      nodes/commitments/ (see publish_commitment below). It staples one
+#      policy in disclosure-policy.json, and a copy of the pair named by the
+#      node id under publish/, to open as a pull request to nodes/commitments/
+#      (see publish_commitment below). It staples one
 #      history_card/1 answer per book the node serves, each given to a
 #      stranger: a throwaway stranger profile asks the public requests
 #      (checkpoints, then history_card/1 of each book), the node answers them
@@ -271,11 +272,11 @@ echo "join: a stranger asked the node for checkpoints and the history_card/1 of 
 # under is published signed by the node key, as disclosure-policy/0, in
 # disclosure-policy.json beside the commitment: the default's pack member, or
 # your --policy as it is (signed_member).
-# Publishing it is a pull request adding both to nodes/commitments/; join.sh
-# never pushes.
+# Publishing is a pull request adding the copy under publish/, named by the
+# node id, to nodes/commitments/; join.sh never pushes.
 publish_commitment() {
   python3 - "$root" "$out" "$node_key" "$book_id" "$node_pub" "$checkpoint_pub" "$answers_within" "$now" "$home/books.tsv" "$signed_member" <<'EOF'
-import base64, hashlib, json, sys
+import base64, hashlib, json, pathlib, sys
 root, out, key, book_id, node, checkpoint_key, within, now, books, signed_member = sys.argv[1:]
 sys.path.insert(0, f"{root}/scripts")
 import check_commitment as cc
@@ -303,7 +304,7 @@ for line in open(books).read().splitlines():
     cards.append({"stream": stream, "community": "mesh-llm", "derivation": "history_card/1",
                   "sha256": hashlib.sha256(staple).hexdigest(), "bytes": b64(staple),
                   "checkpoint_key": cc.b64url(cc.ED25519_SPKI + bytes.fromhex(checkpoint))})
-commitment = cc.sign({
+body = {
     "profile": cc.PROFILE_1,
     "node_id": node,
     "key_id": node,
@@ -317,12 +318,19 @@ commitment = cc.sign({
     "human_gated": False,
     "answers_within": within,
     "history_cards": sorted(cards, key=lambda c: c["stream"]),
-}, key)
-open(f"{out}/commitment.json", "w").write(json.dumps(commitment, indent=2, sort_keys=True) + "\n")
+}
+text = lambda doc: json.dumps(cc.sign(doc, key), indent=2, sort_keys=True) + "\n"
+open(f"{out}/commitment.json", "w").write(text(dict(body)))
+# The pair to publish, under names no other node's pair has (loop#600): the same policy bytes, and the same
+# commitment signed with the URI they are published at, as nodes/commitments/ lays them out.
+published = {**body, "lcap": {**body["lcap"], "policy_uri": f"policies/{node}.json"}}
+pathlib.Path(f"{out}/publish/policies").mkdir(parents=True, exist_ok=True)
+open(f"{out}/publish/policies/{node}.json", "wb").write(policy_bytes)
+open(f"{out}/publish/{node}.json", "w").write(text(published))
 EOF
 }
 publish_commitment
-echo "join: wrote commitment.json and disclosure-policy.json; open a pull request adding them to nodes/commitments/" >&2
+echo "join: wrote commitment.json and disclosure-policy.json" >&2
 
 # --- 4. Probe the node as a stranger ----------------------------------------
 cap book doctor --profile "$name" --policy "$out/policy.json" \
@@ -375,3 +383,7 @@ json.dump({"join": "evidence-network/join.sh", "capsulectl": version, "capsulect
            "status": status}, open(f"{out}/join.json", "w"), indent=2, sort_keys=True)
 EOF
 echo "join: done; what was done and what is not checked is in $out/join.json" >&2
+# Said only now, when the probe has passed.
+echo "join: to publish, open a pull request adding exactly these two files:" >&2
+echo "join:   $out/publish/$node_pub.json as nodes/commitments/$node_pub.json" >&2
+echo "join:   $out/publish/policies/$node_pub.json as nodes/commitments/policies/$node_pub.json" >&2

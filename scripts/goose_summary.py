@@ -25,6 +25,7 @@ import datetime
 import html
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -105,10 +106,16 @@ def card_text(c):
         since = datetime.date.fromisoformat(c["started"]).strftime("%b %-d, %Y")
     except (TypeError, ValueError):
         since = c["started"] or "an unknown date"
-    return (f"{n} checkpoint{'' if n == 1 else 's'} (signed summaries of its log) since {since}, "
-            f"the latest covering {size if size is not None else 'an unknown number of'} log {'entry' if size == 1 else 'entries'}, "
-            + ("witnessed by " + ", ".join(c["witnesses"]) if c["witnesses"] else "no witness receipts"))
+    witnessed = ("Witness receipts (an outside party's signed note that it saw a summary) from " + ", ".join(c["witnesses"])
+                 + ", as the seller sent them; this run did not check them"
+                 if c["witnesses"] else "It carries no witness receipt (an outside party's signed note that it saw a summary), "
+                                        "so this run has nothing from outside the seller confirming these summaries")
+    return (f"since {since} the seller has signed {n} summar{'y' if n == 1 else 'ies'} of its own record book; the latest "
+            f"covers {size if size is not None else 'an unknown number of'} {'entry' if size == 1 else 'entries'} (an entry "
+            f"is one thing the seller wrote down, not one sale). {witnessed}")
 
+
+REPORT = "https://github.com/evidence-network/loop/issues"
 
 CARD_LABEL = "The seller's history card (the seller's own statement)"
 
@@ -130,21 +137,27 @@ CHECKS = {
 UNCHECKED = {
     "08": "not checked yet: nobody outside this run has re-checked its results from its records alone (not built for Goose yet)",
     "09": "not checked: a Goose node cannot raise a dispute over a deal yet, so none was tried",
-    "10": "not checked: no ruling on a dispute, since none can be raised yet",
+    "10": "not checked: no rules were applied to this run's records (not built for Goose yet)",
     "11": "not checked: the public report page is not built from Goose runs yet",
 }
 # The parts of the run a person asks about, and the steps that must have passed for each to count as checked.
 PARTS = (("Purchase", ("05", "06")), ("Seller's history card", ("07", "12")))
 
 
-def step_line(nn, name, res, out):
-    """One step in plain words; a failed step names its log (the step's own output, else its finding)."""
-    if res == "PASS":
+def step_line(nn, name, res, out, not_run=None):
+    """One step in plain words; a failed step names its log (the step's own output, else its finding). `not_run` says why
+    a step that needed the run never ran, whatever result loop.sh recorded for it."""
+    d = Path(out) / f"{nn}-{name}"
+    if not_run:
+        # loop.sh keeps the stopped run's log beside the finding of each step that needed it.
+        log = d / "goose-rehearsal.log"
+        what = f"not run, because {not_run}" + (f" \u2014 see {log}" if log.is_file() else "")
+    elif res == "PASS":
         what = f"checked: {CHECKS[nn]}" if nn in CHECKS else "checked"
     elif res in ("FAIL", "MALFORMED"):
-        d = Path(out) / f"{nn}-{name}"
         log = d / "loop-step.log" if (d / "loop-step.log").is_file() else d / "finding.json"
-        what = f"failed: {CHECKS.get(nn, 'its check')} \u2014 see {log}"
+        what = (f"failed: could not confirm that {CHECKS[nn]}" if nn in CHECKS else "failed: its check did not pass") \
+            + f" \u2014 see {log}"
     elif res == "NOT_CHECKED" and nn in UNCHECKED:
         what = UNCHECKED[nn]
     else:
@@ -167,6 +180,17 @@ def checked_lines(results):
     return lines
 
 
+def why_not_run(state, install_failed, receipt):
+    """Why the steps that need the run did not run, or None when the run reached its end."""
+    if install_failed:
+        return "the install failed, so the purchase never started"
+    if state == "no_tools":
+        return "the Goose tools are not installed, so the purchase never started"
+    if state == "failed":
+        return "the run stopped after the purchase" if receipt else "the purchase did not complete"
+    return None
+
+
 def in_order(results):
     return sorted(results, key=lambda r: r[0])
 
@@ -180,12 +204,20 @@ def table(rows):
 NODE = "a Goose node this simulated run started"
 
 
-def page(headline, closing, receipt, cards, results, out):
+def bought(item):
+    """The offer's item, in plain words when it is inference by the token."""
+    kind, _, amount = item.partition(": ")
+    if kind == "inference" and amount.endswith("tokens"):
+        return f"{amount} of AI-written text (a token is part of a word)"
+    return item
+
+
+def page(headline, closing, receipt, cards, lines):
     e = html.escape
     parts = [f"<h1>{e(headline)}</h1>", f"<p class=end>{e(closing)}</p>"]
     if receipt:
         parts += ["<h2>Receipt</h2>", table([
-            ("Bought", e(receipt["item"])), ("Amount paid", e(receipt["amount"] + " (simulated)")),
+            ("Bought", e(bought(receipt["item"]))), ("Amount paid", e(receipt["amount"] + " (simulated)")),
             ("Paid by", e(f"the buyer, {NODE}")),
             ("Buyer's key (its exact identifier)", f"<code>{e(receipt['buyer'])}</code>"),
             ("Paid to", e(f"the seller, {NODE}")),
@@ -199,12 +231,14 @@ def page(headline, closing, receipt, cards, results, out):
                   table([("Seller's key (its exact identifier)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
                          ("What it says (the seller's own statement)", e(card_text(c))), ("Card", e(c["derivation"])),
                          ("Evidence stream", f"<code>{e(c['stream'])}</code>")])]
-    if results:
-        parts += ["<h2>Steps</h2>", "".join(f"<p>{e(x)}</p>" for x in checked_lines(results)), "<ul>" + "".join(
-            f"<li>{e(step_line(nn, name, res, out))}</li>" for nn, name, res in in_order(results)) + "</ul>"]
+    steps, checked = lines
+    if steps:
+        parts += ["<h2>Steps</h2>", "".join(f"<p>{e(x)}</p>" for x in checked),
+                  "<ul>" + "".join(f"<li>{e(x)}</li>" for x in steps) + "</ul>"]
     css = ("body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}"
            "th{text-align:left;padding-right:1rem;vertical-align:top}code{word-break:break-all}.end{font-weight:600}")
-    return f"<!doctype html><meta charset=utf-8><title>Goose loop run</title><style>{css}</style>" + "".join(parts)
+    return ("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
+            f"<title>Goose loop run</title><style>{css}</style>" + "".join(parts))
 
 
 def last_line(log):
@@ -252,8 +286,9 @@ def main(argv=None):
     elif a.install_failed:
         detail = last_line(a.log)
         closing = ("FAILED: the Goose tools could not be installed, so the purchase never started and no purchase was made"
-                   + (f" ({detail})" if detail else "") + f". Next: read {a.log or 'the install log'}, fix what it names, "
-                   "then run this command again.")
+                   + (f" ({detail})" if detail else "") + f". Next: read {a.log or 'the install log'}; if it names something "
+                   "missing on your computer, install that and run this command again. If not, it is a problem in the demo: "
+                   f"report it at {REPORT} and attach that log (remove any keys or passwords from it first).")
         headline, code = "Failed: the Goose tools could not be installed", 3
     elif a.state == "failed" and not receipt:
         detail = last_line(a.log)
@@ -294,21 +329,28 @@ def main(argv=None):
             what = f"all {len(driven)} selected steps passed"
         closing = f"DONE: a simulated purchase happened and {what}."
         headline, code = "The purchase happened", 0
+    stopped = why_not_run(a.state, a.install_failed, receipt)
+    steps = [step_line(nn, name, res, a.out, stopped if nn in driven else None) for nn, name, res in in_order(results)]
+    checked = checked_lines(results) if results else []
     a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "status.html").write_text(page(headline, closing, receipt, cards, results, a.out))
+    (a.out / "status.html").write_text(page(headline, closing, receipt, cards, (steps, checked)))
     if results:  # loop.sh prints no raw step list for the Goose rehearsal; this is the one a person reads (loop#549)
-        out += [step_line(nn, name, res, a.out) for nn, name, res in in_order(results)] + [""] + checked_lines(results)
+        out += steps + [""] + checked
     if receipt:
-        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought {receipt['item']} for {receipt['amount']} "
-                    f"(simulated), paid by the buyer to the seller (both Goose nodes this simulated run started; seller's key "
-                    f"starts {receipt['seller'][:12]})."]
+        out += ["", f"Purchase: yes (simulated payment, no money moved). Bought: {bought(receipt['item'])} for "
+                    f"{receipt['amount']} (simulated). The buyer (key starting {receipt['buyer'][:12]}) paid the seller (key "
+                    f"starting {receipt['seller'][:12]}); both are Goose nodes this simulated run started."]
         c = cards["seller"]
         if c:
             out += [f"{CARD_LABEL}: {card_text(c)}."]
     else:
         out += ["", "Purchase: no."]
-    out += [("Open the status page in a browser (receipt and the seller's history card): " if receipt
-             else "Status page: ") + str(a.out / "status.html"), closing]
+    status = a.out / "status.html"
+    out += [("Status page (receipt and the seller's history card)" if receipt else "Status page")
+            + f", a file on the computer that ran this demo: {status}",
+            "Open it in a web browser. If that computer has no web browser (a server or a container), copy the file to yours first. "
+            "From a Docker container, with CONTAINER replaced by its name (docker ps lists it): "
+            f"docker cp {shlex.quote(f'CONTAINER:{status}')} .", closing]
     print("\n".join(out))
     return code
 

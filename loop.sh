@@ -181,9 +181,10 @@ if [ -z "${LOOP_DEPS:-}" ] && [ -e "$out/deps.json" ]; then
   export LOOP_DEPS="$out/deps.json"
 elif [ -z "${LOOP_DEPS:-}" ]; then
   # The resolver's one line per row goes to the run's log (resolve_deps.log, beside the snapshot); a person sees one line.
+  echo "Looking up the current versions of the parts the demo uses..." >&2
   python3 -B "$ROOT/scripts/resolve_deps.py" --out "$out/deps.json" > /dev/null 2> "$out/resolve_deps.log" \
-    || { cat "$out/resolve_deps.log" >&2; die "cannot resolve the floating versions.lock rows"; }
-  echo "Looking up the current versions of the $(grep -c '^resolve_deps: ' "$out/resolve_deps.log" || true) parts the demo uses (list in $out/resolve_deps.log)..." >&2
+    || { cat "$out/resolve_deps.log" >&2; die "cannot resolve the floating versions.lock rows: the current versions of the parts the demo uses could not be looked up, so nothing ran. Next: check your network connection and run this command again; if it fails the same way, report it at https://github.com/evidence-network/loop/issues and attach $out/resolve_deps.log (remove any keys or passwords from it first)"; }
+  echo "Found all $(grep -c '^resolve_deps: ' "$out/resolve_deps.log" || true) (list in $out/resolve_deps.log)." >&2
   export LOOP_DEPS="$out/deps.json"
 elif [ "$LOOP_DEPS" != "$out/deps.json" ]; then
   # A directory that already holds findings keeps the snapshot they were made under: another one here would re-attribute them.
@@ -262,7 +263,7 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   esac
   case $goose_state in
     no_tools) echo "loop.sh: the Goose tools are not installed, so the steps that need them are not run" >&2 ;;
-    failed) echo "loop.sh: the simulated purchase did not complete, so the steps that need it are not run" >&2 ;;
+    failed) echo "loop.sh: the simulated run did not finish, so the steps that need it are not run" >&2 ;;
   esac
 fi
 
@@ -301,9 +302,11 @@ if [ "$stage" = cross ] && [ "$population" = live ] && [ -n "${LOOP_CROSS_POPULA
 fi
 
 ran=()
-total=$(wc -w <<<"$steps" | tr -d " "); count=0
+# The progress count is of the steps that run: for Goose, a step its run gives no input is listed at the end, not counted.
+runs() { [ "$ecosystem" != goose ] || [[ " $goose_steps " == *" $1 "* ]]; }
+total=0; for nn in $steps; do ! runs "$nn" || total=$((total + 1)); done
+count=0
 for nn in $steps; do
-  count=$((count + 1))
   found=()
   for f in "$STEPS_DIR/$nn"-*; do
     # A step is a file named exactly <NN>-<name>; its setup.sh, docs and data sit beside it.
@@ -315,7 +318,7 @@ for nn in $steps; do
   rm -rf "$sdir" && mkdir -p "$sdir"
   ran+=("$base")
   started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  echo "== $base ($count of $total)" >&2
+  if runs "$nn"; then count=$((count + 1)); echo "== $base ($count of $total)" >&2; fi
 
   if [ "$goose_state" = failed ] && [[ " $goose_driven " == *" $nn "* ]]; then
     cp "$goose_log" "$sdir/goose-rehearsal.log"

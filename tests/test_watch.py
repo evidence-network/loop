@@ -808,7 +808,7 @@ class WatchTest(unittest.TestCase):
         by_id, by_key = watch.listing(ROOT / "nodes")
         got = watch.commitments(ROOT / "lab" / "runs", ROOT / "nodes", by_id, by_key, lambda p: Path(p).name)
         self.assertEqual(sorted(got), sorted(by_id))
-        for nid_, (_, c) in got.items():
+        for nid_, (_, c, _) in got.items():
             self.assertIn(c["profile"], ("evidence-commitment/0", "evidence-commitment/1"))
             cards = watch.history_cards(c)
             self.assertEqual(len(cards), 1, nid_)
@@ -821,6 +821,75 @@ class WatchTest(unittest.TestCase):
             self.assertRegex(cards[0]["stream"], r"^deal-cadence/[0-9a-f]{16}$" if goose else r"^capsules/[0-9a-f]{16}$")
             self.assertEqual(cards[0]["witnesses"], [])  # the lab books are unwitnessed
 
+    # The policy a page is drawn from is the one the commitment names, by URI and digest (evidence-network/loop#597)
+
+    def pair(self, uri="disclosure-policy.json", write=True, digest=None):
+        """A commitment's folder as join.sh leaves it, and its commitment (only `lcap`, all advertised_policy reads)."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        folder = tmp / "join"
+        folder.mkdir()
+        raw = b'{"profile": "disclosure-policy/0", "policy": {}}\n'
+        if write:
+            (folder / "disclosure-policy.json").write_bytes(raw)
+        lcap = {"policy_uri": uri, "policy_digest": digest or hashlib.sha256(raw).hexdigest()}
+        return {"lcap": lcap}, folder
+
+    def test_597_the_policy_beside_the_commitment_is_the_one_read(self):
+        c, folder = self.pair()
+        self.assertEqual(watch.advertised_policy(c, folder), ({"profile": "disclosure-policy/0", "policy": {}}, None))
+
+    def test_597_a_stale_file_at_the_old_path_is_not_read(self):
+        c, folder = self.pair(write=False)
+        (folder / "policies").mkdir()
+        (folder / "policies" / f"{'1' * 64}.json").write_text('{"profile": "disclosure-policy/0", "policy": {}}')
+        self.assertEqual(watch.advertised_policy(c, folder), (None, "missing"))
+
+    def test_597_a_policy_the_commitment_does_not_name_by_digest_is_refused(self):
+        c, folder = self.pair(digest="0" * 64)
+        self.assertEqual(watch.advertised_policy(c, folder), (None, "digest"))
+
+    def test_597_a_uri_outside_the_commitments_folder_is_refused(self):
+        c, folder = self.pair()
+        outside = folder.parent / "outside.json"
+        shutil.copy(folder / "disclosure-policy.json", outside)  # the right bytes, in the wrong place
+        (folder / "link.json").symlink_to(outside)
+        for uri in ("../outside.json", str(outside), "link.json", "https://example.org/p.json", f"file:{outside}", 7):
+            with self.subTest(uri=uri):
+                c["lcap"]["policy_uri"] = uri
+                self.assertEqual(watch.advertised_policy(c, folder), (None, "uri"))
+
+    def test_597_only_a_commitment_that_names_no_policy_advertises_none(self):
+        for c in ({}, {"lcap": {}}, {"lcap": {"policy_uri": ""}}):
+            self.assertEqual(watch.advertised_policy(c, FIX), (None, "nopolicy"))
+
+    def test_597_the_panel_has_words_for_each_reason(self):
+        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "pack"):
+            self.assertRegex(self.js, rf"\b{why}: \"")
+
+    def test_597_a_card_whose_policy_cannot_be_used_says_why(self):
+        g = FIX / "goose"
+        commitment = json.loads((g / "commitment.json").read_text())
+        self.assertEqual([(r, w) for _, r, _, w in watch.history_pages("5" * 64, commitment, None, "digest")],
+                         [(None, "digest")])
+
+    def test_597_every_published_node_resolves_to_a_policy_its_listed_key_signed(self):
+        # The page compares digests only; this holds what is on main to signatures under the listed key.
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import check_commitment as cc
+        by_id, by_key = watch.listing(ROOT / "nodes")
+        held = watch.commitments(ROOT / "lab" / "runs", ROOT / "nodes", by_id, by_key, lambda p: Path(p).name)
+        self.assertEqual(sorted(held), sorted(by_id))
+        for nid_, (_, c, folder) in held.items():
+            with self.subTest(node=nid_[:12]):
+                policy, why = watch.advertised_policy(c, folder)
+                self.assertIsNone(why)
+                self.assertEqual(c["key_id"], by_id[nid_]["key_id"])
+                errs, der = cc.key_errors(c)
+                self.assertEqual(errs, [])
+                self.assertTrue(cc.verify_sig(c, der))
+                self.assertEqual(cc.policy_errors(c, (folder / c["lcap"]["policy_uri"]).read_bytes(), der), [])
+
     # (p) History pages: the shared capsule-viewer History view draws each stream (evidence-network/loop#360)
 
     def test_p_the_panel_links_the_pages_and_says_why_when_there_is_none(self):
@@ -832,7 +901,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(out).as_posix() for p in (out / "history").rglob("*.html")),
                          [f"history/{nid(1)}/node-one-book.html", f"history/{nid(2)}/node-two-book-a.html",
                           f"history/{nid(2)}/node-two-book-b.html"])
-        # node four has no policy file: no page, and the panel says why; a node with no commitment has no card.
+        # node four's commitment names no policy: no page, and the panel says why; a node with no commitment has no card.
         self.assertEqual([(c.get("page"), c.get("no_page")) for c in self.data["nodes"][nid(4)]["history_cards"]],
                          [(None, "nopolicy")])
         self.assertEqual(self.data["nodes"][nid(3)]["history_cards"], [])
@@ -858,6 +927,7 @@ class WatchTest(unittest.TestCase):
                              ("not_run", {"state": "not_checked"}, {"state": "not_checked"}))
         self.assertNotIn("witness-one", page)
         self.assertIn('<a href="../../index.html">Back to the watch page</a>', page)
+        self.assertIn("Not checked: the node&#x27;s signatures on the commitment and on the policy file.", page)
         css = (CV / "history-view.css").read_text(encoding="utf-8")
         self.assertIn(f"<style>{css}</style>", page)
 

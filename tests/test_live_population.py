@@ -35,15 +35,21 @@ NODE_KEYS = {"lab-1": "alice", "lab-2": "bob"}  # TEST keys only: never a live n
 TOOLS = Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache" / "evidence-network-loop")
 SEAL_TOOLS = (TOOLS / "01-seal" / "venv" / "bin" / "python", TOOLS / "01-seal" / "bin" / "cross_language")
 CAPSULECTL = TOOLS / "bin" / "capsulectl"
+# Where capsulectl finds its book plugin, as join.sh and the steps resolve it.
+CAPSULECTL_BOOK = Path(os.environ.get("CAPSULECTL_PLUGIN_ROOTS") or TOOLS / "bin") / "capsulectl-book"
 DRIVER = Path(os.environ.get("LOOP_STEP02_BOOK_BIN") or TOOLS / "02-book" / "bin" / "loop-step02-book")
 JSONL_PLUGIN_ROOTS = os.environ.get("LOOP_JSONL_PLUGIN_ROOTS", "")
 UNSET_LAB_DIR = ("book_dir names $LAB_DIR, which this step's environment does not set "
                  "(export it, or run the loop through lab/lab.sh loop)")
 
 
-def need(tool, setup):
+def need(tool, setup, optional=False):
+    """Skip, naming the set-up, when `tool` is missing. A tool a set-up builds is an error under LOOP_REQUIRE_TOOLS=1;
+    an `optional` one, which no set-up builds, is only skipped."""
     if not tool.is_file():
         msg = f"SKIPPED LOUDLY: {tool} is not installed; run {setup} (needs network)"
+        if not optional and os.environ.get("LOOP_REQUIRE_TOOLS") == "1":  # CI, after the setups: a missing tool is an error
+            raise RuntimeError(f"LOOP_REQUIRE_TOOLS=1: {msg}")
         print(msg, file=sys.stderr)
         raise unittest.SkipTest(msg)
 
@@ -314,12 +320,15 @@ class JoinedLab(LiveCase):
     def setUp(self):
         super().setUp()
         need(CAPSULECTL, "steps/12-join.setup.sh")
+        if "CAPSULECTL_PLUGIN_ROOTS" not in self.join_env:
+            need(CAPSULECTL_BOOK, "steps/12-join.setup.sh")
         if shutil.which("openssl") is None:
             self.skipTest("SKIPPED LOUDLY: openssl is not installed; join.sh needs it")
         plugin = self.join_env.get("CAPSULECTL_PLUGIN_ROOTS")
         if plugin is not None:
             need(Path(plugin or "/nonexistent") / "capsulectl-book", "LOOP_JSONL_PLUGIN_ROOTS=<dir with a capsulectl-book built "
-                 "before evidencebook#805, e.g. evidencebook d4515d78~1: go build ./cmd/capsulectl-book in capsulectl/>")
+                 "before evidencebook#805, e.g. evidencebook d4515d78~1: go build ./cmd/capsulectl-book in capsulectl/>",
+                 optional=True)
         self.pop, self.lab_dir, self.env = self.lab()
         for name in NODE_KEYS:
             home = self.lab_dir / "nodes" / name
@@ -693,6 +702,7 @@ class Step02ReceiptOfflineTest(unittest.TestCase):
         return json.loads((self.out / "finding.json").read_text())
 
     def test_a_marked_run_without_the_driver_or_openssl_is_not_checked(self):
+        need(CAPSULECTL, "steps/12-join.setup.sh")  # judging the run needs it before it comes to the driver
         from unittest import mock
         for tool in ("driver", "openssl_ed25519"):
             with mock.patch.object(self.m, tool, return_value=None if tool == "driver" else False):
