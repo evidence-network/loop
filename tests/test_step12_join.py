@@ -251,9 +251,12 @@ class JoinedNodeAnswersItsPackTest(Tmp):
         reply, said = ask("peer", subject={"record": record})
         self.assertIn("artifact", reply, said)
         for form in ("exchange", "correlation"):
-            # Nothing on this book has that id: the ask gets past who-may-ask and finds nothing.
+            # This book holds no record that cites a half or carries an exchange id, so the check goes as far as
+            # who may ask: peer gets past that and finds nothing, anyone else who signs is turned away.
             _, said = ask("peer", subject={form: record})
             self.assertIn("the gate decided no_such_subject", said, form)
+            _, said = ask("someone", subject={form: record})
+            self.assertIn("the gate decided not_authorized", said, form)
         for sent in ("deal_half", "adjudication"):
             # What the node sends a counterparty, not a question: no request can name it, so none is refused.
             reply, said = ask("peer", subject={"exchange": record}, derivation=sent)
