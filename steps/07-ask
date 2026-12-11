@@ -610,7 +610,8 @@ def judge_ask(ask_dir, adv, asker_key, events, verdict, verifier, not_checked=No
                             f"{refused or outcome}")
         if st.get("outcome") == "refusal" and stranger_safe(request, adv):
             verdict_r = refusal_verdict(st.get("reason"), request_profile(request))
-            judged = verdict_r == "fail" and disclosure_pack.is_pack(adv["policy"]) and adv["policy"]["judged"]
+            judged = (verdict_r == "fail" and st.get("reason") in (*WITHHOLDING_REASONS, *AMBIGUOUS_REASONS)
+                      and disclosure_pack.is_pack(adv["policy"]) and adv["policy"]["judged"])
             if verdict_r == "fail" and not judged:
                 errs.append(f"{name}: {asked(request)} is refused ({st.get('reason')}), but the advertised policy "
                             "lists it as stranger-safe")
@@ -1060,6 +1061,16 @@ def checker_status(extract):
         return check.get("status") if check.get("status") in STATUSES else "unknown"
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def reason_differs(extract, line):
+    """An error when the kept reply's signed refusal gives another reason than the one the asker's record sealed and
+    its policy check judged, else None."""
+    sealed = extract["outcomes"][0]["header"]["statement"]["verification"].get("reason")
+    signed = next((w[len("reason="):] for w in line.split() if w.startswith("reason=")), None)
+    if signed == sealed:
+        return None
+    return f"the kept reply refuses for {signed}, but the sealed record's policy check judged a refusal for {sealed}"
 
 
 def judge_checker_result(check, req_statement, request_sha, response_sha):
@@ -1691,7 +1702,10 @@ def judge_reporter_in(pop, out, book_tool, book_work):
                                            saw if saw in ("verified", "refusal") else None,
                                            adv["within"] if adv else None, adv["policy_digest"] if adv else None)
                 checked = checker_status(extract) if saw == "refusal" else None
-                sealed_ok = checked is None or (checked == "MATCH" and not errs)
+                differs = reason_differs(extract, line) if checked is not None else None
+                if differs:
+                    failures.append(f"{name}: {qname}: {differs}")
+                sealed_ok = checked is None or (checked == "MATCH" and not errs and not differs)
                 failures += [f"{name}: {qname}: {e}" for e in errs]
                 merge(not_checked, [{"what": f"{name}: {qname}: the sealed request and its outcome", "why": n,
                                      "issue": SEAL_ISSUE} for n in notes])

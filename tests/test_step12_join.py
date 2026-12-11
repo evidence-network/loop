@@ -1685,6 +1685,8 @@ class PluginToolsRunTest(Tmp):
         fail, nc = step.judge_reporter_line("checkpoints", line, {}, signed)
         self.assertIsNone(fail)
         self.assertEqual(nc["why"], step.disclosure_pack.JUDGED_ROWS)
+        fail, _ = step.judge_reporter_line("checkpoints", "refusal reason=made_up listed_key=match", {}, signed)
+        self.assertIn("lists it as stranger-safe", fail)  # no row explains a reason the profile does not have
         fail, _ = step.judge_reporter_line("checkpoints", line, {},
                                            step.signed_terms(doc, json.dumps({"policy": member}).encode()))
         self.assertIn("lists it as stranger-safe", fail)

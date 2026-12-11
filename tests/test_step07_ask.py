@@ -354,7 +354,7 @@ def seal_records(ledger, peer, asked, outcome):
         reply = "e" * 64
         found = {"finding": "policy_mismatch", "policy_digest": retained or ALICE["lcap"]["policy_digest"],
                  "request_digest": digest, "refusal_digest": reply}
-        status = {"checker_match": "MATCH", "checker_not_checked": "NOT_CHECKED",
+        status = {"checker_match": "MATCH", "checker_other_reason_match": "MATCH", "checker_not_checked": "NOT_CHECKED",
                   "checker_nothing_held": "NOT_CHECKED"}.get(outcome, "MISMATCH")
         check = {"status": status, "why": "no commitment was held when the request was made"
                  if outcome == "checker_nothing_held" else "w"}
@@ -366,7 +366,9 @@ def seal_records(ledger, peer, asked, outcome):
         lines.append(ask_record(f"{n + 1:064x}", {
             "record_type": "evidence_response", "epistemic_type": "observed_event", "links": cites,
             "statement": {"outcome": "refusal", "request_digest": digest, "response_digest": reply,
-                          "verification": {"state": "refusal", "reason": "policy_declined", "policy_check": check}},
+                          "verification": {"state": "refusal", "policy_check": check,
+                                           "reason": "request_malformed" if outcome == "checker_other_reason_match"
+                                           else "policy_declined"}},
             "committed_at": iso(at)}))
     elif outcome.startswith("refusal_") and outcome != "refusal_for_artifact":  # the plugin's policy_check: {status, why, policy_digest} (peer_commitments.rs)
         digest_pinned = ALICE["lcap"]["policy_digest"]
@@ -1040,6 +1042,11 @@ class ReporterBackendTest(Tmp):
     def test_the_checkers_match_is_read_clean(self):
         r = self.refusal_run("checker_match")
         self.assertNotEqual(r["result"], "FAIL", r["detail"])
+
+    def test_a_sealed_check_of_another_reason_than_the_signed_refusal_is_a_fail(self):
+        r = self.refusal_run("checker_other_reason_match")
+        self.assertEqual(r["result"], "FAIL", r["detail"])
+        self.assertIn("judged a refusal for request_malformed", r["detail"])
 
     def test_a_finding_digest_that_is_not_this_asks_is_a_fail(self):
         for what in ("policy", "request", "refusal"):

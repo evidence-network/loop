@@ -98,19 +98,23 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(sharing(VALID["person default"]),
                          {"adjudications": "deliver_to_subjects", "exchange_corroboration": False,
                           "history_segments": "counterparties", "share_deal_half": "counterparty",
-                          "stranger_safe": STRANGER})  # standard_history/5 is not the view's Service History
+                          "stranger_safe": STRANGER})  # standard_history/5 has no true line in the view
 
     def test_each_setting_comes_from_its_tier(self):
         member = json.loads(json.dumps(VALID["node default"]))
         tiers = member["tiers"]
         tiers["counterparty"]["answers"] = []
-        tiers["identified"]["answers"] = [disclosure_pack.EXCHANGE_CORROBORATION]
-        self.assertEqual(sharing(member), {"adjudications": "off", "exchange_corroboration": True,
+        tiers["identified"]["answers"] = []
+        self.assertEqual(sharing(member), {"adjudications": "off", "exchange_corroboration": False,
                                            "history_segments": "off", "standard_history": False,
                                            "stranger_safe": STRANGER})
-        for digest in disclosure_pack.SERVICE_HISTORY:
-            tiers["identified"]["answers"] = [digest]
-            self.assertIs(sharing(member)["standard_history"], True)
+
+    def test_what_only_a_signing_requester_gets_is_not_drawn_as_open_to_anyone(self):
+        out = sharing(VALID["known definition digests"])
+        self.assertNotIn(True, (out.get("standard_history"), out.get("exchange_corroboration")))
+        member = json.loads(json.dumps(VALID["node default"]))
+        member["tiers"]["identified"]["answers"] = [disclosure_pack.EXCHANGE_CORROBORATION]
+        self.assertNotIn("exchange_corroboration", sharing(member))
 
     def test_what_the_tiers_do_not_state_is_left_out(self):
         member = json.loads(json.dumps(VALID["node default"]))

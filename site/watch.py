@@ -245,25 +245,25 @@ SHARES = (("share_standard_history", "standard_history", {"on": True, "off": Fal
 def pack_sharing(member):
     """The View's `sharing` from a disclosure-pack/0 member (profile §7, read backwards), or None when it is refused.
 
-    A setting the tiers do not state alone is left out: `record_at_completion` (a push the holder makes, not an
-    answer), `history_segments` when only some of the three record subjects are listed, and `standard_history` when
-    the identified tier lists a definition digest the build does not know, or `standard_history/5` without a Service
-    History derivation (the view's two lines for it speak of the Service History only)."""
+    A setting the tiers do not state, or that the view has no true words for, is left out. `record_at_completion` is
+    a push the holder makes, not an answer. `history_segments` is left out when only some of the three record
+    subjects are listed. `standard_history` and `exchange_corroboration` are never passed as on: a pack lists them
+    for requesters who sign, and the view's lines say anyone. `standard_history` is passed as off only when the
+    identified tier lists neither it nor a definition digest the build does not know."""
     if disclosure_pack.refusal(member):
         return None
     tiers = member["tiers"]
     identified, counterparty = set(tiers["identified"]["answers"]), set(tiers["counterparty"]["answers"])
     out = {"adjudications": "deliver_to_subjects" if "adjudication" in counterparty else "off",
-           "exchange_corroboration": disclosure_pack.EXCHANGE_CORROBORATION in identified,
            "stranger_safe": disclosure_pack.stranger_answers(member)}
     records = counterparty & {"record", "exchange", "correlation"}
     if len(records) in (0, 3):
         out["history_segments"] = "counterparties" if records else "off"
     if "deal_half" in counterparty:
         out["share_deal_half"] = "counterparty"
-    if identified & set(disclosure_pack.SERVICE_HISTORY):
-        out["standard_history"] = True
-    elif "standard_history/5" not in identified and not any(
+    if disclosure_pack.EXCHANGE_CORROBORATION not in identified:
+        out["exchange_corroboration"] = False
+    if "standard_history/5" not in identified and not any(
             disclosure_pack.HEX64.fullmatch(a) and a != disclosure_pack.EXCHANGE_CORROBORATION for a in identified):
         out["standard_history"] = False
     return out

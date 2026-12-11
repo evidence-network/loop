@@ -1236,7 +1236,7 @@ def judge_reporter_line(stem, line, entry, signed=None, request=None):
                 return None, {"what": f"the {name} probe answer",
                               "why": f"the node refused it for a reason that blames the request ({reason})",
                               "issue": PROBE_ISSUE}
-            if signed and signed.get("judged_rows"):
+            if signed and signed.get("judged_rows") and reason in refusal.WITHHOLDING_REASONS:
                 return None, {"what": f"the refusal of the {name} probe", "why": disclosure_pack.JUDGED_ROWS,
                               "issue": disclosure_pack.ISSUE}
         who = "the node's signed policy" if signed else "the node"
