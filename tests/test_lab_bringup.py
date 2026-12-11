@@ -1717,6 +1717,87 @@ class StageReuseTest(unittest.TestCase):
         self.assertIn(f"export PAY_LIGHTNING_ARCHIVE={d}/pay-lightning.tar.gz", r.stdout)
         self.assertIn(f"export PAY_LIGHTNING_SRC={tmp}/stage/src/pay-lightning-{pay}", r.stdout)
 
+    @unittest.skipUnless(sys.platform == "linux", "stage runs on the Linux lab host (its tool probes are GNU's)")
+    def test_when_only_pay_lightning_moves_stage_builds_it_anew_from_the_runs_snapshot(self):
+        # loop#565: mesh-llm and capsules stay, pay-lightning main moves. The old staged dir is not reused, and the new one's
+        # archive, binary and commit stamp are the new snapshot's. Fake build tools; the sources are local repositories.
+        import json
+        tmp = Path(tempfile.mkdtemp(prefix="stage-cold-"))
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        snap = json.loads(Path(os.environ["LOOP_DEPS"]).read_text())
+        by = {d["name"]: d for d in snap["dependencies"]}
+
+        def commit(repo, files):
+            for name, text in {".gitignore": "target/\ndist/\ncrates/evidence-plugin/target/\n", **files}.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(text)
+                (repo / name).chmod(0o755)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                            check=True, capture_output=True, text=True).stdout.strip()
+            if not (repo / ".git").exists():
+                run("init", "-q")
+                run("config", "uploadpack.allowAnySHA1InWant", "true")
+            run("add", ".")
+            run("commit", "-q", "-m", "c")
+            return run("rev-parse", "HEAD")
+
+        # mesh-llm is a fixed lock row, so no local commit can stand for it: a fake `git` answers its HEAD, and fetch_dep reuses the tree.
+        mesh = by["mesh-llm"]["sha"]
+        mesh_tree = tmp / "stage" / "src" / f"mesh-llm-{mesh}"
+        mesh_tree.mkdir(parents=True)
+        trees = {n: tmp / "remote" / by[n]["repository"] for n in ("capsules", "pay-lightning")}
+        shas = {"capsules": commit(trees["capsules"], {"plugin.toml": 'version = "1.0.0"\n', "web-ui/f": "ui",
+                                                       "scripts/package.sh": "#!/bin/sh\nexit 0\n"}),
+                "pay-lightning": commit(trees["pay-lightning"], {"f": "one"})}
+        real_git = __import__("shutil").which("git")
+        tools = {
+            "git": f"""#!/bin/bash
+if [ "$1 $2" = "-C {mesh_tree}" ]; then [ "$3" != rev-parse ] || echo {mesh}; exit 0; fi
+exec {real_git} "$@"
+""",
+            "just": """#!/bin/bash
+case "$1" in
+  --summary) echo release-build ;;
+  release-build) mkdir -p target/release/native-runtimes && echo '#!/bin/sh' > target/release/mesh-llm && chmod +x target/release/mesh-llm ;;
+  package) mkdir -p dist/pay-lightning && git rev-parse HEAD > dist/pay-lightning/pay-lightning && chmod +x dist/pay-lightning/pay-lightning
+           tar -czf dist/pay-lightning-v1.tar.gz -C dist pay-lightning ;;
+esac
+""",
+            "cargo": "#!/bin/bash\nmkdir -p crates/evidence-plugin/target/release && echo capsules > crates/evidence-plugin/target/release/capsules\n",
+            "pnpm": "#!/bin/sh\nexit 0\n",
+            "ionice": '#!/bin/sh\nshift\nexec "$@"\n',
+            "df": "#!/bin/sh\necho head\necho 'x 1 1 99999999 1% /'\n",
+        }
+        (tmp / "bin").mkdir()
+        for name, text in tools.items():
+            (tmp / "bin" / name).write_text(text)
+            (tmp / "bin" / name).chmod(0o755)
+
+        def stage(label):
+            deps = tmp / f"deps-{label}.json"
+            deps.write_text(json.dumps(dict(snap, dependencies=[dict(x, sha=shas.get(x["name"], x["sha"])) for x in snap["dependencies"]])))
+            r = subprocess.run(["bash", str(LAB), "stage"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               env={**os.environ, "PATH": f"{tmp}/bin:{os.environ['PATH']}", "LAB_DIR": str(tmp / "lab"), "LAB_OPERATOR": "t",
+                                    "LAB_STAGE_DIR": str(tmp / "stage"), "LOOP_DEPS": str(deps), "LOOP_DEPS_BASE": str(tmp / "remote")})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("stage: built and staged", r.stderr)
+            found = [l for l in r.stdout.splitlines() if l.startswith("export MESH_LLM_BIN=")]
+            return Path(found[0].split("=", 1)[1]).parent, deps
+
+        first, _ = stage("one")
+        before = (first / ".asg-lab-rebuild").read_text()
+        shas["pay-lightning"] = commit(trees["pay-lightning"], {"f": "two"})
+        second, deps = stage("two")
+        pay = shas["pay-lightning"]
+        self.assertNotEqual(first, second)
+        self.assertTrue(second.name.endswith("-pl" + pay[:12]), second)
+        self.assertEqual((second / "pay-lightning" / "pay-lightning").read_text().strip(), pay)
+        self.assertEqual((second / "pay-lightning" / "pay-lightning.commit").read_text().strip(), pay)
+        unpacked = subprocess.run(["tar", "-xzOf", str(second / "pay-lightning.tar.gz"), "pay-lightning/pay-lightning"], capture_output=True, text=True)
+        self.assertEqual(unpacked.stdout.strip(), pay)
+        self.assertEqual((second / "deps.json").read_text(), deps.read_text())
+        self.assertEqual((first / ".asg-lab-rebuild").read_text(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -202,15 +202,15 @@ class RollVerbsTest(RemoteBase):
         kit = self.rlab / "roll" / self.KID
         self.assertEqual(stat.S_IMODE(kit.stat().st_mode), 0o700)
         self.assertEqual((kit / "remote.env").read_text(), self.old_env)
-        r = self.wrapper(f"roll-apply {self.KID} /stage/ml-new")
+        r = self.wrapper(f"roll-apply {self.KID} {self.d}")
         self.assertEqual(r.returncode, 0, r.stderr)
         for n in ("lab-2", "lab-4"):
-            self.assertIn("/stage/ml-new/mesh-llm serve", (self.rlab / "run" / f"{n}.sh").read_text())
-            self.assertIn("MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR=/stage/ml-new/native-runtimes", (self.rlab / "run" / f"{n}.sh").read_text())
-            self.assertIn('command = "/stage/ml-new/capsules"', (self.rlab / "nodes" / n / "config.toml").read_text())
+            self.assertIn(f"{self.d}/mesh-llm serve", (self.rlab / "run" / f"{n}.sh").read_text())
+            self.assertIn(f"MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR={self.d}/native-runtimes", (self.rlab / "run" / f"{n}.sh").read_text())
+            self.assertIn(f'command = "{self.d}/capsules"', (self.rlab / "nodes" / n / "config.toml").read_text())
         env = self.env_file.read_text()
-        self.assertIn("MESH_LLM_BIN=/stage/ml-new/mesh-llm", env)
-        self.assertIn("CAPSULES_BIN=/stage/ml-new/capsules", env)
+        self.assertIn(f"MESH_LLM_BIN={self.d}/mesh-llm", env)
+        self.assertIn(f"CAPSULES_BIN={self.d}/capsules", env)
         self.assertIn("LAB_TWINS=1", env)  # every other line stays
         r = self.wrapper(f"roll-restore {self.KID}")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -221,11 +221,12 @@ class RollVerbsTest(RemoteBase):
     def test_roll_apply_points_the_env_files_pay_lightning_at_a_staged_dir_that_has_it(self):
         # loop#565: this host's own `running` and wallet setup read PAY_LIGHTNING_BIN and PAY_LIGHTNING_ARCHIVE from its env file.
         self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
-        r = self.wrapper(f"roll-apply {self.KID} /stage/ml-new")
+        r = self.wrapper(f"roll-apply {self.KID} {self.d}")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("PAY_LIGHTNING_BIN=/stage", self.env_file.read_text())  # no pay-lightning in the staged dir: not touched
+        self.assertNotIn("PAY_LIGHTNING_BIN=", self.env_file.read_text())  # no pay-lightning in the staged dir: not touched
         p = self.tmp / "stage" / "pay"
-        (p / "pay-lightning").mkdir(parents=True)
+        shutil.copytree(self.d, p)
+        (p / "pay-lightning").mkdir()
         (p / "pay-lightning" / "pay-lightning").write_text("x")
         (p / "pay-lightning.tar.gz").write_text("archive")
         r = self.wrapper(f"roll-apply {self.KID} {p}")
@@ -238,6 +239,32 @@ class RollVerbsTest(RemoteBase):
         self.assertEqual(self.env_file.read_text().count("PAY_LIGHTNING_SHA256="), 1)
         self.assertEqual(self.wrapper(f"roll-restore {self.KID}").returncode, 0)
         self.assertEqual(self.env_file.read_text(), self.old_env)
+
+    def test_roll_apply_keeps_the_other_assignment_on_a_line_it_changes(self):
+        # loop#565: a line holding two assignments keeps the one the roll does not move.
+        self.env_file.write_text(self.old_env.replace(f"CAPSULES_BIN={TRUE}\n", f"export CAPSULES_BIN={TRUE} LEXE_PLUGIN=/w/lexe-wallet\n"))
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
+        r = self.wrapper(f"roll-apply {self.KID} {self.d}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"export CAPSULES_BIN={self.d}/capsules LEXE_PLUGIN=/w/lexe-wallet\n", self.env_file.read_text())
+
+    def test_roll_apply_leaves_the_environment_file_when_the_new_one_does_not_prove(self):
+        missing = self.tmp / "stage" / "no-runtime"
+        shutil.copytree(self.d, missing)
+        (missing / "native-runtimes").rmdir()
+        override = f"  MESH_LLM_BIN={TRUE}\n"  # sourced last, it points back at the old build
+        derived = 'LAB_TOOL="$CAPSULES_BIN-tool"\n'
+        self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
+        for extra, d, why in (("", missing, "not readable as staged: MESH_LLM_RUNTIME"),
+                              (override, self.d, "reads another MESH_LLM_BIN"),
+                              (derived, self.d, "would also change LAB_TOOL")):
+            with self.subTest(why):
+                self.env_file.write_text(self.old_env + extra)
+                r = self.wrapper(f"roll-apply {self.KID} {d}")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(why, r.stderr)
+                self.assertEqual(self.env_file.read_text(), self.old_env + extra)
+                self.assertFalse(Path(f"{self.env_file}.roll.tmp").exists())
 
     def test_an_install_that_fails_on_the_second_host_is_put_back_through_the_wrapper(self, held=False):
         # loop#565: the second host's paying node gets the staged pay-lightning inside roll-apply; an installer that changed the
@@ -302,13 +329,13 @@ class RollVerbsTest(RemoteBase):
 
     def test_a_restore_that_cannot_restore_one_node_still_restores_the_other_and_the_environment_file(self):
         self.assertEqual(self.wrapper(f"roll-save {self.KID} {self.d} {self.marker}").returncode, 0)
-        self.assertEqual(self.wrapper(f"roll-apply {self.KID} /stage/ml-new").returncode, 0)
+        self.assertEqual(self.wrapper(f"roll-apply {self.KID} {self.d}").returncode, 0)
         (self.rlab / "roll" / self.KID / "lab-2.sh").unlink()
         r = self.wrapper(f"roll-restore {self.KID}")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("cannot restore lab-2's launcher", r.stderr)
         self.assertEqual(self.env_file.read_text(), self.old_env)
-        self.assertNotIn("/stage/ml-new", (self.rlab / "run" / "lab-4.sh").read_text())  # lab-4 is back on its old build
+        self.assertNotIn(str(self.d), (self.rlab / "run" / "lab-4.sh").read_text())  # lab-4 is back on its old build
 
     def test_roll_save_refuses_a_staged_dir_that_is_missing_or_is_not_the_drivers(self):
         for args, text in ((f"{self.tmp}/stage/none {self.marker}", "missing here or does not match its marker"),

@@ -150,31 +150,84 @@ if not os.path.isfile(os.path.join(part, ".asg-lab-rebuild")):
     fail("the tar has no marker")
 '
 kit_ok() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]]; }
-# roll-apply: the environment file's build variables (and pay-lightning's, when the staged dir has it) point at the staged dir; every other
-# line stays, and the file is replaced atomically.
+# roll-apply: the environment file's build variables (and pay-lightning's, when the staged dir has it) point at the staged dir. Only each
+# assigned value changes (another assignment on the same line stays), and the file is replaced atomically, only after a fresh bash
+# reads every moved variable as set here and every other one as before, and every moved path is readable (loop#565). The payer's
+# scripts/live_env_repoint.py does the same; this wrapper is deployed alone, so it carries its own copy.
 set_build_py='
-import os, re, shlex, sys
+import hashlib, os, re, shlex, subprocess, sys
 path, d = sys.argv[1:]
 want = {"MESH_LLM_BIN": d + "/mesh-llm", "MESH_LLM_RUNTIME": d + "/native-runtimes", "CAPSULES_BIN": d + "/capsules"}
 # A staged dir with the payment plugin (loop#565): roll-apply installed it on the paying nodes here, so `running` and the
 # wallet setup on this host read the same files.
 if os.path.isfile(d + "/pay-lightning/pay-lightning") and os.path.isfile(d + "/pay-lightning.tar.gz"):
-    import hashlib
+    with open(d + "/pay-lightning.tar.gz", "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
     want.update({"PAY_LIGHTNING_BIN": d + "/pay-lightning/pay-lightning", "PAY_LIGHTNING_ARCHIVE": d + "/pay-lightning.tar.gz",
-                 "PAY_LIGHTNING_SHA256": hashlib.sha256(open(d + "/pay-lightning.tar.gz", "rb").read()).hexdigest()})
+                 "PAY_LIGHTNING_SHA256": digest})
+def die(why):
+    sys.stderr.write("loop-lab-remote: roll-apply: " + why + "; the environment file is unchanged\n")
+    sys.exit(1)
+bad = []
+for k, v in want.items():
+    if k == "PAY_LIGHTNING_SHA256":
+        continue
+    if k == "MESH_LLM_RUNTIME":
+        ok = os.path.isdir(v) and os.access(v, os.R_OK | os.X_OK)
+    else:
+        ok = os.path.isfile(v) and os.access(v, os.R_OK)
+    if not ok:
+        bad.append(k)
+if bad:
+    die("not readable as staged: " + ", ".join(bad))
+word = r"(?:\x27[^\x27]*\x27|\x22(?:\\.|[^\x22\\])*\x22|\\.|[^\s;\x27\x22\\])*"
+head_re = re.compile(r"(export\s+)?(?=[A-Za-z_][A-Za-z0-9_]*=)")
+assign_re = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=" + word + r"(\s*)")
 lines, seen = open(path).read().split("\n"), set()
-for i, l in enumerate(lines):
-    m = re.match(r"^(export\s+)?([A-Z_][A-Z0-9_]*)=", l)
-    if m and m.group(2) in want:
-        lines[i] = (m.group(1) or "") + m.group(2) + "=" + shlex.quote(want[m.group(2)]); seen.add(m.group(2))
+for i, line in enumerate(lines):
+    head = head_re.match(line)
+    if not head:
+        continue
+    out, pos = [head.group(0)], head.end()
+    while True:
+        m = assign_re.match(line, pos)
+        if not m:
+            break
+        name = m.group(1)
+        if name in want:
+            out.append(name + "=" + shlex.quote(want[name]) + m.group(2))
+            seen.add(name)
+        else:
+            out.append(m.group(0))
+        pos = m.end()
+        if not m.group(2):
+            break
+    lines[i] = "".join(out) + line[pos:]
 text = "\n".join(lines)
 for k in want:
     if k not in seen:
         text = text.rstrip("\n") + "\n" + k + "=" + shlex.quote(want[k]) + "\n"
 mode = os.stat(path).st_mode & 0o777
 tmp = path + ".roll.tmp"
-open(tmp, "w").write(text)
-os.chmod(tmp, mode)
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    os.fchmod(f.fileno(), mode)
+    f.write(text)
+def sourced(p):
+    clean = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LOGNAME") if k in os.environ}
+    script = "set -a; . " + shlex.quote(os.path.abspath(p)) + " > /dev/null 2>&1 || exit 1; env -0"
+    r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, env=clean)
+    if r.returncode != 0:
+        os.unlink(tmp)
+        die("the environment file could not be sourced")
+    pairs = (e.split("=", 1) for e in r.stdout.decode("utf-8", "replace").split("\0") if "=" in e)
+    return {k: v for k, v in pairs if k not in ("_", "SHLVL", "PWD", "OLDPWD")}
+before, after = sourced(path), sourced(tmp)
+wrong = [k for k, v in want.items() if after.get(k) != v]
+lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))
+if wrong or lost:
+    os.unlink(tmp)
+    die("sourcing the new file reads another " + ", ".join(wrong) if wrong else "the new file would also change " + ", ".join(lost))
 os.replace(tmp, path)
 '
 node_ok() { [[ ${1:-} =~ ^lab-[1-4]$ ]] && [[ " $LAB_ONLY " == *" $1 "* ]]; }

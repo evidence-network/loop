@@ -115,6 +115,10 @@ The daily run does this itself (loop#543): when `lab.sh check` finds drift, `scr
 the roll's env step, since `asg-live-env` is a laptop tool and refuses while the run holds the lab), then `check` again. It needs `LAB_STAGE_DIR` in the lab env file; a
 lab with no drift is not rolled, and a failed step stops the run naming it with the lab on its previous build.
 
+Both env steps (`scripts/live_env_repoint.py` for the live env file, `loop-lab-remote`'s `roll-apply` for the second host's) change only the values the roll moves, so a line
+that also assigns something else keeps it. The new file takes the old one's place only after a fresh shell reads every moved value as set and every other variable as before,
+and every moved path is readable; otherwise the old file stays and the step fails (loop#565).
+
 Any failure after the first change rolls every node back to the kit's files and recorded policies and exits non-zero, naming the step. Exit 0: rolled. 2: refused
 before anything changed (nothing to undo). 1: failed and rolled back, every node runs its old build with its old policy. 3: the rollback itself failed, or `repoint`
 had already replaced the live env file (it prints its own `rollback: mv ...` line, kept in the kit's `repoint.out`; the lab cannot reach that file to restore it):
