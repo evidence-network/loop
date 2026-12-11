@@ -934,6 +934,11 @@ class Step08Live04Test(unittest.TestCase):
 
     def test_an_unupgraded_live_bundle_is_not_reproduced_not_failed(self):
         # A live 04 or 07 finding from before its re-derivable proof shape (live-2's 04, live-5's 07, as found).
+        for tool in ALL[-2:]:  # 07's judge makes a scratch book with these before it reads the shape
+            if not tool.is_file():
+                if os.environ.get("LOOP_REQUIRE_TOOLS") == "1":
+                    raise RuntimeError(f"LOOP_REQUIRE_TOOLS=1: {tool} is not installed; run steps/12-join.setup.sh")
+                self.skipTest(f"SKIPPED LOUDLY: {tool} is not installed; run steps/12-join.setup.sh")
         run = Path(self.tmp.name) / "old"
         shutil.copytree(LIVE2 / "04-admit", run / "04-admit")
         shutil.copytree(LIVE5 / "07-ask", run / "07-ask")
