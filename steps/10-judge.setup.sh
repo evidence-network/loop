@@ -52,7 +52,9 @@ rm -rf "$dest"; mv "$dest.tmp" "$dest"
 # evaluator ever needs one, the load below fails naming the module.
 python3 -m venv "$dest/venv" || { echo "10-judge.setup: cannot make the venv $dest/venv (python3 -m venv)" >&2; exit 1; }
 sed -E 's/(^|[[:space:]])#.*$//' "$dest/requirements.txt" | grep -Ev '@|://' > "$dest/requirements.install.txt" || true
-"$dest/venv/bin/python" -m pip install -q --disable-pip-version-check -r "$dest/requirements.install.txt" >&2 \
+# Into this venv and nowhere else: no pip setting of the host (PIP_TARGET, a pip.conf) may send the install somewhere else.
+env -u PIP_TARGET -u PIP_PREFIX -u PIP_ROOT -u PIP_USER -u PIP_PYTHON PIP_CONFIG_FILE=/dev/null \
+  "$dest/venv/bin/python" -I -m pip install -q --disable-pip-version-check --require-virtualenv -r "$dest/requirements.install.txt" >&2 \
   || { echo "10-judge.setup: cannot install the pack's requirements ($repo $ref requirements.txt)" >&2; exit 1; }
 prove
 touch "$ready"

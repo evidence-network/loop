@@ -1135,8 +1135,16 @@ class SetupTest(unittest.TestCase):
         host = self.tmp / "host" / "loopfake_dep"
         host.mkdir(parents=True)
         (host / "__init__.py").write_text("WHERE = 'host'\n")
-        r = self.setup_step(snapshot, PYTHONPATH=str(host.parent))
+        # Nor does a pip setting of the host send the install elsewhere.
+        elsewhere = self.tmp / "elsewhere"
+        r = self.setup_step(snapshot, PYTHONPATH=str(host.parent), PIP_TARGET=str(elsewhere))
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(elsewhere.exists())
+        # Run with the venv's Python by hand, without -I, the step still starts over isolated.
+        by_hand = subprocess.run([str(self.pack / "venv" / "bin" / "python"), str(self.root / "steps" / "10-judge"), "--check-evaluator"],
+                                 env={**os.environ, "LOOP_DEPS": str(snapshot), "LOOP_TOOLS": str(self.tmp / "tools"),
+                                      "PYTHONPATH": str(host.parent)}, capture_output=True, text=True, timeout=120)
+        self.assertEqual(by_hand.returncode, 0, by_hand.stderr)
         self.assertIn("the pinned pack's evaluator loads", r.stderr)
         listed = {ln.split(None, 1)[1] for ln in (self.pack / ".blobs").read_text().splitlines()}
         self.assertTrue({"scripts/evaluators/inference_deals.py", "scripts/evaluators/beside.py", "scripts/pkg/part.py",
@@ -1145,6 +1153,11 @@ class SetupTest(unittest.TestCase):
         r = self.setup_step(snapshot)  # again: kept, and proved again
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("already in", r.stderr)
+        (self.pack / "scripts" / "evaluators" / "planted.py").write_text("X = 1\n")  # a file the commit does not have
+        r = self.setup_step(snapshot)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("scripts/evaluators/planted.py", r.stderr)
+        (self.pack / "scripts" / "evaluators" / "planted.py").unlink()
         (self.pack / "scripts" / "pkg" / "data.json").write_text("[]")  # a data file changed after the fetch
         r = self.setup_step(snapshot)
         self.assertEqual(r.returncode, 1, r.stderr)

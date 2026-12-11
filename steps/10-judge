@@ -370,6 +370,17 @@ class _PackFinder:
         exec(compile(self.source[f], module.__file__, "exec"), module.__dict__)
 
 
+def unlisted(where, blobs):
+    """The files under the fetched scripts/ that the commit did not have. The pack puts its directories on sys.path, so
+    Python's own import could take one of them, unverified. Compiled caches are never read here (the source is served)."""
+    found = []
+    for top, dirs, files in os.walk(where / "scripts"):
+        links = [d for d in dirs if os.path.islink(os.path.join(top, d))]
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        found += [os.path.relpath(os.path.join(top, n), where).replace(os.sep, "/") for n in files + links]
+    return sorted(set(found) - set(blobs))
+
+
 def load_evaluator():
     """The pack's own evaluator module (scripts/evaluators/inference_deals.py at the inference-deals commit the run resolved),
     every file of the pack's scripts/ held to its git blob id in that commit, or raise NotChecked."""
@@ -379,6 +390,10 @@ def load_evaluator():
     if EVALUATOR not in blobs:
         raise NotChecked("the pinned pack's own evaluator", f"{repo} {ref} {EVALUATOR} is not fetched into {where}; "
                          "steps/10-judge.setup.sh fetches it", GAP_ISSUE)
+    extra = unlisted(where, blobs)
+    if extra:
+        raise NotChecked("the pinned pack's own evaluator", f"{where} holds {', '.join(extra[:3])}, which {repo} {ref} does not",
+                         GAP_ISSUE)
     source = {}
     for f, blob in blobs.items():
         try:
@@ -852,7 +867,7 @@ def enter_pack_venv():
     except (RuntimeError, OSError, ValueError, KeyError):
         return
     python = venv / "bin" / "python"
-    if python.is_file() and Path(sys.prefix).resolve() != venv.resolve():
+    if python.is_file() and (Path(sys.prefix).resolve() != venv.resolve() or not sys.flags.isolated):
         os.execv(str(python), [str(python), "-I", "-B", str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
