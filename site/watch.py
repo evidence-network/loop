@@ -343,9 +343,17 @@ def history_input(node_id, stream, answer, policy_doc, built_at, no_policy="nopo
     share = sharing(policy_doc)
     if share is None:
         return None, "policy"
+    # The vendored view needs `sharing` on this page, and with any it says anyone gets the checkpoint summaries: so a
+    # page is drawn only for a policy that offers strangers checkpoints (loop#601).
     member = policy_doc.get("policy")
-    if disclosure_pack.is_pack(member) and "checkpoints" not in disclosure_pack.stranger_answers(member):
-        # The vendored view needs `sharing` on this page, and with any it says anyone gets the checkpoint summaries.
+    if disclosure_pack.is_pack(member):
+        if "checkpoints" not in disclosure_pack.stranger_answers(member):
+            return None, "pack"
+    elif "stranger_safe" not in member:
+        return None, "unsaid"
+    elif "stranger_safe" not in share:  # sharing() could not read it
+        return None, "policy"
+    elif "checkpoints" not in share["stranger_safe"]:
         return None, "pack"
     rows, readable = [], True
     for statement, payload in hc.card_statements(answer):
@@ -387,7 +395,7 @@ def history_pages(node_id, commitment, policy_doc, no_policy="nopolicy"):
     `history_cards` lists them: the page path and input when it can be drawn, else why it cannot ("stream": the card
     names no stream, "issued_at": the commitment has no issue time, "policy": its advertised policy is not a
     disclosure-policy/0, "pack": its policy gives strangers no checkpoint summaries, which the vendored view cannot
-    say, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
+    say, "unsaid": its policy does not say whether it does, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
     entries, one = staples(commitment)
     taken, out = set(), []
     for i, c in enumerate(entries):

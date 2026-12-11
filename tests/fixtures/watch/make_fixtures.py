@@ -240,7 +240,7 @@ def goose():
         "history_cards": [staple("goose/node", "goose", card("goose/node", started="2026-11-03", cuts=cuts))]})
     # A Goose node advertises a deal half and what a stranger may ask, the two sharing settings it advertises.
     dump(g / "policy.json", {"profile": "disclosure-policy/0", "key_id": "5" * 64,
-                             "policy": {"share_deal_half": "counterparty", "stranger_safe": ["history_card/1"]}})
+                             "policy": {"share_deal_half": "counterparty", "stranger_safe": ["checkpoints", "history_card/1"]}})
 
 
 CONTROLLER = "c" * 64

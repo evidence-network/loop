@@ -864,7 +864,7 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(watch.advertised_policy(c, FIX), (None, "nopolicy"))
 
     def test_597_the_panel_has_words_for_each_reason(self):
-        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "pack"):
+        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "pack", "unsaid"):
             self.assertRegex(self.js, rf"\b{why}: \"")
 
     def test_597_a_card_whose_policy_cannot_be_used_says_why(self):
@@ -998,7 +998,7 @@ class WatchTest(unittest.TestCase):
         # What a policy says is passed on, and only that: a Goose node's says only its deal half and stranger-safe list; a value the view does not
         # know is left out rather than drawn as the nearest line.
         pick = lambda p: watch.sharing({"profile": "disclosure-policy/0", "policy": p})  # noqa: E731
-        self.assertEqual(pick(policy["policy"]), {"share_deal_half": "counterparty", "stranger_safe": ["history_card/1"]})
+        self.assertEqual(pick(policy["policy"]), {"share_deal_half": "counterparty", "stranger_safe": ["checkpoints", "history_card/1"]})
         self.assertEqual(pick({"stranger_safe": ["", "x"], "share_deal_half": "everyone"}), {})
         self.assertEqual(pick({"stranger_safe": ["\U0001F600" * 41]}), {})  # 82 UTF-16 units: the view would refuse it
         self.assertEqual(pick({"stranger_safe": ["\U0001F600" * 40]}), {"stranger_safe": ["\U0001F600" * 40]})  # not drawn as the nearest
@@ -1024,6 +1024,31 @@ class WatchTest(unittest.TestCase):
                          [(None, None, "pack")])
         self.assertIn("pack: \"its policy gives strangers no checkpoint summaries, which this page can't show yet\"",
                       (ROOT / "site" / "watch.js").read_text())
+
+    def test_601_a_page_only_when_the_settings_policy_offers_strangers_checkpoints(self):
+        g = FIX / "goose"
+        commitment = json.loads((g / "commitment.json").read_text())
+        why = lambda p: [(page is not None, why) for _, page, _, why in watch.history_pages(  # noqa: E731
+            "5" * 64, commitment, {"profile": "disclosure-policy/0", "policy": p})]
+        self.assertEqual(why({"stranger_safe": ["history_card/2", "checkpoints"]}), [(True, None)])
+        for refused in (["history_card/2"], ["history_card/2", "checkpoint_range"], []):
+            self.assertEqual(why({"stranger_safe": refused}), [(False, "pack")], refused)
+        self.assertEqual(why({"share_deal_half": "counterparty"}), [(False, "unsaid")])
+        for unreadable in ("checkpoints", ["checkpoints", 7], None):
+            self.assertEqual(why({"stranger_safe": unreadable}), [(False, "policy")], unreadable)
+        self.assertIn('unsaid: "its policy does not say whether strangers get checkpoint summaries"', self.js)
+
+    def test_601_the_built_site_has_no_page_for_a_node_whose_policy_does_not_offer_checkpoints(self):
+        by_id, by_key = watch.listing(ROOT / "nodes")
+        held = watch.commitments(ROOT / "lab" / "runs", ROOT / "nodes", by_id, by_key, lambda p: Path(p).name)
+        offered = []
+        for nid_, (_, c, folder) in held.items():
+            policy, _ = watch.advertised_policy(c, folder)
+            offers = "checkpoints" in policy["policy"].get("stranger_safe", [])
+            for _, page, doc, why in watch.history_pages(nid_, c, policy):
+                self.assertEqual((page is not None, why), (offers, None if offers else "pack"), nid_[:12])
+            offered.append(offers)
+        self.assertIn(False, offered)  # main publishes such policies today
 
     def test_p_a_card_whose_checkpoints_cannot_be_read_is_unreadable(self):
         g = FIX / "goose"
