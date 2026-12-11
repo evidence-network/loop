@@ -941,6 +941,20 @@ class WatchTest(unittest.TestCase):
         nameless["history_cards"][0]["bytes"] = ""  # and no card to name one
         self.assertEqual(why(nameless, policy), [(None, "stream")])
 
+    def test_p_a_pack_without_checkpoint_summaries_for_strangers_has_no_page(self):
+        g = FIX / "goose"
+        commitment = json.loads((g / "commitment.json").read_text())
+        member = json.loads((ROOT / "join-default-pack.json").read_text())
+        policy = {"profile": "disclosure-policy/0", "policy": member}
+        (_, page, doc, _), = watch.history_pages("5" * 64, commitment, policy)
+        self.assertIsNotNone(page)
+        self.assertIn("checkpoints", doc["sharing"]["stranger_safe"])
+        member["tiers"]["stranger"]["answers"] = ["history_card/1"]  # what `capsulectl commitment publish` writes
+        self.assertEqual([(page, doc, why) for _, page, doc, why in watch.history_pages("5" * 64, commitment, policy)],
+                         [(None, None, "pack")])
+        self.assertIn("pack: \"its policy gives strangers no checkpoint summaries, which this page can't show yet\"",
+                      (ROOT / "site" / "watch.js").read_text())
+
     def test_p_a_card_whose_checkpoints_cannot_be_read_is_unreadable(self):
         g = FIX / "goose"
         commitment, policy = json.loads((g / "commitment.json").read_text()), json.loads((g / "policy.json").read_text())

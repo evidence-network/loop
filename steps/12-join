@@ -181,6 +181,10 @@ ASSERTS = ("one command on the pinned release keeps a controller binding for the
            "advertised policy" + STAPLE_ASSERT)
 PINNED = ["capsulectl", "capsulectl-book", "aac-go", "capsule-cli"]
 PROBES = ("checkpoints", "history_card")
+# The share policy join.sh writes when given no --policy, and the member it signs for it.
+DEFAULT_SHARE_POLICY = {"adjudications": "deliver_to_subjects", "history_segments": "counterparties",
+                        "record_at_completion": "counterparty"}
+DEFAULT_PACK = ROOT / "join-default-pack.json"
 PROOF = ["controller.json", "binding.json", "policy.json", "book.json", "commitment.json", "disclosure-policy.json",
          "doctor.json", "join.json"]
 DOCTOR_PROBES = ("probe_checkpoints", "probe_history_card")
@@ -466,6 +470,20 @@ def check_binding_record(node_dir, at, not_checked=None, lines=None):
     return [] if state in ("ok", "open") else [f"the controller binding does not hold: {state}: {detail}"]
 
 
+def stands_for(member, runtime):
+    """Whether the `policy` member join.sh signed stands for the policy the node answers under: the same object (a
+    --policy, signed as it is), or, when the node answers under join.sh's default share policy, the committed
+    disclosure-pack/0 member for it. A pack is never what a node answers under: `book respond` cannot read one."""
+    if disclosure_pack.is_pack(runtime):
+        return False
+    if member == runtime:
+        return True
+    if runtime != DEFAULT_SHARE_POLICY or disclosure_pack.refusal(member):
+        return False
+    # As JSON text: Python reads 1 and true as equal.
+    return json.dumps(member, sort_keys=True) == json.dumps(load(DEFAULT_PACK), sort_keys=True)
+
+
 def check_policy_match(node_dir, adv):
     """The answers match the advertised policy. Returns a list of what did not."""
     node_dir = Path(node_dir)
@@ -475,7 +493,7 @@ def check_policy_match(node_dir, adv):
         signed = load(published) if sha256(published) == adv["policy_digest"] else None
     except (OSError, ValueError):
         signed = None
-    if signed is None or signed.get("policy") != load(node_dir / "policy.json"):
+    if signed is None or not stands_for(signed.get("policy"), load(node_dir / "policy.json")):
         errs.append("the node answers under a policy that is not the one it advertises")
     for probe in PROBES:
         req = load(node_dir / "probe" / f"{probe}.request.json")

@@ -24,7 +24,7 @@
     },
     {
       "state": "unshared",
-      "what": "a stranger receives checkpoints and history_card/1 only; history segments go to counterparties, adjudications to their subjects"
+      "what": "a stranger receives checkpoints, checkpoint_range, history_card/1 and history_card/2 only; history segments go to counterparties; adjudications go to their subjects"
     }
   ]
 }

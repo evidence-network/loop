@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -194,6 +195,168 @@ class StapleSignatureTest(Tmp):
         self.assertEqual([n["what"] for n in nc], ["alice: the stapled history_card/2 signature verifies"])
 
 
+class JoinedNodeAnswersItsPackTest(Tmp):
+    """The other side of the default pack: a node join.sh made is asked everything the member lists."""
+
+    @needs_capsulectl
+    def test_a_joined_node_answers_every_entry_its_member_lists(self):
+        root = Path(self.tmp.name)
+        for key in ("node", "controller"):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(root / f"{key}.pem")],
+                           check=True, capture_output=True)
+        env = dict(os.environ, CAPSULECTL=str(CAPSULECTL), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent),
+                   XDG_CONFIG_HOME=str(root / "home" / "config"))
+        joined = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", "node", "--node-key", str(root / "node.pem"),
+                                 "--controller-key", str(root / "controller.pem"), "--out", str(root / "out"),
+                                 "--home", str(root / "home")], capture_output=True, text=True, env=env)
+        self.assertEqual(joined.returncode, 0, joined.stderr)
+        book = json.loads((root / "out" / "book.json").read_text())["book_id"]
+
+        def cap(*args):
+            return subprocess.run([str(CAPSULECTL), *args], capture_output=True, text=True, env=env)
+
+        def ask(requester, **request):
+            """(the reply, what the responder wrote on stderr) for one request to the node."""
+            for f in ("in.json", "request.json", "answer.json"):
+                (root / f).unlink(missing_ok=True)
+            (root / "in.json").write_text(json.dumps({**request, "coverage": {"min_freshness": 1}}))
+            r = cap("book", "request", "--profile", "node-stranger", "--request", str(root / "in.json"),
+                    "--responder", book, "--output", str(root / "request.json"))
+            if r.returncode:
+                return None, r.stderr
+            r = cap("book", "respond", "--profile", "node", "--policy", str(root / "out" / "policy.json"),
+                    "--request", str(root / "request.json"), "--output", str(root / "answer.json"),
+                    *(["--requester", requester] if requester else []))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads((root / "answer.json").read_text()), r.stderr
+
+        # A record naming "peer" makes peer a counterparty: the node's Close of yesterday with it.
+        closed = cap("book", "close", "--profile", "node", "--counterparty", "peer", "--period", "day")
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        record = json.loads(closed.stdout)["record_id"]
+        self.assertEqual(cap("cll", "checkpoint", "create", "--profile", "node").returncode, 0)
+
+        stranger = {"checkpoints": {"subject": {"checkpoints": None}},
+                    "checkpoint_range": {"subject": {"checkpoint_range": [0, 0]}},
+                    "history_card/1": {"subject": {"checkpoints": None}, "derivation": "history_card/1"},
+                    "history_card/2": {"subject": {"checkpoints": None}, "derivation": "history_card/2"}}
+        tiers = json.loads(step.DEFAULT_PACK.read_text())["tiers"]
+        self.assertEqual(sorted(tiers["stranger"]["answers"]), sorted(stranger))
+        self.assertEqual((tiers["identified"]["answers"], tiers["under_contract"]["answers"]), ([], []))
+        self.assertEqual(tiers["counterparty"]["answers"],
+                         ["record", "exchange", "correlation", "deal_half", "adjudication"])
+        for name, request in stranger.items():
+            reply, said = ask(None, **request)
+            self.assertIn("artifact", reply, f"{name}: {said}")
+        reply, said = ask("peer", subject={"record": record})
+        self.assertIn("artifact", reply, said)
+        for form in ("exchange", "correlation"):
+            # This book holds no record that cites a half or carries an exchange id, so the check goes as far as
+            # who may ask: peer gets past that and finds nothing, anyone else who signs is turned away.
+            _, said = ask("peer", subject={form: record})
+            self.assertIn("the gate decided no_such_subject", said, form)
+            _, said = ask("someone", subject={form: record})
+            self.assertIn("the gate decided not_authorized", said, form)
+        for sent in ("deal_half", "adjudication"):
+            # What the node sends a counterparty, not a question: no request can name it, so none is refused.
+            reply, said = ask("peer", subject={"exchange": record}, derivation=sent)
+            self.assertIsNone(reply, sent)
+            self.assertIn("neither a registered token form nor a definition digest", said)
+        reply, _ = ask("someone", subject={"full_history": None}, derivation="standard_history/5")
+        self.assertEqual(reply["reason"], "derivation_unsupported",
+                         "the node answers standard_history/5 now (evidencebook#1558): list it in join-default-pack.json")
+
+
+class JoinSaysWhatItSharesTest(Tmp):
+    """join.json's `unshared` line follows the policy in force (loop#598)."""
+
+    STRANGER = "a stranger receives checkpoints, checkpoint_range, history_card/1 and history_card/2 only"
+
+    def unshared(self, policy):
+        root = Path(self.tmp.name) / str(len(os.listdir(self.tmp.name)))
+        root.mkdir()
+        for key in ("node", "controller"):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(root / f"{key}.pem")],
+                           check=True, capture_output=True)
+        extra = []
+        if policy is not None:
+            (root / "policy.json").write_text(json.dumps(policy))
+            extra = ["--policy", str(root / "policy.json")]
+        env = dict(os.environ, CAPSULECTL=str(CAPSULECTL), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent))
+        r = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", "node", "--node-key", str(root / "node.pem"),
+                            "--controller-key", str(root / "controller.pem"), "--out", str(root / "out"),
+                            "--home", str(root / "home"), *extra], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        status = json.loads((root / "out" / "join.json").read_text())["status"]
+        return next(x["what"] for x in status if x["state"] == "unshared")
+
+    @needs_capsulectl
+    def test_the_default_policy(self):
+        self.assertEqual(self.unshared(None), f"{self.STRANGER}; history segments go to counterparties; "
+                         "adjudications go to their subjects")
+
+    NOT_LISTED = "the signed policy does not list what a stranger receives"
+
+    @needs_capsulectl
+    def test_a_policy_that_turns_everything_off(self):
+        self.assertEqual(
+            self.unshared({"history_segments": "off", "adjudications": "off", "record_at_completion": "off"}),
+            f"{self.NOT_LISTED}; history segments go to no one; adjudications go to no one; "
+            "off: adjudications, history_segments, record_at_completion")
+
+    @needs_capsulectl
+    def test_keys_are_read_as_capsulectl_reads_them_whatever_their_case(self):
+        self.assertEqual(self.unshared({"HISTORY_SEGMENTS": "off", "ADJUDICATIONS": "off"}),
+                         f"{self.NOT_LISTED}; history segments go to no one; adjudications go to no one; "
+                         "off: adjudications, history_segments")
+
+    @needs_capsulectl
+    def test_a_policy_that_names_one_setting_keeps_the_other_defaults(self):
+        self.assertEqual(self.unshared({"history_segments": "off"}),
+                         f"{self.NOT_LISTED}; history segments go to no one; adjudications go to their subjects; "
+                         "off: history_segments")
+
+    def line_for(self, detail):
+        """The line join.sh's last script writes for the default pack when doctor's `sharing` finding says `detail`
+        (None: doctor.json has no such finding)."""
+        script = (ROOT / "join.sh").read_text().split("# --- What this join is", 1)[1].split("<<'EOF'\n", 1)[1]
+        script = script.split("\nEOF\n", 1)[0]
+        out = Path(self.tmp.name) / str(len(os.listdir(self.tmp.name)))
+        shutil.copytree(FIX / "joined" / "alice", out)
+        (out / "disclosure-policy.json").write_text(json.dumps({"policy": json.loads(step.DEFAULT_PACK.read_text())}))
+        doctor = json.loads((out / "doctor.json").read_text())
+        findings = [f for f in doctor["findings"] if f["check"] != "sharing"]
+        if detail is not None:
+            findings.append({"check": "sharing", "state": "on", "detail": detail})
+        (out / "doctor.json").write_text(json.dumps({**doctor, "findings": findings}))
+        subprocess.run([sys.executable, "-", str(out), "v", "v"], input=script, text=True, check=True)
+        status = json.loads((out / "join.json").read_text())["status"]
+        return next(x["what"] for x in status if x["state"] == "unshared")
+
+    def test_a_doctor_that_does_not_say_is_not_replaced_by_a_default(self):
+        unread = f"{self.STRANGER}; what else is shared was not read: capsulectl book doctor did not say"
+        three = "record_at_completion=counterparty, history_segments=counterparties, adjudications=deliver_to_subjects"
+        for detail in (None, "", "record_at_completion=counterparty, history_segments=everyone, adjudications=off",
+                       "record_at_completion=off, history_segments=off",  # one missing
+                       "history_segments=off, record_at_completion=off, adjudications=off",  # reordered
+                       "record_at_completion=off, history_segments=off, history_segments=off, adjudications=off",
+                       f"{three}, history_segments=off",  # repeated after the three
+                       f"{three}, witness=w, adjudications=off",  # a witness's text that reads as a setting
+                       f"note: {three}"):
+            self.assertEqual(self.line_for(detail), unread, detail)
+
+    def test_only_the_three_settings_doctor_begins_with_are_read(self):
+        self.assertEqual(
+            self.line_for("record_at_completion=counterparty, history_segments=counterparties, "
+                          "adjudications=deliver_to_subjects, witness=w.example"),
+            f"{self.STRANGER}; history segments go to counterparties; adjudications go to their subjects")
+        # What a newer doctor appends for `peers`.
+        self.assertIn(
+            "history segments go to any peer that signs its request (capsulectl v0.1.11",
+            self.line_for("record_at_completion=off, history_segments=peers, adjudications=off; "
+                          "history_segments=peers was narrowed to counterparties: record bodies go only to them"))
+
+
 class DoctorBackendTest(Tmp):
     @needs_capsulectl
     def test_rehearsal_population_joins_and_passes_with_revocation_on_the_runs_snapshot(self):
@@ -207,6 +370,8 @@ class DoctorBackendTest(Tmp):
         self.assertIn("revocation PASS: no statement applies in the list evidence-network/loop step 12", r["detail"])
         self.assertEqual(set(r["pinned"]), {"capsulectl", "capsulectl-book", "aac-go", "capsule-cli"})
         for node in ("alice", "bob"):
+            signed = json.loads((self.out / node / "disclosure-policy.json").read_text())
+            self.assertEqual(signed["policy"], json.loads(step.DEFAULT_PACK.read_text()))
             doctor = {f["check"]: f["state"] for f in
                       json.loads((self.out / node / "doctor.json").read_text())["findings"]}
             self.assertEqual((doctor["probe_checkpoints"], doctor["probe_history_card"]), ("match", "match"))
@@ -360,6 +525,52 @@ class DoctorBackendTest(Tmp):
         self.assertEqual(errs, ["the node answers under a policy that is not the one it advertises"])
         self.assertEqual(self.conclude(errs, [], step.PROOF)["result"], "FAIL")
         self.assertEqual(finding.check(self.out.parent), [])
+
+    def advertise(self, node, member):
+        """`node` with `member` as its signed policy's `policy`, and what it then advertises."""
+        path = node / "disclosure-policy.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "policy": member}))
+        return {**step.advertised(node), "policy_digest": step.sha256(path)}
+
+    def test_the_default_pack_stands_for_the_default_share_policy_and_nothing_else(self):
+        node = self.joined()
+        (node / "policy.json").write_text(json.dumps(step.DEFAULT_SHARE_POLICY))
+        pack = json.loads(step.DEFAULT_PACK.read_text())
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [])
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, step.DEFAULT_SHARE_POLICY)), [])
+        wrong = "the node answers under a policy that is not the one it advertises"
+        widened = json.loads(step.DEFAULT_PACK.read_text())
+        widened["tiers"]["identified"]["answers"].append("record")
+        one_for_true = json.loads(step.DEFAULT_PACK.read_text())
+        one_for_true["tiers"]["stranger"]["budget"]["placeholder"] = 1
+        for member in (widened, one_for_true, None):
+            self.assertEqual(step.check_policy_match(node, self.advertise(node, member)), [wrong])
+        (node / "policy.json").write_text(json.dumps(pack))  # a pack is nothing the node can answer under
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [wrong])
+        (node / "policy.json").write_text(json.dumps({**step.DEFAULT_SHARE_POLICY, "adjudications": "off"}))
+        self.assertEqual(step.check_policy_match(node, self.advertise(node, pack)), [wrong])
+
+    def test_join_sh_writes_the_default_share_policy_the_step_expects(self):
+        line = re.search(r"printf '%s\\n' '(\{\"adjudications\".*?\})' >", (ROOT / "join.sh").read_text()).group(1)
+        self.assertEqual(json.loads(line), step.DEFAULT_SHARE_POLICY)
+
+    def test_the_default_pack_is_the_stores_reading_of_the_default_share_policy(self):
+        # capsule-evidence's EarlierReading.Pack() of the default share policy with "standard_history": "off". It is
+        # the shared vector "loop join.sh default SharePolicy" without standard_history/5 for signed requesters:
+        # a joined book does not answer that derivation (evidencebook#1558), and a holder lists only what it answers
+        # (profile section 3).
+        budget = {"asks": None, "per": "P7D", "placeholder": True}
+        self.assertEqual(json.loads(step.DEFAULT_PACK.read_text()), {
+            "profile": "disclosure-pack/0", "baseline": "disclosure-baseline@1",
+            "private": ["amounts", "counterparty_identities", "exact_timestamps", "free_text", "other_customers",
+                        "payload_content", "reasoning"],
+            "tiers": {"stranger": {"answers": ["checkpoints", "checkpoint_range", "history_card/1", "history_card/2"],
+                                   "budget": budget},
+                      "identified": {"answers": [], "budget": budget},
+                      "counterparty": {"answers": ["record", "exchange", "correlation", "deal_half", "adjudication"],
+                                       "budget": budget},
+                      "under_contract": {"answers": []}},
+            "judged": [], "max_request_bytes": 65536})
 
     def test_a_refusal_of_a_subject_the_policy_answers_to_anyone_is_a_fail(self):
         node = self.joined()

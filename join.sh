@@ -23,6 +23,12 @@
 #      other book as probe/cards/<log id>.*);
 #   4. probes the node as a stranger would: `capsulectl book doctor --probe`,
 #      into doctor.json.
+# The signed share policy: with no --policy the node answers under capsulectl
+# book's documented defaults and signs the disclosure-pack/0 member for them,
+# join-default-pack.json, which lists only what a joined book answers. A
+# --policy file is a share policy (history_segments and the like), signed as
+# you wrote it: it is not converted to a pack. A --policy file that is already
+# a pack is refused, because `book respond` cannot answer under one.
 # join.json lists what was done, what is self-attested, unwitnessed,
 # unchecked, unbound and unshared. join.sh checks nothing itself: the loop's
 # step 12 (steps/12-join) verifies DIR.
@@ -65,7 +71,7 @@ while [ $# -gt 0 ]; do
     --answers-within) answers_within="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --home) home="$2"; shift 2 ;;
-    -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "join.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -75,6 +81,11 @@ done
 [[ "$name" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "join.sh: --name is lowercase letters, digits and hyphens" >&2; exit 2; }
 [ -x "$capsulectl" ] || { echo "join.sh: no capsulectl at $capsulectl (run steps/12-join.setup.sh)" >&2; exit 2; }
 command -v openssl >/dev/null || { echo "join.sh: openssl is required" >&2; exit 2; }
+
+if [ -n "$policy" ] && python3 -c 'import json,sys; sys.exit(0 if "profile" in json.load(open(sys.argv[1])) else 1)' "$policy" 2>/dev/null; then
+  echo "join.sh: --policy takes a share policy (history_segments and the like), not a disclosure-pack/0 member: capsulectl book respond cannot answer under one" >&2
+  exit 2
+fi
 
 home="${home:-$HOME/.local/share/evidence-network/$name}"
 mkdir -p "$out/probe" "$home"
@@ -188,9 +199,12 @@ EOF
 echo "join: created book $book_id with a checkpoint over its first record" >&2
 
 # The share policy this node answers under, and advertises by digest.
+# signed_member is what disclosure-policy.json signs as its `policy`.
+signed_member="$out/policy.json"
 if [ -n "$policy" ]; then
   cp "$policy" "$out/policy.json"
 else
+  signed_member="$root/join-default-pack.json"
   # capsulectl-book's documented defaults, written out so they have a digest.
   printf '%s\n' '{"adjudications":"deliver_to_subjects","history_segments":"counterparties","record_at_completion":"counterparty"}' >"$out/policy.json"
 fi
@@ -254,20 +268,21 @@ echo "join: a stranger asked the node for checkpoints and the history_card/1 of 
 # scripts/check_commitment.py's signer; step 12 verifies it with that checker. Its checkpoint member
 # carries the book's checkpoint attestation whole: the book, its checkpoint
 # key and the signed checkpoint statement. The share policy the node answers
-# under (policy.json) is published signed by the node key, as
-# disclosure-policy/0, in disclosure-policy.json beside the commitment.
+# under is published signed by the node key, as disclosure-policy/0, in
+# disclosure-policy.json beside the commitment: the default's pack member, or
+# your --policy as it is (signed_member).
 # Publishing it is a pull request adding both to nodes/commitments/; join.sh
 # never pushes.
 publish_commitment() {
-  python3 - "$root" "$out" "$node_key" "$book_id" "$node_pub" "$checkpoint_pub" "$answers_within" "$now" "$home/books.tsv" <<'EOF'
+  python3 - "$root" "$out" "$node_key" "$book_id" "$node_pub" "$checkpoint_pub" "$answers_within" "$now" "$home/books.tsv" "$signed_member" <<'EOF'
 import base64, hashlib, json, sys
-root, out, key, book_id, node, checkpoint_key, within, now, books = sys.argv[1:]
+root, out, key, book_id, node, checkpoint_key, within, now, books, signed_member = sys.argv[1:]
 sys.path.insert(0, f"{root}/scripts")
 import check_commitment as cc
 import history_cards as hc
 b64 = lambda raw: base64.b64encode(raw).decode("ascii")
 policy = cc.sign({"profile": cc.POLICY_PROFILE, "key_id": node,
-                  "policy": json.load(open(f"{out}/policy.json"))}, key)
+                  "policy": json.load(open(signed_member))}, key)
 policy_bytes = (json.dumps(policy, indent=2, sort_keys=True) + "\n").encode()
 open(f"{out}/disclosure-policy.json", "wb").write(policy_bytes)
 book = json.load(open(f"{out}/book.json"))
@@ -316,16 +331,42 @@ echo "join: probed the node as a stranger with capsulectl book doctor --probe" >
 
 # --- What this join is, in the words of the doctor's list --------------------
 python3 - "$out" "$("$capsulectl" --version 2>/dev/null | head -1)" "$("$CAPSULECTL_PLUGIN_ROOTS/capsulectl-book" --version 2>/dev/null | head -1)" <<'EOF'
-import json, sys
+import json, re, sys
 out, version, book_version = sys.argv[1:]
 c = json.load(open(f"{out}/controller.json"))
-p = json.load(open(f"{out}/policy.json"))
-off = sorted(k for k, v in p.items() if v == "off")
+# What is shared, said from what this join signed and from what capsulectl itself read: the stranger's list is the
+# signed member's, if it has one, and the rest is `book doctor`'s `sharing` finding, never a reading of policy.json
+# here and never a default.
+member = json.load(open(f"{out}/disclosure-policy.json"))["policy"]
+if "tiers" in member:
+    *first, last = member["tiers"]["stranger"]["answers"]
+    stranger = f"a stranger receives {', '.join(first)} and {last} only"
+else:
+    stranger = "the signed policy does not list what a stranger receives"
+SAYS = {"record_at_completion": {"counterparty": None, "off": None},
+        "history_segments": {"counterparties": "history segments go to counterparties",
+                             "prospective": "history segments go to counterparties",
+                             "peers": "history segments go to any peer that signs its request (capsulectl v0.1.11; later versions: counterparties only)",
+                             "off": "history segments go to no one"},
+        "adjudications": {"deliver_to_subjects": "adjudications go to their subjects", "off": "adjudications go to no one"}}
+findings = json.load(open(f"{out}/doctor.json")).get("findings", [])
+detail = next((f.get("detail", "") for f in findings if f.get("check") == "sharing"), "")
+# The detail begins with these three, in this order; what may follow (a witness, a note about `peers` after a ";") is
+# free text. Missing, out of order, or named a second time among the comma-separated settings, they are not read.
+head = re.fullmatch(", ".join(f"{k}=([a-z_]+)" for k in SAYS) + r"(?:[,;].*)?", detail, re.DOTALL)
+listed = [part.split("=", 1)[0] for part in detail.split(";", 1)[0].split(", ")]
+read = dict(zip(SAYS, head.groups())) if head and all(listed.count(k) == 1 for k in SAYS) else {}
+if all(read.get(k) in values for k, values in SAYS.items()):
+    off = sorted(k for k in SAYS if read[k] == "off")
+    shared = "; ".join(SAYS[k][read[k]] for k in ("history_segments", "adjudications"))
+    shared += f"; off: {', '.join(off)}" if off else ""
+else:
+    shared = "what else is shared was not read: capsulectl book doctor did not say"
 status = [
     {"state": "self_attested", "what": "every record in the book is sealed by the node key alone"},
     {"state": "unwitnessed", "what": "no witness receipt is held for the book's checkpoint: no witness endpoint is configured"},
     {"state": "unbound", "what": f"the controller binding {c['binding_digest']} is signed by both keys, but no released verifier checks controller-binding/0, so a verifier holds the key unbound"},
-    {"state": "unshared", "what": "a stranger receives checkpoints and history_card/1 only; history segments go to counterparties, adjudications to their subjects" + (f"; off: {', '.join(off)}" if off else "")},
+    {"state": "unshared", "what": f"{stranger}; {shared}"},
 ]
 json.dump({"join": "evidence-network/join.sh", "capsulectl": version, "capsulectl_book": book_version,
            "doctor_probe": True,

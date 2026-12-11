@@ -1,0 +1,55 @@
+{
+  "profile": "disclosure-pack/0",
+  "baseline": "disclosure-baseline@1",
+  "private": [
+    "amounts",
+    "counterparty_identities",
+    "exact_timestamps",
+    "free_text",
+    "other_customers",
+    "payload_content",
+    "reasoning"
+  ],
+  "tiers": {
+    "stranger": {
+      "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "identified": {
+      "answers": [],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "counterparty": {
+      "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+      ],
+      "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+      }
+    },
+    "under_contract": {
+      "answers": []
+    }
+  },
+  "judged": [],
+  "max_request_bytes": 65536
+}
