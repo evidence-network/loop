@@ -609,39 +609,40 @@ def price_of(record):
 
 
 def price_check(found):
-    """The selected peer's price, per exchange a payer accepted terms for (steps/README.md, "The peer's price").
-    found: {node: recorded()}. None when no node's record has accepted_terms (a proof from before the check).
-    A price is read only when every payer record of the exchange states the same whole one; nothing is compared
-    with an advertised price, and the step's result does not depend on it."""
-    kept = {n: f["accepted_terms"] for n, f in found.items() if "accepted_terms" in f}
-    if not kept:
+    """The selected peer's price, per exchange a node accepted terms for or paid on (steps/README.md, "The peer's
+    price"). found: {node: recorded()}. None when the records have no accepted_terms (a proof from before the check).
+    A price is read only when the exchange has a payer terms_accepted record and every one states the same whole
+    price; nothing is compared with an advertised price, and the step's result does not depend on it."""
+    if found and not any("accepted_terms" in f for f in found.values()):
         return None
     rows = []
-    for name, records in sorted(kept.items()):
-        exchanges = {}
-        for r in records:
+    for name, f in sorted(found.items()):
+        exchanges = {str(o.get("exchange_id")): [] for o in f.get("settlement_observations", ())
+                     if o.get("observed_by") == "payer"}
+        for r in f.get("accepted_terms", ()):
             exchanges.setdefault(str(r.get("exchange_id")), []).append(price_of(r))
         for exchange, prices in sorted(exchanges.items()):
-            same = prices[0] is not None and all(p == prices[0] for p in prices)
+            same = bool(prices) and prices[0] is not None and all(p == prices[0] for p in prices)
             rows.append({"node": name, "exchange_id": exchange, "price": prices[0] if same else None})
     unread = sum(r["price"] is None for r in rows)
     return {"state": "read" if rows and not unread else "not_checked", "exchanges": rows, "unread": unread}
 
 
 def price_words(doc):
-    """(what was read, what was not) in the detail's words; either may be None."""
-    read, said = [r for r in doc["exchanges"] if r["price"] is not None], None
+    """(what was read, what was not) in the detail's words; either may be None. A model name is a node's own text,
+    which a finding's detail could read as a claim, so it stays in price.json."""
+    read, said = [r["price"] for r in doc["exchanges"] if r["price"] is not None], None
     if read:
-        rates = sorted({(p["model"], p["input_msat_per_million"], p["output_msat_per_million"],
-                         p.get("cache_discount_percent")) for p in (r["price"] for r in read)}, key=str)
-        said = (f"the peer's price, read from the payer's terms_accepted record of {len(read)} exchanges: "
-                + "; ".join(f"{m} at {i} msat per million input tokens and {o} per million output tokens"
-                            + ("" if d is None else f", cache discount {d}%") for m, i, o, d in rates))
+        rates = sorted({(p["input_msat_per_million"], p["output_msat_per_million"],
+                         p.get("cache_discount_percent", 0)) for p in read})
+        said = (f"the peer's price, read from the payer's terms_accepted record of {len(read)} exchanges (price.json): "
+                + "; ".join(f"{i} msat per million input tokens and {o} per million output tokens"
+                            + (f", cache discount {d}%" if d else "") for i, o, d in rates))
     if not doc["exchanges"]:
-        return said, "no payer terms_accepted record is in what was read"
+        return said, "no exchange a payer accepted terms for or paid on is in what was read"
     if doc["unread"]:
-        return said, (f"the payer's terms_accepted record of {doc['unread']} of {len(doc['exchanges'])} exchanges "
-                      "states no price")
+        return said, (f"{doc['unread']} of {len(doc['exchanges'])} exchanges have no one price on a payer's "
+                      "terms_accepted record (no record, no price members, or records that disagree)")
     return said, None
 
 

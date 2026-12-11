@@ -71,8 +71,8 @@ Among what it refuses:
 
 A step that reads the selected peer's price takes it from the payer's `terms_accepted` record (the `model`,
 `input_msat_per_million`, `output_msat_per_million` and, when there is a discount, `cache_discount_percent` that
-pay-lightning puts on the event and Mesh-LLM/capsules-plugin#468 seals). A record without them makes the price
-`NOT_CHECKED`, said as a note: it never makes the step `FAIL`, and the step's result covers only what it asserts.
+pay-lightning puts on the event and Mesh-LLM/capsules-plugin#468 seals). A record without them, or a paid exchange
+with no such record, makes the price `NOT_CHECKED`, said as a note: it never makes the step `FAIL`, and the step's result covers only what it asserts.
 Step 06 does this on a live run, into `price.json`.
 
 ## The population

@@ -2142,6 +2142,16 @@ class Step08Live06Test(unittest.TestCase):
         self.assertEqual(entries["06-settle"]["status"], "failed")
         self.assertIn("price.json re-derived is not the recorded price.json", entries["06-settle"]["problems"])
 
+    def test_a_price_dropped_from_the_proof_fails(self):
+        def forge(d):
+            (d / "price.json").unlink()
+            rec = load(d / "finding.json")
+            rec["proof"] = [x for x in rec["proof"] if x["path"] != "price.json"]
+            dump(d / "finding.json", rec)
+        f, entries = self.plant(forge)
+        self.assertEqual(entries["06-settle"]["status"], "failed")
+        self.assertIn("cites no price.json", " ".join(entries["06-settle"]["problems"]))
+
     def test_a_live_06_from_before_the_price_is_reproduced(self):
         def old(d):  # no accepted_terms in recorded.json and no price.json
             for p in d.glob("*/recorded.json"):
