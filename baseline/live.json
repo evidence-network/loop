@@ -25,17 +25,17 @@
         {
           "name": "evidence-request",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "016af47e761e044b0276d0a6f51ef01ab85dbbc3"
+          "sha": "ef18b6f44eaeabcdc1e538d26ebfb5f3f1cda409"
         },
         {
           "name": "capsules-evidence-request",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "016af47e761e044b0276d0a6f51ef01ab85dbbc3"
+          "sha": "ef18b6f44eaeabcdc1e538d26ebfb5f3f1cda409"
         },
         {
           "name": "evidencebook-crate",
           "repository": "action-state-group/evidencebook",
-          "sha": "003bd050a71033bfd9256416ee77cf76cc038ed6"
+          "sha": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9"
         },
         {
           "name": "reporter",
@@ -45,12 +45,12 @@
         {
           "name": "capsulectl",
           "repository": "action-state-group/evidencebook",
-          "sha": "003bd050a71033bfd9256416ee77cf76cc038ed6"
+          "sha": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9"
         },
         {
           "name": "evidencebook",
           "repository": "action-state-group/evidencebook",
-          "sha": "003bd050a71033bfd9256416ee77cf76cc038ed6"
+          "sha": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9"
         },
         {
           "name": "checkpointed-local-log",
@@ -60,32 +60,32 @@
         {
           "name": "aac-rust",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "016af47e761e044b0276d0a6f51ef01ab85dbbc3"
+          "sha": "ef18b6f44eaeabcdc1e538d26ebfb5f3f1cda409"
         },
         {
           "name": "capsulectl-book",
           "repository": "action-state-group/evidencebook",
-          "sha": "003bd050a71033bfd9256416ee77cf76cc038ed6"
+          "sha": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9"
         },
         {
           "name": "capsule-cli",
           "repository": "action-state-group/capsule-cli",
-          "sha": "1151f5287d346d2aefcbf1386303badc105d2ce0"
+          "sha": "c4b95fd6efaab2f159f138252a16edb4e10c3886"
         },
         {
           "name": "capsule-emit",
           "repository": "action-state-group/capsule-emit",
-          "sha": "d3321d1b20f71671b17d90db517811af91fb8c25"
+          "sha": "dd003509bc6ad7025080b4f52e43253b46126ffc"
         },
         {
           "name": "aac-go",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "016af47e761e044b0276d0a6f51ef01ab85dbbc3"
+          "sha": "ef18b6f44eaeabcdc1e538d26ebfb5f3f1cda409"
         },
         {
           "name": "inference-deals",
           "repository": "action-state-group/evidencebook-skills",
-          "sha": "631b0bfa841a0f67618513a12373f8e7d3aaa8e2"
+          "sha": "e1439a864f2b7f5a4c1476daeae8249ba155ab07"
         },
         {
           "name": "demo-mesh-llm",
@@ -100,7 +100,7 @@
         {
           "name": "goose-g1",
           "repository": "action-state-group/evidencebook",
-          "sha": "003bd050a71033bfd9256416ee77cf76cc038ed6"
+          "sha": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9"
         },
         {
           "name": "capsule-engine",
@@ -108,7 +108,7 @@
           "sha": "8fe6572f6f40acef41354d98be83eb1cb7bcd8f1"
         }
       ],
-      "findings": "findings/2026-12-12-live-1",
+      "findings": "findings/2026-12-12-live-2",
       "pins": {
         "demo-capsules": "Mesh-LLM/capsules-plugin 251f6eb25322d636df178db6b69b52d928e33514",
         "demo-mesh-llm": "ethanyzhang/mesh-llm 3f8da458b0228bb70df136cf424803ce59747e3f",
@@ -118,51 +118,51 @@
       },
       "steps": {
         "01": {
-          "finding_sha256": "e4ad509f694ee3933fe02e2d99f3ea2d12e80062c6bc35ad41de60c4340a3abf",
+          "finding_sha256": "617e30176f6193694cf57c0d9dbc79887e7e99327e818970def3b41bccc9ea8d",
           "result": "PASS"
         },
         "02": {
-          "finding_sha256": "c34d5ed96e2e42cecdb35eab3dff1864a4db00ef006db5003ac1231da61773ff",
+          "finding_sha256": "fe54edadc6399d11845eb5b2f14d712a97e039d3127cdf9bf72f8bc01a1d0e7d",
           "result": "PASS"
         },
         "03": {
-          "finding_sha256": "9e4adc1254201db6b834467b6c0f99a57038a1ef67c7317ea87725fd17902339",
+          "finding_sha256": "b209732d6a89a98427c9596d2bf9180cf2f7bdcda77f6ad85a7e2e421248de7b",
           "result": "PASS"
         },
         "04": {
-          "finding_sha256": "7d03ed0c7e8e36d71849a3fd089cc32cf6654724b059591e03d6bce13250c0f4",
+          "finding_sha256": "c959c7fdb8994cdc5746f4705afe2c4498b682b84e6b100da697f999a419cdac",
           "result": "PASS"
         },
         "05": {
-          "finding_sha256": "d60b31e403266625c030028d37754f583e22e12e9e1388ab60c532c92c76eb74",
+          "finding_sha256": "e66c16274f566319fea87015a391fc69ea6bd0c1201f536b2e23e9c5cf83c8e7",
           "result": "PASS"
         },
         "06": {
-          "finding_sha256": "0ccc7d40b7850446b81cd3d1c78b48312b8b967e8820b08bd79d86873b6b0598",
+          "finding_sha256": "7009cae7d2cb55a9063b38c833d654c8e57fb0ad8348ca05a1a8e16181d7a2ce",
           "result": "PASS"
         },
         "07": {
-          "finding_sha256": "6fa84b8636213e0ee0b9a7f9bb73f8de1237ba896ea3fd09e40fff18e559c711",
+          "finding_sha256": "3e3405a87f3f3a2c749b118804539a2d2dfb25b850d777bde497fa976fb4d234",
           "result": "PASS"
         },
         "08": {
-          "finding_sha256": "8f9c62963021124181b778ce9d9d52e86c34b1eaf5a0f93c54465754de1d7219",
+          "finding_sha256": "881039264d58d66417f82ce5f129b9aaa4a58dcda46fc474af6c51ac69c59c5b",
           "result": "NOT_CHECKED"
         },
         "09": {
-          "finding_sha256": "940e9427268db9e53dade96f40e7be63ccfb80d7a9813ad90390d47151a70313",
+          "finding_sha256": "3a8861288764192b242a83e98f50893edb7d986fc9acbdbd81b36d43d6f43e5f",
           "result": "PASS"
         },
         "10": {
-          "finding_sha256": "9a22e6e2da5b0cfb97f003705be2164efced43704c1f2686b4e659985436ac99",
+          "finding_sha256": "0636151b9f5a1cedea7e8bc98629f68b135c6fc0d74c89107aca0a989cf19429",
           "result": "PASS"
         },
         "11": {
-          "finding_sha256": "fba0e12dac69574c8c7331599708c55971f0e84108a9ec2c508c46bd14307a82",
+          "finding_sha256": "94c24dc3b0b5fef90be02f9dba2f43fd277d91c4a2623d0f53c39931996d62ac",
           "result": "PASS"
         },
         "12": {
-          "finding_sha256": "ee152acb2862089bb9bbad230dc9320714e36734b0047dacb5c8d4597996a56b",
+          "finding_sha256": "0c3863dbad414b28560afe4a467b440db351b361e0614510aa67cdde80fbf6d0",
           "result": "PASS"
         }
       }

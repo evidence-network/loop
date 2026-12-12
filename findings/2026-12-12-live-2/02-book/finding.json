@@ -1,0 +1,151 @@
+{
+  "asserts": "the record is in the node's book at a stated position, under a signed checkpoint that verifies; the checkpoint's witness receipt verifies",
+  "detail": "node stevenmih-1: book lab-1-book, sequence 13855, capsule 403ac21036b9a8b6b036252a2b2d3295455ea4f20a1ae08abbdfcbb0932b5083: these held on the proof bytes, by capsulectl verify --bundle, capsulectl cll checkpoint status, the step 02 driver's lab-check, openssl pkeyutl and this step's comparisons: bundle, membership, record, position, signer, checkpoint, node_key, witness_listed, witness_not_node, witness_not_before, witness_receipt, witness_signature. The receipt is from the lab test witness (lab/witness/witnesses.json), one organization's test witness.; node stevenmih-2: book lab-2-book, sequence 403, capsule 7dbc15c28f2cf55bd7728cfe4561ccab96a6b4a498fa0670b72387e01bc361bf: these held on the proof bytes, by capsulectl verify --bundle, capsulectl cll checkpoint status, the step 02 driver's lab-check, openssl pkeyutl and this step's comparisons: bundle, membership, record, position, signer, checkpoint, node_key, witness_listed, witness_not_node, witness_not_before, witness_receipt, witness_signature. The receipt is from the lab test witness (lab/witness/witnesses.json), one organization's test witness.; node stevenmih-3: book lab-3-book, sequence 395, capsule c547cf1e209c7e794274bcd1ace27fafaf2b2707736ac613709a4e02b93f07db: these held on the proof bytes, by capsulectl verify --bundle, capsulectl cll checkpoint status, the step 02 driver's lab-check, openssl pkeyutl and this step's comparisons: bundle, membership, record, position, signer, checkpoint, node_key, witness_listed, witness_not_node, witness_not_before, witness_receipt, witness_signature. The receipt is from the lab test witness (lab/witness/witnesses.json), one organization's test witness.",
+  "finished": "2026-12-12T06:33:02Z",
+  "name": "book",
+  "not_checked": [],
+  "pinned": {
+    "capsulectl": {
+      "ref": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsulectl-book": {
+      "ref": "886c80e01b1539ab7d4f8ccbd662bedd7ae45be9",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "nodes.json",
+      "sha256": "b52722dad5eeeea83e51b4d573a64b3bc421d9d1d9441b2e6437911dc0b9248b"
+    },
+    {
+      "path": "witnesses.json",
+      "sha256": "ec061f1d6d77ac73ce018632fc5ce420cda42ee17570d32b6fe4c2f69b780ad1"
+    },
+    {
+      "path": "stevenmih-1/capsule.json",
+      "sha256": "5a17ce1effa1e461a9eb6dd4c475716226249fb09b324a9e6f8e321093b5625f"
+    },
+    {
+      "path": "stevenmih-1/append.json",
+      "sha256": "a5307224df014fb2342d3c037dc1e7f5771fc6827de2fb8e4cffaef938adea93"
+    },
+    {
+      "path": "stevenmih-1/checkpoint.json",
+      "sha256": "986f6e4e4fb0f183bce51060197e82f39636e39fce5d20e52da2d884e7157988"
+    },
+    {
+      "path": "stevenmih-1/bundle.json",
+      "sha256": "2991247448c6543fa279b0fa2b80d6f66f534e55ec9d377a74bb831e73ea484a"
+    },
+    {
+      "path": "stevenmih-1/book-record.json",
+      "sha256": "c0aac2107e42086e356adca4fca0894ce609483106c30f32fd3b8b812a0c353a"
+    },
+    {
+      "path": "stevenmih-1/verify.json",
+      "sha256": "50341b1cf26f34d31f1ee3ee400075b70659701f338e2534ba39cbdac899203c"
+    },
+    {
+      "path": "stevenmih-1/inputs.json",
+      "sha256": "00403514c89d266062b2758234919f5819cf3af609ac424d48512ab1f3b8ec36"
+    },
+    {
+      "path": "stevenmih-1/checks.json",
+      "sha256": "4dd8d7272eec22373cd55463d7d73b50f90b33e9db5082c646bdaf88661a9926"
+    },
+    {
+      "path": "stevenmih-1/publish.json",
+      "sha256": "080490779c7f95dadb72632af851a5c2ae8a949f41f37876f6a2bb508565f1e0"
+    },
+    {
+      "path": "stevenmih-1/witness-status.json",
+      "sha256": "080490779c7f95dadb72632af851a5c2ae8a949f41f37876f6a2bb508565f1e0"
+    },
+    {
+      "path": "stevenmih-2/capsule.json",
+      "sha256": "a742d33672be8cdeff6b782cf19335fc4ac6b567e592bad7ecad8a5946856c1d"
+    },
+    {
+      "path": "stevenmih-2/append.json",
+      "sha256": "4fd80b8c5e28ca2893cd582312787da83fe08753379a9bbc250f7ccfd22024dc"
+    },
+    {
+      "path": "stevenmih-2/checkpoint.json",
+      "sha256": "40b7f6f81286423cb50bc38596ce43287ecc6fc010ed42de1d08ce7bb255a70d"
+    },
+    {
+      "path": "stevenmih-2/bundle.json",
+      "sha256": "f99c3f1437bab53e3aff4bf5098ae11e6d9a77bcb3a91fad44c85f981b978813"
+    },
+    {
+      "path": "stevenmih-2/book-record.json",
+      "sha256": "b3df7b8d8a82d2ff92ec2b86f40e9766f8b5a47fe94c7ee29ad844b51f19b186"
+    },
+    {
+      "path": "stevenmih-2/verify.json",
+      "sha256": "2a9c5c64890ce9f4c15a29ecbed71b5ff37645a564ff54f05a8ee9b22e27be46"
+    },
+    {
+      "path": "stevenmih-2/inputs.json",
+      "sha256": "34b3dcac848de33eb4b6e21bb752c283971c46d4c84947351f1ffd434e766f79"
+    },
+    {
+      "path": "stevenmih-2/checks.json",
+      "sha256": "b275f77daf4fdd76dd19ee3a4b777cdd4f7ad7077cb2a2d24f5647ba81ff9928"
+    },
+    {
+      "path": "stevenmih-2/publish.json",
+      "sha256": "cffa88180f9a594bf882f1f0b4f6e59b2fd9244399a0b3f9a3ee36c01e0f73c5"
+    },
+    {
+      "path": "stevenmih-2/witness-status.json",
+      "sha256": "cffa88180f9a594bf882f1f0b4f6e59b2fd9244399a0b3f9a3ee36c01e0f73c5"
+    },
+    {
+      "path": "stevenmih-3/capsule.json",
+      "sha256": "923168bb2d010ae402bf740fa42e31b10e06ca4fd1c5a3dc9bafc2073870d456"
+    },
+    {
+      "path": "stevenmih-3/append.json",
+      "sha256": "79e0ff53d088784adf11ce65bdf206857daf2a5700fe17f14cdb7418a291a01e"
+    },
+    {
+      "path": "stevenmih-3/checkpoint.json",
+      "sha256": "9b383064391b439c5f99c2f7e39bef207b6243bbb09d996dbdb15aa54445236d"
+    },
+    {
+      "path": "stevenmih-3/bundle.json",
+      "sha256": "01455db4012fa06c55a313f050b62f9499e7a42b627a37561d9aac14f2dbb51d"
+    },
+    {
+      "path": "stevenmih-3/book-record.json",
+      "sha256": "bb2098724c37a4493e8fd90949408c8f13db3ec8367ec4c775a0988d38e2e167"
+    },
+    {
+      "path": "stevenmih-3/verify.json",
+      "sha256": "5befc7a5960681912d3fb355bf6d1a8465ee6ce24408a7d13d7b34a95fc09132"
+    },
+    {
+      "path": "stevenmih-3/inputs.json",
+      "sha256": "fba0dfbdbb143aa2e761671fb8ea1663807cb19b5027e20f9193bfb9f8ffff78"
+    },
+    {
+      "path": "stevenmih-3/checks.json",
+      "sha256": "92f9ed42cd914f9093be691a88c114b35a43ce2fc11a15dc0a9403605e1e348a"
+    },
+    {
+      "path": "stevenmih-3/publish.json",
+      "sha256": "e99f06890a12b03f21f1a0e0735c4685e9a2d7869b6be68705f6270120054ec2"
+    },
+    {
+      "path": "stevenmih-3/witness-status.json",
+      "sha256": "e99f06890a12b03f21f1a0e0735c4685e9a2d7869b6be68705f6270120054ec2"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-12T06:32:44Z",
+  "step": "02"
+}
