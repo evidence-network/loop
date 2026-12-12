@@ -1,0 +1,75 @@
+{
+  "asserts": "a capsule sealed by capsule-emit (Python) with the node's key verifies Class 1 in the AAC Go verifier, its capsule_id recomputes, its key_id is the node's key, its producer signature verifies in the AAC Go verifier under that key (on a live node, the key its nodes/<node_id>.json publishes), its effect reads effect_attestation runtime_claimed (sealed in the producer's own process) and it carries model_attestation",
+  "detail": "node stevenmih-1: Class 1 ok in Go, capsule_id recomputed, effect_attestation runtime_claimed, model_attestation present, key_id is the node's key; producer signature authored under 1dd25d9938ba4841f5e127e39e8dcc71df82b2072d9186ece75e431063ab26d9, the key the node publishes; node stevenmih-2: Class 1 ok in Go, capsule_id recomputed, effect_attestation runtime_claimed, model_attestation present, key_id is the node's key; producer signature authored under 6216dcc48158cdb961a544f30201796aa3401ea58a295f359fc2000c040b9e26, the key the node publishes; node stevenmih-3: Class 1 ok in Go, capsule_id recomputed, effect_attestation runtime_claimed, model_attestation present, key_id is the node's key; producer signature authored under 99d5ce4f8e9f9c2442189096a248482dea1145a600e06e18c941729c83843aff, the key the node publishes",
+  "finished": "2026-12-12T06:32:44Z",
+  "name": "seal",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "ef18b6f44eaeabcdc1e538d26ebfb5f3f1cda409",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "capsule-emit": {
+      "ref": "dd003509bc6ad7025080b4f52e43253b46126ffc",
+      "repository": "action-state-group/capsule-emit"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "nodes.json",
+      "sha256": "8dc659124dabc7de89ad24e0b6fabad8f37ecbf7f82c737d71e88cc2fa2fc97b"
+    },
+    {
+      "path": "stevenmih-1/node-key.pub.pem",
+      "sha256": "834b2f83f94e31ebe823456173b03643597820ffd87010164e33d25109e90124"
+    },
+    {
+      "path": "stevenmih-1/capsule.json",
+      "sha256": "feea71f71d6b76dd0d8cf762b923b52cb6f5a40d415919bd954795ec2796498a"
+    },
+    {
+      "path": "stevenmih-1/verifier.json",
+      "sha256": "fd7ce9112be81c44e797963f11a824975ca1657bbe3066a5dc07b106bbcab5a1"
+    },
+    {
+      "path": "stevenmih-1/checks.json",
+      "sha256": "36da1e62b4bf3a249980195e3d30df1366496e3e1ace8e2b7f2bba563e95a2c6"
+    },
+    {
+      "path": "stevenmih-2/node-key.pub.pem",
+      "sha256": "46d039a673c558b826f731871c3b0afd43ef9c8a4385be100efcb82da5300aa1"
+    },
+    {
+      "path": "stevenmih-2/capsule.json",
+      "sha256": "e1259bd0bff904e25409171b5ea77c1398247761dfc35dc020aee793cf883f7e"
+    },
+    {
+      "path": "stevenmih-2/verifier.json",
+      "sha256": "9815551e432a03762d696c220802b948a1e63d41ca196746b4231cf0d0a2b575"
+    },
+    {
+      "path": "stevenmih-2/checks.json",
+      "sha256": "eb1d1ac577691273d62346a69b1523b385bd12c21946a425c01124d5c6580ee2"
+    },
+    {
+      "path": "stevenmih-3/node-key.pub.pem",
+      "sha256": "61ce51d48e91ef24127d3bf13438e0ed5dd714229fdae18785e23f202cf21f3a"
+    },
+    {
+      "path": "stevenmih-3/capsule.json",
+      "sha256": "7b69c3ec5f2f39ddb1394006568c4f6e3df4203aa226dabeb791a08dcfe9238b"
+    },
+    {
+      "path": "stevenmih-3/verifier.json",
+      "sha256": "f2e6dd2681682246a36606276e8f05c8eae67e50b79bd2b609cf6a11b112aeb3"
+    },
+    {
+      "path": "stevenmih-3/checks.json",
+      "sha256": "511057e0e5fbf9626b14434a0d216574dd1bb0eeaa6bd706eac2bf21ff73645d"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-12T06:32:44Z",
+  "step": "01"
+}
