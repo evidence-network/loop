@@ -24,7 +24,7 @@
 | `pay-lightning` | `main` | the payment plugin's own main |
 | `capsules` | `main` | the plugin's own main; main's 0.1.25 failed live step 12 only through capsules-plugin#445 (fixed at 8294e632, verified on the lab, loop#524) |
 | `demo-capsules` | fixed commit 251f6eb | the build the demo nodes Brattain and Shockley run; the demo finding pins it, so it is a record, not a lag behind main |
-| `pay-lightning-pr-*`, `lexe-wallet` | fixed commit | each is a pull request not merged upstream, which no daily branch carries; the lab roll moves them |
+| `lexe-wallet` | fixed commit | a pull request not merged upstream, which no daily branch carries |
 | `reporter` | fixed commit | this repository's own reporter |
 
 A person outside ASG does not use these files: JOIN-LAB.md installs the latest published capsulectl and capsulectl-book binaries with `scripts/get_release_tools.py`, resolved at the time they run and digest-checked, so nothing is pinned by hand.
@@ -76,6 +76,6 @@ Change that one line and open a pull request. A fixed row of the mesh baseline m
 +lexe-wallet Mesh-LLM/lexe-wallet-plugin <new full SHA>
 ```
 
-The lab build is a lab build, not a release: when a pull request that a `pay-lightning-pr-*` row names merges, rebuild the payment tree on the main commit
-that contains it and delete the row. The `mesh-llm-pr-<N>` rows are retired: the lab branch squashes the open PRs onto main and names each in its commit
+The lab build is a lab build, not a release. The `pay-lightning-pr-*` rows are retired (loop#565): ln-payments-plugin main carries every fix they
+named, `lab/lab.sh stage` builds plain main and the lab roll installs it on the paying nodes. The `mesh-llm-pr-<N>` rows are retired: the lab branch squashes the open PRs onto main and names each in its commit
 message, so a run carries them without a row.

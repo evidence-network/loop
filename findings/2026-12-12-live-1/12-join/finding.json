@@ -1,0 +1,227 @@
+{
+  "asserts": "one command on the pinned release keeps a controller binding for the node key (its controller class recorded), creates the book, publishes the commitment, and a stranger's probe of the node (capsulectl book doctor --probe: checkpoints, then history_card/2) verifies and matches the advertised policy, and, for an evidence-commitment/1 where the pinned capsule-cli is installed, no stapled history card of the commitment fails its checks (digest, envelope and checkpoint signatures, checkpoint key, responder)",
+  "detail": "probe backend: reporter. stevenmih-1: doctor reports the controller binding bound (9ccf10a2d27cad07eab82f285fd0a2105cf67b5b8f191ad404c15f62286f6073); its signed commitment, fetched through the console that asks it, names the same digest; stevenmih-1: stevenmih-1's binding 9ccf10a2d27cad07eab82f285fd0a2105cf67b5b8f191ad404c15f62286f6073 names the node key (same_controller_asserted: no role) and applies at 2026-12-12T02:44:04Z (form, both signatures and window PASS, revocation PASS: no statement applies in the list evidence-network/loop step 12 (checking at 2026-12-12T02:44:04Z), nodes/revocations/ at main 5dac1eee967f7b8ca3a875a5ae52c53c8a330c8a declared complete as of 2026-12-12T02:44:04Z under profile evidence-network/loop: nodes/revocations/<binding_digest>.json (list sha256 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945); a statement made after 2026-12-12T02:44:04Z is not excluded); stevenmih-1: commitment changed: join's commitment is not the one published under nodes/commitments/, so the findings run republishes it; stevenmih-1: doctor --probe finds both probes match and the commitment it serves carries its policy; the re-join reports it joined, and its commitment holds under the listed key with its policy bytes; the binding is bound before the re-join and bound after; stevenmih-1: the answers are matched against its signed commitment and policy, and its nodes/ entry lists the same stranger-safe subjects; stevenmih-1 (asked through the reporter's console): checkpoint_range answered under the listed key; history_card/2 answered under the listed key; stevenmih-2: doctor reports the controller binding bound (68a2b24dded7b178dda70d84e4500b3df73efc49e41e629a3ae5af5363a6141e); its signed commitment, fetched through the console that asks it, names the same digest; stevenmih-2: stevenmih-2's binding 68a2b24dded7b178dda70d84e4500b3df73efc49e41e629a3ae5af5363a6141e names the node key (same_controller_asserted: no role) and applies at 2026-12-12T02:44:04Z (form, both signatures and window PASS, revocation PASS: no statement applies in the list evidence-network/loop step 12 (checking at 2026-12-12T02:44:04Z), nodes/revocations/ at main 5dac1eee967f7b8ca3a875a5ae52c53c8a330c8a declared complete as of 2026-12-12T02:44:04Z under profile evidence-network/loop: nodes/revocations/<binding_digest>.json (list sha256 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945); a statement made after 2026-12-12T02:44:04Z is not excluded); stevenmih-2: commitment changed: join's commitment is not the one published under nodes/commitments/, so the findings run republishes it; stevenmih-2: doctor --probe finds both probes match and the commitment it serves carries its policy; the re-join reports it joined, and its commitment holds under the listed key with its policy bytes; the binding is bound before the re-join and bound after; stevenmih-2: the answers are matched against its signed commitment and policy, and its nodes/ entry lists the same stranger-safe subjects; stevenmih-2 (asked through the reporter's console): checkpoints answered under the listed key; history_card/2 answered under the listed key; stevenmih-3: doctor reports no controller binding held, and the signed commitment names none; stevenmih-3: commitment changed: join's commitment is not the one published under nodes/commitments/, so the findings run republishes it; stevenmih-3: unbound before and after the re-join (optional; its signed commitment, from join and fetched through the asking console, carries no binding); stevenmih-3: doctor --probe finds both probes match and the commitment it serves carries its policy; the re-join reports it joined, and its commitment holds under the listed key with its policy bytes; the binding is unbound before the re-join and unbound after; stevenmih-3: the answers are matched against its signed commitment and policy, and its nodes/ entry lists the same stranger-safe subjects; stevenmih-3 (asked through a second node's console): checkpoint_range answered under the listed key; history_card/2 answered under the listed key.",
+  "finished": "2026-12-12T02:44:14Z",
+  "name": "join",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "016af47e761e044b0276d0a6f51ef01ab85dbbc3",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "capsule-cli": {
+      "ref": "1151f5287d346d2aefcbf1386303badc105d2ce0",
+      "repository": "action-state-group/capsule-cli"
+    },
+    "capsules": {
+      "ref": "ac0d353d33d67e72af5cead2d911abb18df8af30",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "mesh-llm": {
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "repository": "ethanyzhang/mesh-llm"
+    },
+    "reporter": {
+      "ref": "4d00c42c9856fc892f7309ee9b434dca1bb69202",
+      "repository": "evidence-network/loop"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "nodes.json",
+      "sha256": "f3ff9715e93824c5d208338f035a489e8381447d3ec8b9eb3dacf02d2d470fd6"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/ATTEMPT",
+      "sha256": "a4dd2efa0c6c3e1472b30e585d489b1cb9fa8b958ca37da79894cde25c31857e"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/checkpoints.request.json",
+      "sha256": "fe4642a6ce776e32b3e3f212266a0ce1d227067036b639d06de9d080aa04a116"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/checkpoints.response.json",
+      "sha256": "f4b7ec6434b015255f7b87cbe3226583a91e1a9a463403b61f6f052f93d9bccb"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/checkpoints.verification",
+      "sha256": "0d8bc480e23ba5597bf31b05c2bb3e47183a3da88a04dd6f7549dea7f63975b4"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/history_card.request.json",
+      "sha256": "9a88f881799ea534982054707a02629794a51db7b6360e9f0b1adb4375888538"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/history_card.response.json",
+      "sha256": "ee016fa7d92b7ac1d12696d6fb0c001be99a2fb53aaee905864d87dd77679ae1"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/history_card.verification",
+      "sha256": "9da0dcfc759630d11a7526d00a6540bd48513bf239367e58d17f80440e63b4eb"
+    },
+    {
+      "path": "stevenmih-1/attempts/20261212T024404Z/peer-key.json",
+      "sha256": "7787dba20a6c2484a9de95bca9096c6ea39f1c84736c41607b2dc107cf75e7fa"
+    },
+    {
+      "path": "stevenmih-1/controller-binding.json",
+      "sha256": "e5fc74a8945b91636e037b60db53c960852b1f57166dc9ba18dd0bab79268621"
+    },
+    {
+      "path": "stevenmih-1/doctor-probe.json",
+      "sha256": "7383462c6d9c70ba8208904aeab5eb356b450ffe884a506743983752c2385392"
+    },
+    {
+      "path": "stevenmih-1/join.json",
+      "sha256": "59db3f7ccbf69ca3e65aad0a5c5aa0e1ba14e2c4d5ef773181f567fbe2958a45"
+    },
+    {
+      "path": "stevenmih-1/commitment.json",
+      "sha256": "50c2280fcfa5d43cd8f826bf0cfa01b4f7a5463b6022674de42e53da720c2dba"
+    },
+    {
+      "path": "stevenmih-1/disclosure-policy.json",
+      "sha256": "49ce96e9d6c655b33652a0f30460508e31c7ff6a4da47d382876b43387df76cc"
+    },
+    {
+      "path": "stevenmih-1/staple-verify.json",
+      "sha256": "d2b8f8a68c14cf8f533beb468c9d35cf3b1acdd03252665f2e39108973d8436f"
+    },
+    {
+      "path": "stevenmih-1/doctor-after.json",
+      "sha256": "5e703eebe49ab6b999ad7349c2d3b9664188462a40f834407e9d48adedeed269"
+    },
+    {
+      "path": "stevenmih-1/wire.json",
+      "sha256": "36d018e442776881aaf06419ad8f56ec3dbca833f97a5d167862024340e60534"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/ATTEMPT",
+      "sha256": "a4dd2efa0c6c3e1472b30e585d489b1cb9fa8b958ca37da79894cde25c31857e"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/checkpoints.request.json",
+      "sha256": "9841e252c3254dc1b7c5ac3727ca5623618347f18656e182cf34df2d441548b5"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/checkpoints.response.json",
+      "sha256": "f0f735b49f5b13420b511c5cb071c223b4cb8605b8bc0af7e9d73e24a00e9f04"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/checkpoints.verification",
+      "sha256": "e560209aa7a580cc8fa7a1f8421a3819ce4bb34aa24537bb52a16f23d78649ca"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/history_card.request.json",
+      "sha256": "9a88f881799ea534982054707a02629794a51db7b6360e9f0b1adb4375888538"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/history_card.response.json",
+      "sha256": "db21262bdf3307ac628dc186ba573f2f1392ed5ef5da1183d21f03449554dce8"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/history_card.verification",
+      "sha256": "cd2cf8d3a82f47090547bf3b63c90e5a166be6da0ba0c9db152095aaca7a3126"
+    },
+    {
+      "path": "stevenmih-2/attempts/20261212T024404Z/peer-key.json",
+      "sha256": "3589ddee6d97bd007f865b97f836db4478c53a0e46d8c00ff67a463f4fb8049e"
+    },
+    {
+      "path": "stevenmih-2/controller-binding.json",
+      "sha256": "0be7a9bca01e87c109aa5ce6508af811401ca2c98043ad471c6fdea0a01c4b36"
+    },
+    {
+      "path": "stevenmih-2/doctor-probe.json",
+      "sha256": "209e482f5d4cf569e9c89d4d73e81ad85d405cb563b10b9db075692e75ef95c2"
+    },
+    {
+      "path": "stevenmih-2/join.json",
+      "sha256": "b535812a29663173071b603851f2d18f3844b040446dda9660dffeba3afd857c"
+    },
+    {
+      "path": "stevenmih-2/commitment.json",
+      "sha256": "506281fa8707a8a4a41f72d959f4c62b88451ad7eef7ca7ff99b5d1db9712d40"
+    },
+    {
+      "path": "stevenmih-2/disclosure-policy.json",
+      "sha256": "a4bfdf1c64e6fbb2a66ebba818fe25478b2617308b94bf6641df4cc475e57fc8"
+    },
+    {
+      "path": "stevenmih-2/staple-verify.json",
+      "sha256": "efe4df1316fbcffb4c71710e75a9d3532142f3e16cd2fa9b52107f04fbd1f904"
+    },
+    {
+      "path": "stevenmih-2/doctor-after.json",
+      "sha256": "8ac10a0b6b824ae37bb2e778b1487e1fc442e6740da7d46db18a26f436fd9183"
+    },
+    {
+      "path": "stevenmih-2/wire.json",
+      "sha256": "2b54187196aaaeee77f89c2b85d7feae32c017de8506c863f512dfb68a00c44b"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/ATTEMPT",
+      "sha256": "a4dd2efa0c6c3e1472b30e585d489b1cb9fa8b958ca37da79894cde25c31857e"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/checkpoints.request.json",
+      "sha256": "fe4642a6ce776e32b3e3f212266a0ce1d227067036b639d06de9d080aa04a116"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/checkpoints.response.json",
+      "sha256": "4b71666d55a0616c7916980944b7c9543222ff70d9b3c6e2214455ba657ee866"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/checkpoints.verification",
+      "sha256": "b2b941211ff9f1e030a92f48b69eb198de7096d631b1262b3e05b5e39cba398d"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/history_card.request.json",
+      "sha256": "9a88f881799ea534982054707a02629794a51db7b6360e9f0b1adb4375888538"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/history_card.response.json",
+      "sha256": "a4259f5577542505ddbc3fbca6e999b9a406cf0c22354655c3f3ded7fa4d041d"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/history_card.verification",
+      "sha256": "66628eacbb17ee9de594ad82a455b4f39cb9cfd50871f49028328d9ccbe088f3"
+    },
+    {
+      "path": "stevenmih-3/attempts/20261212T024404Z/peer-key.json",
+      "sha256": "21fcb7bcf0663dc8f66d391722dd25613f844c9974ac087e7ca483180013e868"
+    },
+    {
+      "path": "stevenmih-3/doctor-probe.json",
+      "sha256": "0a8d0449e3544e2b09a09264e87c2ce7c31fa424ea800a229d5df810e28f9423"
+    },
+    {
+      "path": "stevenmih-3/join.json",
+      "sha256": "6bd392bdf7fc3684256f280580a3d1531dd815f83a06c596f3a478490ae4a3ab"
+    },
+    {
+      "path": "stevenmih-3/commitment.json",
+      "sha256": "fb883fed7625db687b450fb51e09871f6110f2b324fdcc1c39afe39d16a1fd59"
+    },
+    {
+      "path": "stevenmih-3/disclosure-policy.json",
+      "sha256": "6757578d2f1075282294161ec9501b80d020c668801ca9d45be1ec049fd44568"
+    },
+    {
+      "path": "stevenmih-3/staple-verify.json",
+      "sha256": "b06cc264b5e4efd9021850ce99b9701212934f2a0274952f938a042a607c0db3"
+    },
+    {
+      "path": "stevenmih-3/doctor-after.json",
+      "sha256": "1a6dda3da70a7aecd7a5783c55049cb68c5cd9fb1788c893d7b82daf258fbc82"
+    },
+    {
+      "path": "stevenmih-3/wire.json",
+      "sha256": "b6172267402531832520c4f7eaff9368c83cc59c20de6b86cc6a50fba6549045"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-12T02:44:04Z",
+  "step": "12"
+}

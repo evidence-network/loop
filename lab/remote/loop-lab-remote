@@ -150,24 +150,104 @@ if not os.path.isfile(os.path.join(part, ".asg-lab-rebuild")):
     fail("the tar has no marker")
 '
 kit_ok() { [[ ${1:-} =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]]; }
-# roll-apply: the environment file's build variables point at the staged dir; every other line stays, and the file is replaced atomically.
+# roll-apply: the environment file's build variables (and pay-lightning's, when the staged dir has it) point at the staged dir, through
+# one marked block at the end of the file; no other line changes (loop#565). The file is replaced atomically, the previous one kept
+# beside it, and only after a fresh bash reads every moved variable as set here, no other variable still pointing into the build being
+# replaced or reading differently, and every moved path readable. The payer's scripts/live_env_repoint.py does the same; this wrapper
+# is deployed alone, so it carries its own copy.
 set_build_py='
-import os, re, shlex, sys
+import hashlib, os, re, shlex, subprocess, sys, time
 path, d = sys.argv[1:]
 want = {"MESH_LLM_BIN": d + "/mesh-llm", "MESH_LLM_RUNTIME": d + "/native-runtimes", "CAPSULES_BIN": d + "/capsules"}
-lines, seen = open(path).read().split("\n"), set()
-for i, l in enumerate(lines):
-    m = re.match(r"^(export\s+)?([A-Z_]+)=", l)
-    if m and m.group(2) in want:
-        lines[i] = (m.group(1) or "") + m.group(2) + "=" + shlex.quote(want[m.group(2)]); seen.add(m.group(2))
-text = "\n".join(lines)
-for k in want:
-    if k not in seen:
-        text = text.rstrip("\n") + "\n" + k + "=" + shlex.quote(want[k]) + "\n"
+# A staged dir with the payment plugin (loop#565): roll-apply installed it on the paying nodes here, so `running` and the
+# wallet setup on this host read the same files.
+if os.path.isfile(d + "/pay-lightning/pay-lightning") and os.path.isfile(d + "/pay-lightning.tar.gz"):
+    with open(d + "/pay-lightning.tar.gz", "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    want.update({"PAY_LIGHTNING_BIN": d + "/pay-lightning/pay-lightning", "PAY_LIGHTNING_ARCHIVE": d + "/pay-lightning.tar.gz",
+                 "PAY_LIGHTNING_SHA256": digest})
+def die(why):
+    sys.stderr.write("loop-lab-remote: roll-apply: " + why + "; the environment file is unchanged\n")
+    sys.exit(1)
+bad = []
+for k, v in want.items():
+    if k == "PAY_LIGHTNING_SHA256":
+        continue
+    if k == "MESH_LLM_RUNTIME":
+        ok = os.path.isdir(v) and os.access(v, os.R_OK | os.X_OK)
+    else:
+        ok = os.path.isfile(v) and os.access(v, os.R_OK)
+    if not ok:
+        bad.append(k)
+if bad:
+    die("not readable as staged: " + ", ".join(bad))
+begin = "# >>> lab roll: the deployed build (the next roll replaces this block) >>>"
+end = "# <<< lab roll <<<"
+old_text = open(path).read()
+kept, block, inside = [], {}, False
+for line in old_text.split("\n"):
+    if line == begin and not inside:
+        inside = True
+    elif line == end and inside:
+        inside = False
+    elif inside:
+        words = shlex.split(line)
+        if len(words) != 2 or words[0] != "export" or "=" not in words[1]:
+            die("the roll block holds a line the roll did not write")
+        name, value = words[1].split("=", 1)
+        block[name] = value
+    else:
+        kept.append(line)
+if inside:
+    die("the roll block has no end line")
+block.update(want)
+text = "\n".join(kept).rstrip("\n") + "\n" + begin + "\n" + "".join("export " + k + "=" + shlex.quote(v) + "\n" for k, v in block.items()) + end + "\n"
 mode = os.stat(path).st_mode & 0o777
 tmp = path + ".roll.tmp"
-open(tmp, "w").write(text)
-os.chmod(tmp, mode)
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    os.fchmod(f.fileno(), mode)
+    f.write(text)
+def sourced(p):
+    clean = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LOGNAME") if k in os.environ}
+    script = "set -a; . " + shlex.quote(os.path.abspath(p)) + " > /dev/null 2>&1 || exit 1; env -0"
+    r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, env=clean)
+    if r.returncode != 0:
+        os.unlink(tmp)
+        die("the environment file could not be sourced")
+    pairs = (e.split("=", 1) for e in r.stdout.decode("utf-8", "replace").split("\0") if "=" in e)
+    return {k: v for k, v in pairs if k not in ("_", "SHLVL", "PWD", "OLDPWD")}
+before, after = sourced(path), sourced(tmp)
+def refuse(why):
+    os.unlink(tmp)
+    die(why)
+wrong = [k for k, v in want.items() if after.get(k) != v]
+if wrong:
+    refuse("sourcing the new file reads another " + ", ".join(wrong))
+gone = {before[k] for k, v in want.items() if k != "PAY_LIGHTNING_SHA256" and before.get(k) and before[k] != v}
+for k in ("MESH_LLM_BIN", "CAPSULES_BIN"):
+    old_dir = os.path.dirname(before.get(k, ""))
+    if old_dir != d and os.path.isfile(os.path.join(old_dir, ".asg-lab-rebuild")):
+        gone.add(old_dir)
+gone = [os.path.realpath(p) for p in gone]
+def points_into(value):
+    for entry in [value] + value.split(":") + re.split(r"[:=\s]+", value):
+        if entry.startswith("/"):
+            e = os.path.realpath(entry)
+            if any(e == p or e.startswith(p + os.sep) for p in gone):
+                return True
+    return False
+stale = sorted(k for k, v in after.items() if k not in want and points_into(v))
+if stale:
+    refuse("still pointing into the build the roll replaces: " + ", ".join(stale))
+lost = sorted(k for k in set(before) | set(after) if k not in want and before.get(k) != after.get(k))
+if lost:
+    refuse("the new file would also change " + ", ".join(lost))
+backup = path + ".pre-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    os.fchmod(f.fileno(), mode)
+    f.write(old_text)
 os.replace(tmp, path)
 '
 node_ok() { [[ ${1:-} =~ ^lab-[1-4]$ ]] && [[ " $LAB_ONLY " == *" $1 "* ]]; }
