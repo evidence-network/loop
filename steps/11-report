@@ -530,14 +530,15 @@ def check_runtime(page, viewer):
 
 
 PROBE = ('setTimeout(function(){var p=document.createElement("pre");p.id="loop-probe";p.textContent=document.body.innerText;'
-         'document.body.appendChild(p);},500);')
+         'document.body.appendChild(p);},10000);')
 
 
 def probe_copy(page, tmp):
     """A copy of the page, for the browser check only, with one script appended that writes document.body.innerText into the page.
 
     innerText is what the browser shows: it leaves out display:none and visibility:hidden content, so no markup or class of the viewer is
-    named. The page's CSP pins its scripts by hash, so the copy's list gains the probe's hash. The candidate itself is never changed."""
+    named. It is read once, 10 s into the page's life in Chrome's virtual time (which runs ahead of the clock, so it costs nothing): a page
+    still moving after that is read as it stands. The page's CSP pins its scripts by hash, so the copy's list gains the probe's hash. The candidate itself is never changed."""
     text = Path(page).read_text(encoding="utf-8")
     pin = "'sha256-" + base64.b64encode(hashlib.sha256(PROBE.encode()).digest()).decode() + "'"
     text = re.sub(r"(script-src )", lambda m: m.group(1) + pin + " ", text, count=1)
@@ -563,7 +564,7 @@ def check_render(page, claim_ids, tmp):
     sandbox = ["--no-sandbox"] if os.environ.get("CI") else []
     r = subprocess.run([chrome, "--headless=new", *sandbox, "--disable-gpu", "--use-mock-keychain", "--password-store=basic",
                         f"--user-data-dir={profile}", "--host-resolver-rules=MAP * ~NOTFOUND", "--enable-logging=stderr", "--v=0",
-                        "--virtual-time-budget=15000", "--dump-dom", probe_copy(page, tmp).resolve().as_uri()],
+                        "--virtual-time-budget=20000", "--dump-dom", probe_copy(page, tmp).resolve().as_uri()],
                        capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
     problems = []
     errors = [l.strip()[:200] for l in r.stderr.splitlines() if re.search(r"CONSOLE.*(Uncaught|Error)|\bERROR:CONSOLE", l)]

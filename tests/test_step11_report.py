@@ -483,6 +483,15 @@ class ReportTest(Base):
         # the same ids in a script or a stylesheet are not shown
         self.assertEqual(self.render_of(self.SHOWN_ONCE + "<script>var a='count:deal term:x';</script><style>/* count:deal term:x */</style>"), failing)
 
+    def test_the_render_check_reads_the_page_after_it_settles(self):
+        """A detail table that appears (or goes away) after the first moments is judged as it stands 10 s in, not as it was at 0.5 s."""
+        shown_late = "<script>setTimeout(function(){document.getElementById('d').hidden=false;},750);</script>"
+        hidden_late = "<script>setTimeout(function(){document.getElementById('d').hidden=true;},750);</script>"
+        table = self.DETAIL.format(attrs=' id="d"')
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + table.replace('id="d"', 'id="d" hidden') + shown_late), [])
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + table + hidden_late),
+                         ["the page does not show 2 of 2 figures from the verified report in the browser"])
+
     def test_a_missing_chrome_is_not_checked_and_a_present_one_is_required_under_loop_require_tools(self):
         with mock.patch.object(step, "chrome_binary", return_value=None):
             f = self.report()
