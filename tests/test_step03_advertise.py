@@ -115,7 +115,9 @@ class StepTest(unittest.TestCase):
         self.assertIn("a rehearsal stand-in in an evidence-commitment/0", f["detail"])
         # A stand-in staple is the /0 gap, owned by loop#410 (the closed plugin issue #266 owns nothing now).
         self.assertNotIn("capsule-cli", f["pinned"])
-        self.assertIn("The stapled checkpoint attestation is step 02's assertion", f["detail"])
+        self.assertIn("The stapled checkpoint attestation is not verified here: step 02 verifies a checkpoint of its own "
+                      "run's log, not the checkpoint this commitment carries. Only its bytes are matched to the committed "
+                      "digest (alice, bob).", f["detail"])
         self.assertIn("The staple of bob is a rehearsal stand-in.", f["detail"])
         # The bytes fetched back are the bytes in the carrier bundle's HEAD.
         repo = self.tmp / "clone"
@@ -142,6 +144,11 @@ class StepTest(unittest.TestCase):
         self.assertEqual(f["result"], "FAIL")
         self.assertEqual(self.nodes(out)["alice"]["errors"], ["signature does not verify under spki"])
         self.assertEqual(finding.check(out.parent), [])
+        # bob passed, so the run lists what it did not verify of bob's checkpoint.
+        self.assertIn({"what": "bob: the stapled checkpoint attestation verifies",
+                       "why": "its bytes match the committed digest; it is not verified here: step 02 verifies a "
+                              "checkpoint of its own run's log, not the checkpoint this commitment carries",
+                       "issue": "evidence-network/loop#619"}, f["not_checked"])
 
     def verified_as(self, **got):
         """Run the step with scripts/staple_verify.verify answering `got` for every real (not stand-in) staple."""
