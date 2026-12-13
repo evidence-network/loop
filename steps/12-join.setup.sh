@@ -41,7 +41,9 @@ read -r viewer_repo viewer_sha < <(dep capsule-viewer)
 # One setup at a time builds into this bin: a second one replacing a binary between the first's build and its stamp would leave a stamp
 # that vouches for a mixed set.
 command -v flock >/dev/null || { echo "12-join.setup: flock is not installed (macOS: brew install flock)" >&2; exit 1; }
-exec 8>"$bin.setup.lock"
+# The lock is named from the resolved directory (scripts/get_release_tools.py installs under the same lock, setup_lock_path).
+bin_real="$(CDPATH= cd -- "$bin" && pwd -P)"
+exec 8>"$bin_real.setup.lock"
 flock 8
 # The viewer's release tags are a build input of its runtime (ts/v<version> on the commit marks the page "released") and can arrive after a
 # merge, so the cache key holds the remote's tag list as well as the commit.

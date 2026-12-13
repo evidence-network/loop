@@ -10,7 +10,7 @@ not win), downloads that release's `capsulectl-<tag>-<os>-<arch>` and
 `capsulectl-book-<tag>-<os>-<arch>` and its SHA256SUMS, refuses a binary whose sha256 is not in SHA256SUMS, and installs them as
 DEST/capsulectl and DEST/capsulectl-book (mode 755, not group-writable: capsulectl refuses a plugin others can write), removing
 the `capsulectl.built-from` and `capsulectl.viewer-built` stamps a source build of steps/12-join.setup.sh left there, which would
-name a build these binaries are not. Released tools carry no viewer build, so steps/11-report refuses them ("capsulectl.viewer-built
+name a build these binaries are not. It waits for the `<bin>.setup.lock` flock a source build holds, so the two never interleave. Released tools carry no viewer build, so steps/11-report refuses them ("capsulectl.viewer-built
 is missing ... run steps/11-report.setup.sh"). It prints
 the two exports join.sh reads and the release it took. It stops with a message when the API cannot be reached, no release
 qualifies, or the release has no binary for this platform (build from source then: the loop's own steps/12-join.setup.sh with a
@@ -19,6 +19,8 @@ The release's sigstore bundles are published beside the binaries for anyone who 
 Standard library only. Exit 0 = installed, 1 = nothing installed (the reason is printed).
 """
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -75,6 +77,28 @@ def sums(text):
     return out
 
 
+def setup_lock_path(dest):
+    """The flock file steps/12-join.setup.sh holds for a source build into the same bin directory: `<bin>.setup.lock` beside it, named
+    from the resolved directory on both sides so a symlinked bin shares one lock."""
+    return Path(os.path.realpath(dest)).with_name(Path(os.path.realpath(dest)).name + ".setup.lock")
+
+
+@contextlib.contextmanager
+def setup_lock(dest):
+    """Wait for, then hold, the lock a source build into DEST holds, so an install cannot replace binaries between a build's start and
+    its stamp (which would vouch for the released binaries as viewer-built). flock releases when the process exits, a crash included."""
+    path = setup_lock_path(dest)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+    except OSError as e:
+        raise ValueError(f"cannot open the lock {path} that a source build into {dest} holds ({e}): nothing installed")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def install(dest, fetch=get, api=API, suffix=None):
     """(release tag, {tool: path}); ValueError says why nothing was installed."""
     suffix = suffix or platform_suffix()
@@ -106,27 +130,28 @@ def install(dest, fetch=get, api=API, suffix=None):
         if expected.get(name) != digest:
             raise ValueError(f"{name}: sha256 {digest} is not the one in {tag}'s SHA256SUMS ({expected.get(name)}): nothing installed")
         got[tool] = data
-    stamps = [dest / "capsulectl.built-from", dest / "capsulectl.viewer-built"]
+    with setup_lock(dest):
+        stamps = [dest / "capsulectl.built-from", dest / "capsulectl.viewer-built"]
 
-    def drop_stamps():
-        for stamp in stamps:
-            stamp.unlink(missing_ok=True)
+        def drop_stamps():
+            for stamp in stamps:
+                stamp.unlink(missing_ok=True)
 
-    staged, paths = {}, {}
-    try:
-        for tool, data in got.items():
-            fd, staged[tool] = tempfile.mkstemp(dir=dest, prefix=f".{tool}.")
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-            os.chmod(staged[tool], 0o755)
-        drop_stamps()  # before the first replace: a replace that fails partway leaves no stamp vouching for a mixed set
-        for tool, tmp in staged.items():
-            os.replace(tmp, dest / tool)
-            paths[tool] = dest / tool
-    finally:
-        for tmp in staged.values():
-            Path(tmp).unlink(missing_ok=True)
-    drop_stamps()  # and after the last: a build that stamped in between does not name these binaries
+        staged, paths = {}, {}
+        try:
+            for tool, data in got.items():
+                fd, staged[tool] = tempfile.mkstemp(dir=dest, prefix=f".{tool}.")
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.chmod(staged[tool], 0o755)
+            drop_stamps()  # before the first replace: a replace that fails partway leaves no stamp vouching for a mixed set
+            for tool, tmp in staged.items():
+                os.replace(tmp, dest / tool)
+                paths[tool] = dest / tool
+        finally:
+            for tmp in staged.values():
+                Path(tmp).unlink(missing_ok=True)
+        drop_stamps()  # and after the last: a build that stamped in between does not name these binaries
     return tag, paths
 
 

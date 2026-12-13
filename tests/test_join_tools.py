@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import test_deps  # noqa: E402
 
 test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
+
+
+HOLDER = ("import fcntl, os, sys\n"
+          "fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o644)\n"
+          "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+          "print('held', flush=True)\n"
+          "sys.stdin.read()\n")  # releases when the test closes stdin, or when it dies (flock goes with the process)
 
 
 def pin(name):
@@ -136,6 +144,33 @@ class SetupPermissionsTest(Tmp):
         self.assertNotIn("fetch_dep", r.stderr)
         for p in (self.bin.parent, self.bin, self.bin / "capsulectl", self.bin / "capsulectl-book"):
             self.assertEqual(p.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH), 0, p)
+
+    def assert_setup_waits_for(self, lock_path, tools):
+        """The real setup, started while another process holds the lock, does nothing until it is released (so the lock this script takes
+        is the file the installer takes)."""
+        holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(lock_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.stdin.close)
+        self.addCleanup(holder.stdout.close)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        p = subprocess.Popen(["bash", "-c", 'umask 002 && exec bash "$0"', str(ROOT / "steps" / "12-join.setup.sh")], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=dict(os.environ, LOOP_TOOLS=str(tools), LOOP_DEPS_BASE=str(self.remote)))
+        time.sleep(1.5)
+        self.assertIsNone(p.poll(), "the setup did not wait for the lock")
+        holder.stdin.close()
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertIn("already in", err)
+
+    def test_the_setup_waits_for_the_lock_an_install_takes(self):
+        self.assert_setup_waits_for(self.tmp / "tools" / "bin.setup.lock", self.tmp / "tools")
+
+    def test_a_symlinked_bin_takes_the_lock_of_the_directory_it_names(self):
+        real = self.tmp / "tools" / "real-bin"
+        self.bin.rename(real)
+        self.bin.symlink_to(real)
+        self.assert_setup_waits_for(self.tmp / "tools" / "real-bin.setup.lock", self.tmp / "tools")
 
     def assert_rebuilds(self, r):
         """Not reused: the setup went on to fetch (the made-up commits cannot be fetched) instead of reporting `already in`."""
