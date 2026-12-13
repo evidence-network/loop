@@ -94,6 +94,14 @@ class StaleTest(unittest.TestCase):
         self.assertIn("capsulectl-book", found[0])
         self.assertIn("steps/12-join.setup.sh", found[0])
 
+    def test_a_plugin_that_cannot_run_is_stale_not_a_traceback(self):
+        self.snapshot()
+        self.capsulectl(NEW, NEW)
+        (self.tools / "bin" / "capsulectl-book").write_text("#!/no/such/interpreter\n")
+        found = tool_cache.stale()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("capsulectl-book: " + str(self.tools / "bin" / "capsulectl-book") + " cannot be run", found[0])
+
     def test_an_old_or_unstamped_capsulectl_is_stale(self):
         self.snapshot()
         self.capsulectl(OLD, OLD)

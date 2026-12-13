@@ -73,8 +73,11 @@ def stale():
             found.append(f"{path.name}: {path} is not one the step uses at this run's commits (steps/{setup}.setup.sh)")
     if core.is_file():
         present = {"capsulectl": True, "capsulectl-book": plugin.is_file()}
-        _, missing = book.capsulectl()
-        found += [f"{m['what']}: {m['why']} (steps/12-join.setup.sh)" for m in missing if present[m["what"]]]
+        try:
+            _, missing = book.capsulectl()
+            found += [f"{m['what']}: {m['why']} (steps/12-join.setup.sh)" for m in missing if present[m["what"]]]
+        except OSError as err:  # the step's own probe runs the plugin: one that cannot be run is named, not a traceback
+            found.append(f"capsulectl-book: {plugin} cannot be run ({err.strerror}) (steps/12-join.setup.sh)")
         # The core is also built from the run's capsule-cli commit, which its stamp names and no step re-reads.
         stamp = _stamp(core.parent / "capsulectl.built-from")
         if len(stamp) == 5 and stamp[4] != finding.need("capsule-cli")[1]:
