@@ -53,8 +53,9 @@ There is no score, rank, rating or leaderboard.
 
 The finding commits `report.json` and the page's sha256 (`report_html_sha256`), not the page: it is about 800 KB and
 the pinned builder rebuilds it byte for byte from `result.bundle.json`. `--page PATH` leaves a local copy to look at.
-`report.json` names what built it (`built_by`: the `--version` line of the pinned `capsulectl` and `capsulectl-book`,
-whose build holds the viewer script). The pinned `capsulectl book report build --seal` renders the page from the report Result's bundle and seals the page's
+`report.json` names what built it (`built_by`: the `--version` line of the pinned `capsulectl` and `capsulectl-book`, and the
+`capsule-viewer` commit, page runtime sha256, runtime build commit and tag they were built with: `versions.lock`'s floating
+`capsule-viewer` row, loop#562; the page's bytes, so its sealed digest, change with the viewer commit). The pinned `capsulectl book report build --seal` renders the page from the report Result's bundle and seals the page's
 sha256, the bundle digest and the Result root as a `report_page_seal` record, under a checkpoint. `book report check
 --page` answers match or mismatch. The seal record is disclosed as `seal.bundle.json`, so the sealed digest stays
 checkable after a scratch book is gone. Page text that names the two questions (did the evidence verify, is this the
@@ -72,6 +73,19 @@ page the publisher issued) is capsule-viewer#158, and a PASS names that gap.
 | result bundle | the report Result's bundle, which the page embeds, is `VALID` | a bundle whose verdict is not VALID |
 | no paid product | no enterprise or paid-product text (prices and payments are allowed) in the page's bundle, its HTML outside scripts, or `report.json` | a figure reading "Upgrade to Enterprise" |
 | no score | no score-like field or word in the page's bundle, its HTML outside scripts, or `report.json` | a figure with a `score` field |
+
+The page is built with the viewer at the run's commit, not a copy vendored by another repository. `steps/12-join.setup.sh`
+replaces the capsule-viewer Go module in the run-local `go.mod`, stages the runtime from that commit's `ts/` with the viewer's own
+`scripts/pageruntime.sh --stage` (needs node and npm) and stamps the binaries it built (`capsulectl.viewer-built`). Step 11 copies the
+stamped binaries into its own run directory, checks their digests, runs only those, builds a candidate page without `--seal`, and
+checks it before sealing:
+
+| Check | Holds when | Planted failure |
+|---|---|---|
+| viewer build | the stamp names the run's `capsule-viewer` commit and the binaries' digests, and the page embeds the stamped runtime's sha256 | tools built at another viewer commit; a missing stamp; a changed binary |
+| renders | headless Chrome opens the candidate page, its script raises no console error, and every figure's summary shows in the page | a page whose runtime throws at start, with the bundle and HTML still valid |
+
+A failing candidate is never sealed. The stapled history-card check (steps 03 and 12) stays on `capsule-cli`.
 
 Each plant has a mutant test: with that check switched off, the plant reads PASS. The builder's viewer script is
 pinned code and isn't scanned. It holds a `rank` variable and the sentence "there is no overall score".

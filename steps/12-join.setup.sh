@@ -7,6 +7,11 @@
 # lock. The binaries go to $LOOP_TOOLS/bin (default
 # ~/.cache/evidence-network-loop/bin), where join.sh and steps/02-book and
 # 12-join look for them, with capsulectl.built-from naming the tag and commit.
+# Both are built with the capsule-viewer commit the run resolved (versions.lock's `capsule-viewer` row, loop#562): its Go module
+# replaces the one the evidencebook tag requires in the run-local go.mod, and its page runtime is staged from that commit's ts/ with the
+# viewer's own scripts/pageruntime.sh --stage (its committed copy can lag ts/), which needs node and npm. capsulectl.viewer-built, written
+# last, records the viewer commit, the staged runtime's sha256, the commit and tag that runtime was built at, and each binary's sha256;
+# steps/11-report runs only binaries that match it.
 # The step also runs aac-go's cross_language binding on each binding record, which
 # steps/01-seal.setup.sh installs; the step stops, and says so, when it is missing.
 # Needs git and go (the version capsulectl/go.mod names, or a newer one); openssl 3
@@ -28,17 +33,33 @@ ROOT="$root"; . "$root/steps/deps.sh"
 read -r core_repo core_tag < <(dep capsulectl)
 read -r book_repo book_tag < <(dep capsulectl-book)
 read -r cli_repo cli_sha < <(dep capsule-cli)
+read -r viewer_repo viewer_sha < <(dep capsule-viewer)
 [ -n "${core_tag:-}" ] && [ -n "${book_tag:-}" ] || { echo "12-join.setup: capsulectl or capsulectl-book is not pinned" >&2; exit 1; }
 # Both come from one evidencebook commit: the plugin embeds the core it is built against.
 [ "$core_repo $core_tag" = "$book_repo $book_tag" ] || {
   echo "12-join.setup: capsulectl ($core_repo $core_tag) and capsulectl-book ($book_repo $book_tag) must resolve to the same commit" >&2; exit 1; }
-# Built already at this commit and capsule-cli commit (steps/02-book.setup.sh runs this script too): nothing to do.
+# The viewer's release tags are a build input of its runtime (ts/v<version> on the commit marks the page "released") and can arrive after a
+# merge, so the cache key holds the remote's tag list as well as the commit.
+viewer_url="${LOOP_DEPS_BASE:-https://github.com}/$viewer_repo"
+viewer_tags="$(git ls-remote --tags "$viewer_url" 'refs/tags/ts/v*' | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)" \
+  || { echo "12-join.setup: cannot list $viewer_repo's tags" >&2; exit 1; }
+sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+stamp="$bin/capsulectl.viewer-built"
+stamp_get() { sed -n "s/^$1 //p" "$stamp" 2>/dev/null | head -n 1; }
+# Built already at this commit, capsule-cli commit and viewer commit and tags (steps/02-book.setup.sh runs this script too): nothing to do.
+# The stamp's binary digests must still match the files, so an interrupted or replaced build is rebuilt, never reused.
 if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
-   [ "$(cut -d' ' -f1,2,4,5 "$bin/capsulectl.built-from" 2>/dev/null)" = "$book_repo $book_tag capsule-cli $cli_sha" ]; then
-  echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag already in $bin" >&2
+   [ "$(cut -d' ' -f1,2,4,5 "$bin/capsulectl.built-from" 2>/dev/null)" = "$book_repo $book_tag capsule-cli $cli_sha" ] && \
+   [ "$(stamp_get viewer)" = "$viewer_repo $viewer_sha" ] && [ "$(stamp_get tags)" = "$viewer_tags" ] && \
+   [ "$(stamp_get capsulectl)" = "$(sha256_of "$bin/capsulectl")" ] && \
+   [ "$(stamp_get capsulectl-book)" = "$(sha256_of "$bin/capsulectl-book")" ]; then
+  echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag with $viewer_repo $viewer_sha already in $bin" >&2
   exit 0
 fi
 command -v go >/dev/null || { echo "12-join.setup: go is not installed" >&2; exit 1; }
+{ command -v node >/dev/null && command -v npm >/dev/null; } || {
+  echo "12-join.setup: node and npm are not installed; the capsule-viewer's page runtime is built from its ts/ (see its ts/package.json engines)" >&2; exit 1; }
+rm -f "$stamp" "$bin/capsulectl.built-from"  # a build that stops partway leaves no stamp that vouches for it
 
 src="$(mktemp -d)"
 trap 'rm -rf "$src"' EXIT
@@ -47,10 +68,22 @@ commit="$(git -C "$src/repo" rev-parse HEAD)"
 # capsule-cli at the run's commit governs the build: the module graph of evidencebook main names a capsule-cli release,
 # and this run's capsule-cli commit replaces it (a run-local go.mod copy; the checkout's own is untouched).
 fetch_dep "$cli_repo" "$cli_sha" "$src/cli" || exit 1
+# capsule-viewer at the run's commit, with its release tags (a depth-1 fetch without them stages a different runtime), and its runtime
+# staged from that commit's ts/. The viewer's Go module is built as it stands; the runtime file it embeds is the staged one.
+mkdir -p "$src/viewer"
+git -C "$src/viewer" init -q
+git -C "$src/viewer" fetch -q --depth 1 "$viewer_url" "$viewer_sha" '+refs/tags/ts/v*:refs/tags/ts/v*' || { echo "12-join.setup: cannot fetch $viewer_repo $viewer_sha" >&2; exit 1; }
+git -C "$src/viewer" -c advice.detachedHead=false checkout -q "$viewer_sha"
+[ "$(git -C "$src/viewer" rev-parse HEAD)" = "$viewer_sha" ] || { echo "12-join.setup: $viewer_repo checkout is not $viewer_sha" >&2; exit 1; }
+(cd "$src/viewer" && scripts/pageruntime.sh --stage >&2) || { echo "12-join.setup: cannot stage the capsule-viewer page runtime at $viewer_sha" >&2; exit 1; }
+runtime_sha="$(sha256_of "$src/viewer/go/pageruntime/evidence-graph.iife.js")"
+runtime_commit="$(sed -n 's/^const Commit = "\([0-9a-f]*\)"$/\1/p' "$src/viewer/go/pageruntime/pageruntime.go")"
+runtime_tag="$(git -C "$src/viewer" tag --points-at "$runtime_commit" 'ts/v*' 2>/dev/null | LC_ALL=C sort | paste -sd, -)"
 CORE=github.com/action-state-group/capsule-cli
+VIEWER=github.com/action-state-group/capsule-viewer/go
 cd "$src/repo/capsulectl"
 cp go.mod "$src/go.mod"; cp go.sum "$src/go.sum"
-go mod edit -modfile="$src/go.mod" -replace "$CORE=$src/cli"
+go mod edit -modfile="$src/go.mod" -replace "$CORE=$src/cli" -replace "$VIEWER=$src/viewer/go"
 # Build with the run-local modfile; -mod=mod lets go.sum grow for the replaced module's own dependencies.
 build() { CGO_ENABLED=0 GOFLAGS=-mod=mod go build -modfile="$src/go.mod" -trimpath -buildvcs=false "$@"; }
 
@@ -65,7 +98,17 @@ build -ldflags "$core_ld -X $CORE/cli.PluginVersion=$book_version -X $CORE/cli.P
 build -ldflags "$core_ld" -o "$bin/capsulectl" "$CORE/cmd/capsulectl"
 echo "$book_repo $book_tag $commit capsule-cli $cli_sha" >"$bin/capsulectl.built-from"
 tighten
+# The stamp is written last, after both binaries are in place.
+cat >"$stamp" <<STAMP
+viewer $viewer_repo $viewer_sha
+tags $viewer_tags
+runtime_sha256 $runtime_sha
+runtime_commit $runtime_commit
+runtime_tag ${runtime_tag:-none}
+capsulectl $(sha256_of "$bin/capsulectl")
+capsulectl-book $(sha256_of "$bin/capsulectl-book")
+STAMP
 
 "$bin/capsulectl" --version >&2
 "$bin/capsulectl-book" --version >&2
-echo "12-join.setup: capsulectl ($CORE $cli_sha) and capsulectl-book, built from $book_repo $book_tag in $bin" >&2
+echo "12-join.setup: capsulectl ($CORE $cli_sha) and capsulectl-book, built from $book_repo $book_tag with $viewer_repo $viewer_sha (runtime $runtime_sha) in $bin" >&2

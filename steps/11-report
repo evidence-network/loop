@@ -49,7 +49,10 @@ Live records are collected by the operator from the lab's own nodes, never throu
 The design is steps/11-report.md. Exit 0 once the finding is written.
 """
 import argparse
+import contextlib
 import fnmatch
+import hashlib
+import html
 import importlib.machinery
 import importlib.util
 import json
@@ -85,7 +88,7 @@ LIVE_KEY_ISSUE = judge10.JUDGE_KEY_ISSUE  # the live judge public key, populatio
 PACK_ISSUE = judge10.GAP_ISSUE  # the pinned pack's own evaluator does not run: step 10 applies its terms itself
 VIEWER_ISSUE = "action-state-group/capsule-viewer#158"
 PROVIDER_DEAL_ISSUE = "Mesh-LLM/capsules-plugin#134"
-PINNED = ["capsulectl", "capsulectl-book"]
+PINNED = ["capsulectl", "capsulectl-book", "capsule-viewer"]
 ASSERTS = ("the report page renders only from step 08's manifest, step 10's Results and the deal and settlement "
            "records they cite, every number on it has a denominator, none of its data is a score, and its byte digest is sealed in the reporting node's book")
 CONTRACT = "loop-report@v0"
@@ -366,8 +369,9 @@ class Reporter:
         return book
 
     def run(self, *args):
-        env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"),
-                   CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(self.capsulectl.parent)))
+        # The plugin search root is the run's own copy of the stamped tools, never an inherited path: an older plugin ahead on
+        # CAPSULECTL_PLUGIN_ROOTS would otherwise be the one that builds and seals the page.
+        env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"), CAPSULECTL_PLUGIN_ROOTS=str(self.capsulectl.parent))
         return subprocess.run([str(self.capsulectl), *args], env=env, capture_output=True, text=True, timeout=300)
 
     def cap(self, *args):
@@ -403,8 +407,15 @@ class Reporter:
         return self.cap("book", "report", "build", "--profile", self.profile, "--bundle", str(bundle), "--card", "outcome",
                         "--out", str(page), "--seal")
 
+    def candidate(self, bundle, page):
+        """The page to be sealed, built first without sealing so it can be checked: the same command as a rebuild."""
+        return self.build_unsealed(bundle, page)
+
     def rebuild(self, bundle, page):
         """The same page again from the same bundle, sealing nothing: the pinned builder is deterministic."""
+        return self.build_unsealed(bundle, page)
+
+    def build_unsealed(self, bundle, page):
         return self.cap("book", "report", "build", "--profile", self.profile, "--bundle", str(bundle), "--card",
                         "outcome", "--out", str(page))
 
@@ -431,13 +442,100 @@ def page_statement(page):
     return b["disclosures"][b["root"]]["agent_input"]["statement"]
 
 
-def tool_versions(capsulectl, plugin):
-    """What the page was built by: each pinned binary's own `--version` line. The viewer is built into capsulectl-book."""
+STAMP_NAME = "capsulectl.viewer-built"
+
+
+def read_stamp(path):
+    """{key: value} from steps/12-join.setup.sh's capsulectl.viewer-built (lines `<key> <value>`); {} when absent."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    return dict(l.split(" ", 1) for l in lines if " " in l)
+
+
+def private_tools(capsulectl, plugin, tmp):
+    """(capsulectl, plugin, viewer) copied into this run's own directory, where every later call runs them.
+
+    The setup stamps the binaries it built with the capsule-viewer commit, the staged runtime's sha256 and each binary's sha256.
+    Refused when the stamp is missing, names another viewer commit than the run's snapshot (versions.lock's capsule-viewer row
+    resolved at the run's start), or does not match the files; the copies are digest-checked again, so a setup that replaces the
+    shared binaries mid-run cannot change what the candidate render and the seal run. The plugin search root is this directory alone."""
+    stamp = read_stamp(capsulectl.parent / STAMP_NAME)
+    if not stamp:
+        raise Refused(f"{capsulectl.parent / STAMP_NAME} is missing: the tools were not built by steps/12-join.setup.sh with the "
+                      "capsule-viewer commit this run resolved; run steps/11-report.setup.sh")
+    repo, ref = finding.need("capsule-viewer")
+    if stamp.get("viewer") != f"{repo} {ref}":
+        raise Refused(f"capsulectl and capsulectl-book were built with capsule-viewer {stamp.get('viewer')}, the run resolved "
+                      f"{repo} {ref}; run steps/11-report.setup.sh")
+    box = Path(tmp) / "tools"
+    box.mkdir()
+    copies = {}
+    for name, src in (("capsulectl", capsulectl), ("capsulectl-book", plugin)):
+        dst = box / name
+        shutil.copyfile(src, dst)
+        dst.chmod(0o755)
+        if finding.sha256(dst) != stamp.get(name):
+            raise Refused(f"{name} is not the binary the setup stamped (sha256 {finding.sha256(dst)[:12]}, stamp "
+                          f"{str(stamp.get(name))[:12]}); run steps/11-report.setup.sh")
+        copies[name] = dst
+    viewer = {"repository": repo, "commit": ref, "runtime_sha256": stamp.get("runtime_sha256"),
+              "runtime_commit": stamp.get("runtime_commit"), "runtime_tag": stamp.get("runtime_tag")}
+    return copies["capsulectl"], copies["capsulectl-book"], viewer
+
+
+def tool_versions(capsulectl, plugin, viewer):
+    """What the page was built by: each pinned binary's own `--version` line, and the capsule-viewer commit and page runtime
+    they were built with."""
     def version(binary):
         r = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         return r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else "unknown"
-    return {"capsulectl": version(capsulectl), "capsulectl-book": version(plugin),
-            "viewer": "the capsule-viewer script built into capsulectl-book, at its version"}
+    return {"capsulectl": version(capsulectl), "capsulectl-book": version(plugin), "viewer": viewer}
+
+
+def chrome_binary():
+    for c in (os.environ.get("CHROME"), shutil.which("google-chrome"), shutil.which("chromium"),
+              "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
+        if c and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def check_runtime(page, viewer):
+    """The runtime the page embeds is the staged runtime the setup stamped: one of the page's inline scripts is exactly its bytes."""
+    digest = viewer.get("runtime_sha256") or ""
+    scripts = re.findall(r"<script>(.*?)</script>", Path(page).read_text(encoding="utf-8"), re.S)
+    if not digest or digest not in {hashlib.sha256(x.encode()).hexdigest() for x in scripts}:
+        return [f"the page does not embed the capsule-viewer page runtime the setup staged at {viewer['commit'][:12]} "
+                f"(runtime sha256 {digest[:12] or 'none'})"]
+    return []
+
+
+def check_render(page, summaries, tmp):
+    """The page opens in headless Chrome, runs its script without a console error, and shows each figure's summary.
+
+    The seal, the rebuilds and the embedded bundle only prove bytes; a viewer whose script throws at start passes all of them.
+    Raises NotChecked when there is no Chrome (the tests refuse that under LOOP_REQUIRE_TOOLS=1)."""
+    chrome = chrome_binary()
+    if not chrome:
+        raise NotChecked("the report page rendered in a browser", "no Chrome is installed (set CHROME to its path)")
+    profile = tempfile.mkdtemp(dir=tmp, prefix="chrome-")
+    r = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--use-mock-keychain", "--password-store=basic",
+                        f"--user-data-dir={profile}", "--enable-logging=stderr", "--v=0", "--virtual-time-budget=15000",
+                        "--dump-dom", Path(page).resolve().as_uri()],
+                       capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+    problems = []
+    errors = [l.strip()[:200] for l in r.stderr.splitlines() if re.search(r"CONSOLE.*(Uncaught|Error)|\bERROR:CONSOLE", l)]
+    if errors:
+        problems.append(f"the page's script raised in the browser: {errors[0]}")
+    dom = " ".join(re.sub(r"<[^>]+>", " ", html.unescape(r.stdout)).split())
+    missing = [s for s in summaries if " ".join(s.split()) not in dom]
+    if r.returncode != 0 or not dom:
+        problems.append(f"the browser could not render the page (exit {r.returncode})")
+    elif missing:
+        problems.append(f"the page does not show {len(missing)} of {len(summaries)} figures from the verified report in the browser")
+    return problems
 
 
 def check_rebuilds(pages, seal_bundle):
@@ -454,8 +552,9 @@ def check_rebuilds(pages, seal_bundle):
     return problems
 
 
-def check_seal(page, answer, seal_bundle, verdict, key):
-    """`book report check` says match, and the disclosed seal record, under the book's key, holds the page's sha256."""
+def check_seal(page, answer, seal_bundle, verdict, key, checked=None):
+    """`book report check` says match, and the disclosed seal record, under the book's key, holds the page's sha256 and, when
+    `checked` is given, the digest of the candidate page the browser check passed: the page sealed is the page checked."""
     problems = []
     digest = f"sha256:{finding.sha256(page)}"
     if answer.get("page") != "match":
@@ -464,8 +563,9 @@ def check_seal(page, answer, seal_bundle, verdict, key):
     b = load(seal_bundle)
     record = (b.get("disclosures", {}).get(b.get("root")) or {}).get("agent_input") or {}
     sealed = (record.get("statement") or {}).get("page_digest")
-    if record.get("record_type") != "report_page_seal" or sealed != digest:
-        problems.append(f"the disclosed seal record holds {str(sealed)[:19]}, the page is {digest[:19]}")
+    expected = f"sha256:{finding.sha256(checked)}" if checked else digest
+    if record.get("record_type") != "report_page_seal" or sealed != expected:
+        problems.append(f"the disclosed seal record holds {str(sealed)[:19]}, the page checked is {expected[:19]}")
     if verdict.get("verdict") != "VALID":
         problems.append(f"the seal record's bundle does not verify: {verdict.get('verdict') or 'no verdict'}")
     if b.get("extensions", {}).get("producer-key/v1", {}).get("public_key") != key:
@@ -606,6 +706,21 @@ def reporting_book(population, pop, keys, tmp, capsulectl):
     return book, judge10.pub_hex(data_dir / "keys" / "node-key.pub.pem")
 
 
+@contextlib.contextmanager
+def plugin_root(path):
+    """CAPSULECTL_PLUGIN_ROOTS is this directory alone while the step runs, whatever the caller exported, for every capsulectl call
+    (step 10's verify_bundle reads the environment): an older plugin ahead on the path is never the one that runs."""
+    old = os.environ.get("CAPSULECTL_PLUGIN_ROOTS")
+    os.environ["CAPSULECTL_PLUGIN_ROOTS"] = str(path)
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("CAPSULECTL_PLUGIN_ROOTS", None)
+        else:
+            os.environ["CAPSULECTL_PLUGIN_ROOTS"] = old
+
+
 def report(run, out, population, pop, population_dir, proof, tmp, page=None):
     """Render, seal and check the page. Returns (problems, lines, the 10 Results whose pack terms step
     10 applied from 08's results, not the pinned evaluator); raises NotChecked or Refused."""
@@ -627,6 +742,14 @@ def report(run, out, population, pop, population_dir, proof, tmp, page=None):
     if not (capsulectl.is_file() and plugin.is_file()):
         raise NotChecked("the report page, built and sealed", f"capsulectl and capsulectl-book are not installed "
                          f"({capsulectl.parent}); steps/11-report.setup.sh installs them")
+    capsulectl, plugin, viewer = private_tools(capsulectl, plugin, tmp)
+    with plugin_root(capsulectl.parent):
+        return report_with(run, out, population, pop, population_dir, proof, tmp, page, judged, record, manifest, source,
+                           capsulectl, plugin, viewer, judge_pub)
+
+
+def report_with(run, out, population, pop, population_dir, proof, tmp, page, judged, record, manifest, source, capsulectl, plugin,
+                viewer, judge_pub):
     finer, rollup, cited, problems = read_results(judged, record, manifest, capsulectl, judge10.pub_hex(judge_pub), tmp)
     if problems:
         raise Refused("; ".join(problems))
@@ -648,6 +771,16 @@ def report(run, out, population, pop, population_dir, proof, tmp, page=None):
     page_out = page
     page = built_page
     book.seal_result(report_doc(figures, digests, rollup), bundle)
+    # The candidate page is built without --seal and checked first (it embeds the staged viewer runtime, it renders in a browser);
+    # a page that fails is never sealed in the reporting book. The sealed page must then be the candidate's bytes.
+    candidate = Path(tmp) / "candidate" / built_page.name
+    candidate.parent.mkdir()
+    book.candidate(bundle, candidate)
+    problems = check_runtime(candidate, viewer)
+    if not problems:
+        problems = check_render(candidate, [c["presentation"]["summary"] for c in page_statement(candidate)["claims"]], tmp)
+    if problems:
+        return problems, [], []
     built = book.seal_page(bundle, page)
     page.chmod(0o644)
     book.disclose(built["page_seal"]["record_id"], seal)
@@ -661,14 +794,14 @@ def report(run, out, population, pop, population_dir, proof, tmp, page=None):
         book.rebuild(bundle, r)
     report_json = {"figures": figures,
                    "report_html_sha256": finding.sha256(page), "report_html_bytes": page.stat().st_size,
-                   "built_by": tool_versions(capsulectl, plugin),
+                   "built_by": tool_versions(capsulectl, plugin, viewer),
                    "manifest_sha256": finding.sha256(source / "08-verify" / "verified.json"),
                    "rollup_sha256": finding.sha256(judged / "bundles" / "rollup.bundle.json")}
     dump(out / "report.json", report_json)
     dump(out / "check.json", {"build": {k: built.get(k) for k in ("bundle_digest", "root", "page_seal", "verdict")},
                               "check": answer, "seal_verdict": verdict.get("verdict")})
     proof += ["report.json", "result.bundle.json", "seal.bundle.json", "check.json"]
-    problems = check_seal(page, answer, seal, verdict, key) + check_rebuilds(rebuilt, seal)
+    problems = check_seal(page, answer, seal, verdict, key, candidate) + check_rebuilds(rebuilt, seal)
     problems += check_result_bundle(judge10.verify_bundle(capsulectl, bundle, tmp))
     statement = page_statement(page)
     problems += check_denominators(statement)

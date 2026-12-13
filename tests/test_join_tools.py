@@ -72,35 +72,94 @@ class JoinPackPolicyTest(Tmp):
 
 
 class SetupPermissionsTest(Tmp):
-    def test_already_built_tools_are_made_not_group_writable(self):
+    """steps/12-join.setup.sh with every tool already built: nothing is fetched or built, so the made-up commits of the test
+    snapshot never reach the network. The viewer's tag list is read from a local repository (LOOP_DEPS_BASE), the one lookup the
+    already-built check makes."""
+
+    def setUp(self):
+        super().setUp()
         sys.path.insert(0, str(ROOT / "steps"))
         import finding
-        repo, tag = finding.need("capsulectl-book")
-        bin_ = self.tmp / "tools" / "bin"
-        bin_.mkdir(parents=True)
+        self.repo, self.tag = finding.need("capsulectl-book")
+        self.cli_repo, self.cli = finding.need("capsule-cli")
+        self.viewer_repo, self.viewer = finding.need("capsule-viewer")
+        self.bin = self.tmp / "tools" / "bin"
+        self.bin.mkdir(parents=True)
         for name in ("capsulectl", "capsulectl-book"):
-            (bin_ / name).write_text("#!/bin/sh\n")
-            (bin_ / name).chmod(0o775)
-        sys.path.insert(0, str(ROOT / "steps"))
-        import finding
-        cli_repo, cli = finding.need("capsule-cli")
-        (bin_ / "capsulectl.built-from").write_text(f"{repo} {tag} {tag} capsule-cli {cli}\n")
+            (self.bin / name).write_text("#!/bin/sh\n")
+            (self.bin / name).chmod(0o775)
+        (self.bin / "capsulectl.built-from").write_text(f"{self.repo} {self.tag} {self.tag} capsule-cli {self.cli}\n")
         # steps/12-join.setup.sh runs steps/capsule-cli.setup.sh first; with that tool already built at the run's commit nothing is fetched
         # (the snapshot's commits are made up in tests, so a fetch would fail and must never be attempted)
         cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
         cli_bin.mkdir(parents=True)
         (cli_bin / "capsulectl").write_text("#!/bin/sh\n")
         (cli_bin / "capsulectl").chmod(0o755)
-        (cli_bin / "capsule-cli.built-from").write_text(f"{cli_repo} {cli} {cli}\n")
-        bin_.chmod(0o775)
-        bin_.parent.chmod(0o775)
-        r = subprocess.run(["bash", "-c", 'umask 002 && exec bash "$0"', str(ROOT / "steps" / "12-join.setup.sh")],
-                           capture_output=True, text=True, env=dict(os.environ, LOOP_TOOLS=str(self.tmp / "tools")))
+        (cli_bin / "capsule-cli.built-from").write_text(f"{self.cli_repo} {self.cli} {self.cli}\n")
+        self.remote = self.tmp / "remote"
+        self.viewer_git = self.remote / self.viewer_repo
+        self.viewer_git.mkdir(parents=True)
+        self.git("init", "-q")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+        self.stamp_it()
+        self.bin.chmod(0o775)
+        self.bin.parent.chmod(0o775)
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.viewer_git), *args], check=True, capture_output=True)
+
+    def sha(self, path):
+        import hashlib
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    def tags_digest(self):
+        out = subprocess.run(["git", "ls-remote", "--tags", str(self.viewer_git), "refs/tags/ts/v*"], check=True,
+                             capture_output=True, text=True).stdout
+        import hashlib
+        return hashlib.sha256("".join(sorted(out.splitlines(keepends=True))).encode()).hexdigest()
+
+    def stamp_it(self, viewer=None):
+        (self.bin / "capsulectl.viewer-built").write_text(
+            f"viewer {self.viewer_repo} {viewer or self.viewer}\ntags {self.tags_digest()}\nruntime_sha256 {'a' * 64}\n"
+            f"runtime_commit {'b' * 40}\nruntime_tag none\ncapsulectl {self.sha(self.bin / 'capsulectl')}\n"
+            f"capsulectl-book {self.sha(self.bin / 'capsulectl-book')}\n")
+
+    def setup_run(self):
+        return subprocess.run(["bash", "-c", 'umask 002 && exec bash "$0"', str(ROOT / "steps" / "12-join.setup.sh")],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              env=dict(os.environ, LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS_BASE=str(self.remote)))
+
+    def test_already_built_tools_are_made_not_group_writable(self):
+        r = self.setup_run()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("already in", r.stderr)
+        self.assertIn("with " + self.viewer_repo + " " + self.viewer + " already in", r.stderr)
         self.assertNotIn("fetch_dep", r.stderr)
-        for p in (bin_.parent, bin_, bin_ / "capsulectl", bin_ / "capsulectl-book"):
+        for p in (self.bin.parent, self.bin, self.bin / "capsulectl", self.bin / "capsulectl-book"):
             self.assertEqual(p.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH), 0, p)
+
+    def assert_rebuilds(self, r):
+        """Not reused: the setup went on to fetch (the made-up commits cannot be fetched) instead of reporting `already in`."""
+        self.assertNotIn("capsulectl and capsulectl-book from", r.stderr)
+        self.assertIn("fetch_dep: cannot fetch", r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_a_viewer_commit_other_than_the_runs_is_rebuilt_not_reused(self):
+        self.stamp_it(viewer="0" * 40)
+        self.assert_rebuilds(self.setup_run())
+
+    def test_a_missing_stamp_is_rebuilt_not_reused(self):
+        (self.bin / "capsulectl.viewer-built").unlink()
+        self.assert_rebuilds(self.setup_run())
+
+    def test_a_replaced_binary_is_rebuilt_not_reused(self):
+        with (self.bin / "capsulectl-book").open("ab") as f:  # an interrupted or concurrent build left other bytes under the stamp
+            f.write(b"#")
+        self.assert_rebuilds(self.setup_run())
+
+    def test_a_viewer_release_tag_that_arrives_later_is_rebuilt_not_reused(self):
+        """The tag is a build input of the staged runtime (the page's "released" marker), and can be pushed after the merge."""
+        self.git("tag", "ts/v0.1.0")
+        self.assert_rebuilds(self.setup_run())
 
 
 if __name__ == "__main__":
