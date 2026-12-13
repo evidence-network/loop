@@ -606,7 +606,7 @@ def carried_checkpoint_log(doc):
         raw = base64.b64decode(doc["checkpoint"]["bytes"], validate=True)
         if raw[:1] != b"\xd2":
             raw = base64.b64decode(json.loads(raw)["statement"], validate=True)
-        return hc.checkpoint_identity(raw)[0]
+        return hc.checkpoint_identity(raw)[0] or None
     except (KeyError, TypeError, ValueError, RecursionError):
         return None
 
@@ -626,7 +626,7 @@ def checkpoint_coverage(doc):
     if not streams or not all(isinstance(s, str) and s for s in streams):
         return "NOT_CHECKED", "a stapled card names no stream"
     return "UNCOVERED", (f"{CHECKPOINT_UNCOVERED}: the carried checkpoint is of log {log}, which no stapled card covers "
-                         f"(the cards cover {', '.join(streams)})")
+                         f"(AAC carriers v0 section 3; the cards cover {', '.join(streams)})")
 
 
 def policy_errors(doc, policy_bytes, spki_der):

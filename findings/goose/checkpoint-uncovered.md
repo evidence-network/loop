@@ -12,7 +12,8 @@ a log that no stapled card covers.
 
 The producer was fixed on 2026-12-10
 ([evidencebook#1466](https://github.com/action-state-group/evidencebook/pull/1466));
-these two files predate the fix and have not been re-published.
+these two files predate the fix and have not been re-published. Re-publishing
+them is tracked in [loop#625](https://github.com/evidence-network/loop/issues/625).
 
 The step 03 findings of the runs from 2026-11-25 on record PASS for them: no
 loop check tested the rule when they ran. They are left as they were recorded,

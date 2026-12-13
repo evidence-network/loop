@@ -476,11 +476,12 @@ class NodeSignedTest(unittest.TestCase):
         self.assertEqual(f["result"], "FAIL")
         self.assertEqual(nodes["alice"]["checkpoint_coverage"], "UNCOVERED")
         self.assertEqual(nodes["alice"]["errors"], [
-            "checkpoint.uncovered: the carried checkpoint is of log goose/node, which no stapled card covers (the cards "
-            "cover deal-cadence/0413); signed 2026-11-01, before the producer's fix of 2026-12-10 "
-            "(action-state-group/evidencebook#1466), and not re-published since"])
+            "checkpoint.uncovered: the carried checkpoint is of log goose/node, which no stapled card covers (AAC carriers "
+            "v0 section 3; the cards cover deal-cadence/0413); signed 2026-11-01, before the producer's fix of 2026-12-10 "
+            "(action-state-group/evidencebook#1466, d9969682), and not re-published since; re-publishing is pending "
+            "(evidence-network/loop#625)"])
         self.assertIn("checkpoint.uncovered", f["detail"])
-        self.assertIn("no node carries a checkpoint of a log", f["asserts"])
+        self.assertIn("name their logs, the checkpoint is of a log", f["asserts"])
         self.assertEqual(finding.check(out.parent), [])
         doc = json.loads((self.pop / "population.json").read_text())
         for n in doc["nodes"]:  # 08 reads the repository's keys: point it at this copy's
@@ -603,7 +604,7 @@ class LiveTest(unittest.TestCase):
         f, out = self.run_live("live-published", carrier)
         self.assertEqual(f["result"], "PASS", f["detail"])
         self.assertNotIn("checkpoint_coverage", json.loads((out / "verification.json").read_text())["nodes"][0])
-        self.assertNotIn("stapled cards covers", f["asserts"])
+        self.assertNotIn("name their logs", f["asserts"])
 
     def stapled_carrier(self, standard, drop=()):
         """A carrier where alice's key published a commitment naming a standard_history/1 staple, with the parts
@@ -724,6 +725,7 @@ class CheckpointCoverageTest(unittest.TestCase):
     def test_a_side_that_names_no_log_is_not_checked_never_a_breach(self):
         for carried in (b"rehearsal stand-in", b'{"statement": "!"}', b"[1]", b"\xd2\x84"):
             self.assertEqual(self.coverage(carried, ["goose/node"])[0], "NOT_CHECKED", carried)
+        self.assertEqual(self.coverage(statement_of(""), ["goose/node"])[0], "NOT_CHECKED")  # an empty name names no log
         self.assertEqual(self.coverage(statement_of("goose/node"), [None])[0], "NOT_CHECKED")
         self.assertEqual(self.coverage(statement_of("goose/node"), [])[0], "NOT_CHECKED")
         self.assertEqual(self.coverage(statement_of("goose/node"), ["goose/node", None])[0], "COVERED")
@@ -734,10 +736,12 @@ class CheckpointCoverageTest(unittest.TestCase):
             errs, _ = cc.check_file(signed["commitment"])
         self.assertEqual([e for e in errs if "uncovered" in e], [])
 
-    def test_the_published_mesh_commitments_are_covered_and_the_two_goose_ones_are_not(self):
+    def test_every_published_commitment_is_covered_but_the_two_awaiting_re_publication(self):
         states = {p.name[:12]: cc.checkpoint_coverage(json.loads(p.read_text()))[0]
                   for p in sorted((ROOT / "nodes" / "commitments").glob("*.json"))}
-        self.assertEqual({k for k, v in states.items() if v == "UNCOVERED"}, {"337117898122", "b5f6e48e8fe2"}, states)
+        # loop#625 re-publishes these two; until then they are the only ones that may break the rule.
+        self.assertLessEqual({k for k, v in states.items() if v == "UNCOVERED"}, {"337117898122", "b5f6e48e8fe2"}, states)
+        self.assertEqual({v for v in states.values()} - {"UNCOVERED"}, {"COVERED"}, states)
 
 
 @unittest.skipUnless(TOOLS, SKIP_WHY)

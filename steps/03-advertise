@@ -85,7 +85,8 @@ ASSERTS_NOSTR = (", and, for a node advertising on Nostr, the announce event rea
                  "exactly the git carrier's commitment bytes (the newest valid commitment on its relays, announced "
                  "by the node)")
 # Added when the responder's checkpoint rule was judged on a node (cc.checkpoint_coverage, loop#621).
-ASSERTS_CHECKPOINT = ", and no node carries a checkpoint of a log that none of its stapled cards covers"
+ASSERTS_CHECKPOINT = (", and, where a node's checkpoint and stapled cards name their logs, the checkpoint is of a log one of those "
+                      "cards covers")
 # A run started before this is judged without that rule, as it was recorded, so step 08 reproduces its bundle (loop#621).
 CHECKPOINT_COVERAGE_SINCE = "2026-12-14T00:00:00Z"
 # evidencebook#1466 made the Goose node carry its own card's checkpoint; a commitment signed before it can carry goose/node's.
@@ -371,7 +372,8 @@ def coverage_errors(doc, rec):
     issued = doc.get("issued_at")
     if cc.carried_checkpoint_log(doc) == "goose/node" and isinstance(issued, str) and issued < GOOSE_PRODUCER_FIXED:
         why += (f"; signed {issued[:10]}, before the producer's fix of {GOOSE_PRODUCER_FIXED} "
-                "(action-state-group/evidencebook#1466), and not re-published since")
+                "(action-state-group/evidencebook#1466, d9969682), and not re-published since; re-publishing is pending "
+                "(evidence-network/loop#625)")
     return [why]
 
 
@@ -440,7 +442,7 @@ def verify_node(out, name, rec, key_id, read, live, coverage=True):
                 if std["report"] is not None:
                     (out / f"{name}.standard-verify.json").write_text(json.dumps(std["report"], indent=2, sort_keys=True) + "\n")
                     proofs.append(f"{name}.standard-verify.json")
-        if coverage:
+        if coverage and not errs:  # judged on a commitment that verifies: a broken one may not be readable at all
             errs += coverage_errors(doc, rec)
     rec["result"] = "FAIL" if errs else "PASS"
     rec["errors"], rec["notes"] = errs, notes
