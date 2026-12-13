@@ -36,6 +36,16 @@ def pin(name):
     raise AssertionError(f"{name} is not pinned")
 
 
+def node20_path(tmp):
+    """PATH with a node 20 and npm stub in front: the setup's node check (loop#571) must not depend on the host's node."""
+    d = Path(tmp) / "node20"
+    d.mkdir(exist_ok=True)
+    for name, body in (("node", "echo 20.11.0"), ("npm", "echo 10.2.4")):
+        (d / name).write_text("#!/bin/sh\n" + body + "\n")
+        (d / name).chmod(0o755)
+    return f"{d}:{os.environ['PATH']}"
+
+
 class Tmp(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -135,7 +145,7 @@ class SetupPermissionsTest(Tmp):
     def setup_run(self):
         return subprocess.run(["bash", "-c", 'umask 002 && exec bash "$0"', str(ROOT / "steps" / "12-join.setup.sh")],
                               capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                              env=dict(os.environ, LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS_BASE=str(self.remote)))
+                              env=dict(os.environ, PATH=node20_path(self.tmp), LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS_BASE=str(self.remote)))
 
     def test_already_built_tools_are_made_not_group_writable(self):
         r = self.setup_run()
@@ -232,9 +242,11 @@ class SetupPermissionsTest(Tmp):
         self.assertIn("needs Node.js 20 or later with npm", lines[0])
         self.assertIn("is version 18.19.1", lines[0])
         self.assertIn("https://nodejs.org/en/download", lines[0])
-        self.assertIn("linux-arm64", lines[0])
+        self.assertIn("Linux ARM64 binaries", lines[0])
+        self.assertIn("tar -xJf node-v*-linux-arm64.tar.xz", lines[0])
+        self.assertIn("lasts only in this terminal", lines[0])
         self.assertIn("export PATH=", lines[0])
-        self.assertIn("from this same terminal", lines[0])
+        self.assertIn("from that terminal", lines[0])
         self.assertNotIn("apt", lines[0])
 
     def test_preflight_names_each_way_node_can_be_missing(self):
@@ -249,13 +261,21 @@ class SetupPermissionsTest(Tmp):
         self.assertEqual(r.returncode, 0, r.stderr)  # node 20 with npm passes whatever the system
         r = self.preflight({**self.NODE18, "uname": "echo Darwin"})
         self.assertIn("brew install node", r.stderr)
-        self.assertIn("brew --prefix node", r.stderr)
+        self.assertIn("macOS installer (.pkg", r.stderr)
+        self.assertIn("open a new terminal window", r.stderr)
 
     def test_preflight_passes_once_node_20_and_npm_are_there_and_builds_nothing(self):
         self.stamp_it(viewer="f" * 40)
         r = self.preflight(self.NODE20)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("fetch_dep", r.stderr)
+
+    def test_preflight_names_no_download_for_an_architecture_it_does_not_know(self):
+        self.stamp_it(viewer="f" * 40)
+        r = self.preflight({**self.NODE18, "uname": 'case "$1" in -m) echo riscv64 ;; *) echo Linux ;; esac'})
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("linux-x64", r.stderr)
+        self.assertIn("for this computer's processor (riscv64)", r.stderr)
 
     def test_preflight_stops_with_the_error_when_the_tag_listing_fails(self):
         r = self.preflight(self.NODE20, remote=self.tmp / "no-such-remote")
@@ -334,7 +354,8 @@ class ViewerFetchTest(Tmp):
         (cli_bin / "capsulectl").chmod(0o755)
         (cli_bin / "capsule-cli.built-from").write_text(f"action-state-group/capsule-cli {cli} {cli}\n")
         r = subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                           env=dict(os.environ, LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps), LOOP_DEPS_BASE=str(self.tmp / "remote")))
+                           env=dict(os.environ, PATH=node20_path(self.tmp), LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps),
+                                    LOOP_DEPS_BASE=str(self.tmp / "remote")))
         self.assertTrue(out.exists(), r.stderr)
         self.assertEqual(out.read_text().strip(), parent, "the tag's commit reached the shallow clone the staging script ran in")
         self.assertNotEqual(r.returncode, 0)  # the fixtures hold no Go module to build

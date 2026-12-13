@@ -14,6 +14,7 @@
 # names the one install command for this system. Go (1.27 or later) and Rust (1.88 or later, cargo and rustc) it installs itself
 # when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
+# LOOP_INSTALL_CAUSE_LOG, when set, receives a copy of the failing setup's log.
 # Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -78,11 +79,6 @@ if ! openssl version 2> /dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; th
   exit 1
 fi
 
-# A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
-# from fetching a toolchain of its own, which would bypass the pinned and checksum-verified one.
-export GOTOOLCHAIN=local
-goose_toolchain_ensure || exit 1
-
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 if [ -z "${LOOP_DEPS:-}" ]; then
@@ -94,6 +90,11 @@ fi
 # Node and npm are checked here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
 # --preflight decides, with its own cache test); a failed check prints the plain-words steps and stops the install (loop#571).
 bash "$ROOT/steps/12-join.setup.sh" --preflight < /dev/null || exit 1
+
+# A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
+# from fetching a toolchain of its own, which would bypass the pinned and checksum-verified one.
+export GOTOOLCHAIN=local
+goose_toolchain_ensure || exit 1
 
 # One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,
 # which outlives this run, and its end is shown only when it fails.
@@ -109,6 +110,8 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
   echo "Building the demo's tools, $n of 5: $what..." >&2
   if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
     tail -n 20 "$logs/$s.log" >&2
+    # A copy for the caller (loop.sh) to point its closing line at: the install-logs file is truncated by the next install.
+    [ -z "${LOOP_INSTALL_CAUSE_LOG:-}" ] || cp "$logs/$s.log" "$LOOP_INSTALL_CAUSE_LOG" 2> /dev/null || true
     echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords from it first)." >&2
     exit 1
   fi

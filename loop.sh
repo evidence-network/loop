@@ -248,15 +248,15 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   fi
   if [ "$rc" -eq 3 ] && [ "$no_install" = no ]; then
     echo "The Goose tools are missing, or older than this run's dependencies. Installing them now (a few minutes)..." >&2
-    "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
+    LOOP_INSTALL_CAUSE_LOG=$goose_work/install-cause.log "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then
       goose_installed=yes
       run_goose; rc=$?
     else
       goose_log=$goose_work/install.log rc=1 goose_install_failed=yes
-      # goose_tools.sh names the failing setup's own log ("the full log is <path>"): it holds the cause, so the closing line points there
-      # and goose-install.log (the whole installer output) is kept beside it (loop#628).
-      goose_cause_log=$(sed -n 's/.*the full log is \(.*\.log\)\. Fix what it names.*/\1/p' "$goose_work/install.log" | tail -n 1)
+      # goose_tools.sh leaves a copy of the failing setup's own log, which holds the cause: the closing line points there and
+      # goose-install.log (the whole installer output) is kept beside it (loop#628).
+      if [ -s "$goose_work/install-cause.log" ]; then goose_cause_log=$goose_work/install-cause.log; fi
     fi
   fi
   case $rc in
@@ -436,8 +436,8 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   logname=goose-rehearsal.log; [ "$goose_install_failed" = yes ] && logname=goose-install.log
   cp "$goose_log" "$out/$logname"
   summary_log=$out/$logname
-  if [ -n "$goose_cause_log" ] && [ -f "$goose_cause_log" ] && cp "$goose_cause_log" "$out/goose-install-$(basename "$goose_cause_log")"; then
-    summary_log=$out/goose-install-$(basename "$goose_cause_log")
+  if [ -n "$goose_cause_log" ] && cp "$goose_cause_log" "$out/goose-install-setup.log"; then
+    summary_log=$out/goose-install-setup.log
   fi
   python3 -B "$ROOT/scripts/goose_summary.py" --out "$out" --state "$goose_state" --work "$goose_work/work" \
     --log "$summary_log" --results "$goose_work/results.txt" --driven "$driven" \

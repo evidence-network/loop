@@ -67,12 +67,18 @@ node_problem() {
   elif ! [ "${major:-0}" -ge 20 ] 2>/dev/null; then found="the node on this terminal's PATH ($(command -v node)) is version $ver"
   else found="npm is missing or does not run"; fi
   if [ "$(uname -s)" = Darwin ]; then
-    how="run: brew install node, then: export PATH=\"\$(brew --prefix node)/bin:\$PATH\""
+    how="download the macOS installer (.pkg, which includes npm) of the newest Node.js LTS from https://nodejs.org/en/download and run it (or, if you use Homebrew, run: brew install node), then open a new terminal window"
   else
-    case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; *) arch=x64 ;; esac
-    how="download the Linux $arch binaries (.tar.xz, which include npm) of the newest Node.js LTS from https://nodejs.org/en/download, unpack them (tar -xJf node-v*-linux-$arch.tar.xz), then run: export PATH=\"<the unpacked folder>/bin:\$PATH\""
+    case "$(uname -m)" in
+      aarch64 | arm64) arch=arm64 label=ARM64 ;; x86_64 | amd64) arch=x64 label=x64 ;; *) arch="" ;;
+    esac
+    if [ -n "$arch" ]; then
+      how="download the Linux $label binaries (.tar.xz, which include npm) of the newest Node.js LTS from https://nodejs.org/en/download, unpack them with: tar -xJf node-v*-linux-$arch.tar.xz, then run: export PATH=\"\$(echo \"\$PWD\"/node-v*-linux-$arch/bin):\$PATH\" (this lasts only in this terminal; to keep it, add that line to your ~/.bashrc or ~/.zshrc)"
+    else
+      how="install Node.js 20 or later with npm built for this computer's processor ($(uname -m)) from https://nodejs.org/en/download or your system's package manager, and put its bin folder first on PATH"
+    fi
   fi
-  echo "12-join.setup: the demo needs Node.js 20 or later with npm to build its report page, and $found. To fix it, $how. Then check that node --version shows v20 or later and npm --version prints a number, and run the same command again from this same terminal." >&2
+  echo "12-join.setup: the demo needs Node.js 20 or later with npm to build its report page, and $found. To fix it, $how. Then check that node --version shows v20 or later and npm --version prints a number, and run the same command again from that terminal." >&2
   return 1
 }
 sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
