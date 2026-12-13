@@ -2,12 +2,16 @@
 
 Run: python3 -m unittest discover -s tests -p test_get_release_tools.py -v
 """
+import fcntl
 import hashlib
 import json
 import os
 import stat
 import sys
+import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +21,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import get_release_tools as grt  # noqa: E402
 
 SUFFIX = "linux-amd64"
+
+HOLDER = ("import fcntl, os, sys\n"
+          "fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o644)\n"
+          "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+          "print('held', flush=True)\n"
+          "sys.stdin.read()\n")  # releases when the test closes stdin, or when it dies (flock goes with the process)
 
 
 def sha(b):
@@ -127,6 +137,69 @@ class InstallTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3", bad_sum=True)])
         self.assertEqual(self.left(dest), list(self.STAMPS))
+
+    def hold(self, lock_path):
+        """A source build in progress: another process holding the lock steps/12-join.setup.sh holds, named here independently of the code under test."""
+        holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(lock_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.stdin.close)
+        self.addCleanup(holder.stdout.close)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        return holder
+
+    def assert_install_waits_for(self, lock_path, dest_arg):
+        """An install started while a build holds the lock replaces nothing and removes no stamp until the build lets go."""
+        dest = self.stamp()
+        for name in ("capsulectl", "capsulectl-book"):
+            (dest / name).write_text("built from source\n")
+        holder = self.hold(lock_path)
+        done = []
+        rels = [self.release("capsulectl/v0.1.3", "v0.1.3")]
+
+        def fetch(url, timeout=60):
+            return json.dumps(rels).encode() if url == "api" else self.files[url]
+
+        reached, real_flock = threading.Event(), fcntl.flock
+
+        def flock_seen(fd, op):
+            reached.set()  # the install is at the lock: what follows is its wait, not a slow start
+            return real_flock(fd, op)
+
+        with mock.patch.object(fcntl, "flock", flock_seen):
+            t = threading.Thread(target=lambda: done.append(grt.install(dest_arg, fetch=fetch, api="api", suffix=SUFFIX)))
+            t.start()
+            self.assertTrue(reached.wait(30), "the install never asked for the lock")
+            time.sleep(0.5)
+        self.assertTrue(t.is_alive(), "the install did not wait for the build's lock")
+        self.assertEqual((dest / "capsulectl").read_text(), "built from source\n")
+        self.assertEqual(self.left(dest), list(self.STAMPS))
+        holder.stdin.close()
+        t.join(30)
+        self.assertFalse(t.is_alive())
+        self.assertEqual((dest / "capsulectl").read_bytes(), b"core v0.1.3")
+        self.assertEqual(self.left(dest), [])
+
+    def test_an_install_waits_for_a_source_build_holding_the_setup_lock(self):
+        self.assert_install_waits_for(self.tmp / "dest.setup.lock", self.tmp / "dest")
+
+    def test_a_symlinked_dest_shares_the_lock_of_the_directory_it_names(self):
+        (self.tmp / "dest").mkdir()
+        (self.tmp / "link").symlink_to(self.tmp / "dest")
+        self.assert_install_waits_for(self.tmp / "dest.setup.lock", self.tmp / "link")
+
+    def test_a_lock_that_cannot_be_opened_installs_nothing_and_names_the_path(self):
+        dest = self.stamp()
+        lock = self.tmp / "dest.setup.lock"
+        lock.mkdir()  # not openable as a file
+        with self.assertRaises(ValueError) as cm:
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertIn(str(lock), str(cm.exception))
+        self.assertEqual(self.left(dest), list(self.STAMPS))
+
+    def test_the_lock_is_the_one_step_12_takes(self):
+        setup = (ROOT / "steps" / "12-join.setup.sh").read_text()
+        self.assertIn('exec 8>"$lock"', setup)
+        self.assertEqual(grt.setup_lock_path(self.tmp / "bin"), Path(os.path.realpath(self.tmp)) / "bin.setup.lock")
 
     def test_the_highest_version_wins_whatever_the_lists_order(self):
         # a backport (v0.1.4) published after v0.2.0 is listed first by GitHub, and must not win
