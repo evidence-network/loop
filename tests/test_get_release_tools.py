@@ -90,6 +90,12 @@ class InstallTest(unittest.TestCase):
         self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
         self.assertEqual(self.left(dest), [])
 
+    def test_a_write_that_fails_before_any_replace_keeps_the_stamps_and_leaves_no_temporary_file(self):
+        dest = self.stamp()
+        with mock.patch.object(grt.os, "chmod", side_effect=[None, OSError("disk full")]), self.assertRaises(OSError):
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), sorted(self.STAMPS))
+
     def test_a_replace_that_fails_partway_leaves_no_stamp(self):
         dest = self.stamp()
         real, done = os.replace, []

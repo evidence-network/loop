@@ -112,15 +112,20 @@ def install(dest, fetch=get, api=API, suffix=None):
         for stamp in stamps:
             stamp.unlink(missing_ok=True)
 
-    drop_stamps()  # before the first replace: a replace that fails partway leaves no stamp vouching for a mixed set
-    paths = {}
-    for tool, data in got.items():
-        fd, tmp = tempfile.mkstemp(dir=dest, prefix=f".{tool}.")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(tmp, 0o755)
-        os.replace(tmp, dest / tool)
-        paths[tool] = dest / tool
+    staged, paths = {}, {}
+    try:
+        for tool, data in got.items():
+            fd, staged[tool] = tempfile.mkstemp(dir=dest, prefix=f".{tool}.")
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.chmod(staged[tool], 0o755)
+        drop_stamps()  # before the first replace: a replace that fails partway leaves no stamp vouching for a mixed set
+        for tool, tmp in staged.items():
+            os.replace(tmp, dest / tool)
+            paths[tool] = dest / tool
+    finally:
+        for tmp in staged.values():
+            Path(tmp).unlink(missing_ok=True)
     drop_stamps()  # and after the last: a build that stamped in between does not name these binaries
     return tag, paths
 
