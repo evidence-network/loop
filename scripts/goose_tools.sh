@@ -14,7 +14,7 @@
 # names the one install command for this system. Go (1.27 or later) and Rust (1.88 or later, cargo and rustc) it installs itself
 # when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
-# LOOP_INSTALL_CAUSE_LOG, when set, receives a copy of the failing setup's log.
+# LOOP_INSTALL_CAUSE_LOG, when set, holds the failing setup's output when this exits 1 from a setup.
 # Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -108,10 +108,10 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
     capsule-cli) what="the history card checker" ;; 02-book) what="the book checker" ;;
   esac
   echo "Building the demo's tools, $n of 5: $what..." >&2
-  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
+  # The caller's copy (LOOP_INSTALL_CAUSE_LOG, which loop.sh points its closing line at) is written as the setup runs, so another install
+  # truncating $logs/$s.log cannot swap it; each setup restarts it, and the one that fails is the last to have written it.
+  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null 2>&1 | tee "${LOOP_INSTALL_CAUSE_LOG:-/dev/null}" > "$logs/$s.log"; then
     tail -n 20 "$logs/$s.log" >&2
-    # A copy for the caller (loop.sh) to point its closing line at: the install-logs file is truncated by the next install.
-    [ -z "${LOOP_INSTALL_CAUSE_LOG:-}" ] || cp "$logs/$s.log" "$LOOP_INSTALL_CAUSE_LOG" 2> /dev/null || true
     echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords from it first)." >&2
     exit 1
   fi

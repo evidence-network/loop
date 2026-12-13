@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -218,7 +219,7 @@ class LoopTest(unittest.TestCase):
         cause.parent.mkdir()
         cause.write_text("npm ERR! the real cause\n12-join.setup: cannot stage the capsule-viewer page runtime at abc\n")
         stub = self.dir / "tools.sh"
-        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\ncp {cause} \"$LOOP_INSTALL_CAUSE_LOG\"\n"
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\ncp {shlex.quote(str(cause))} \"$LOOP_INSTALL_CAUSE_LOG\"\n"
                         f"echo 'Install failed while building the join tool; the full log is {cause}. Fix what it names, then run the command again.' >&2\nexit 1\n")
         stub.chmod(0o755)
         r = self.loop_as_typed("--ecosystem", "goose", env={"LOOP_TOOLS": str(self.dir / "no-tools"), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)})

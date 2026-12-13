@@ -73,7 +73,7 @@ node_problem() {
       aarch64 | arm64) arch=arm64 label=ARM64 ;; x86_64 | amd64) arch=x64 label=x64 ;; *) arch="" ;;
     esac
     if [ -n "$arch" ]; then
-      how="download the Linux $label binaries (.tar.xz, which include npm) of the newest Node.js LTS from https://nodejs.org/en/download, unpack them with: tar -xJf node-v*-linux-$arch.tar.xz, then run: export PATH=\"\$(echo \"\$PWD\"/node-v*-linux-$arch/bin):\$PATH\" (this lasts only in this terminal; to keep it, add that line to your ~/.bashrc or ~/.zshrc)"
+      how="download the Linux $label binaries (.tar.xz, which include npm) of the newest Node.js LTS from https://nodejs.org/en/download, unpack the file you downloaded with: tar -xJf <the downloaded file>, then run: export PATH=\"<the full path of the unpacked folder>/bin:\$PATH\" (this lasts only in this terminal; to keep it, add that line, with the full path filled in, to your ~/.bashrc or ~/.zshrc)"
     else
       how="install Node.js 20 or later with npm built for this computer's processor ($(uname -m)) from https://nodejs.org/en/download or your system's package manager, and put its bin folder first on PATH"
     fi

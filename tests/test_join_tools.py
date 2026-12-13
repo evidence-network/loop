@@ -243,7 +243,8 @@ class SetupPermissionsTest(Tmp):
         self.assertIn("is version 18.19.1", lines[0])
         self.assertIn("https://nodejs.org/en/download", lines[0])
         self.assertIn("Linux ARM64 binaries", lines[0])
-        self.assertIn("tar -xJf node-v*-linux-arm64.tar.xz", lines[0])
+        self.assertIn("tar -xJf <the downloaded file>", lines[0])
+        self.assertIn("<the full path of the unpacked folder>/bin", lines[0])
         self.assertIn("lasts only in this terminal", lines[0])
         self.assertIn("export PATH=", lines[0])
         self.assertIn("from that terminal", lines[0])
@@ -307,8 +308,7 @@ class SetupPermissionsTest(Tmp):
         self.assert_rebuilds(self.setup_run())
 
 
-@unittest.skipUnless(shutil.which("go") and shutil.which("node") and shutil.which("npm") and shutil.which("flock"),
-                     "the setup needs go, node, npm and flock before it fetches the viewer")
+@unittest.skipUnless(shutil.which("go") and shutil.which("flock"), "the setup needs go and flock before it fetches the viewer (node and npm are stubbed)")
 class ViewerFetchTest(Tmp):
     """The setup's viewer fetch with local fixture repositories at real commits: the viewer's release tags reach the staging script
     (a depth-1 fetch without them stages another runtime), and the setup stops at the Go build, which the fixtures do not have."""
