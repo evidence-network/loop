@@ -42,7 +42,7 @@ read -r viewer_repo viewer_sha < <(dep capsule-viewer)
 # that vouches for a mixed set.
 command -v flock >/dev/null || { echo "12-join.setup: flock is not installed (macOS: brew install flock)" >&2; exit 1; }
 # The lock is named from the resolved directory (scripts/get_release_tools.py installs under the same lock, setup_lock_path).
-bin_real="$(CDPATH= cd -- "$bin" && pwd -P)"
+bin_real="$(CDPATH= cd -P -- "$bin" && pwd -P)"
 exec 8>"$bin_real.setup.lock"
 flock 8
 # The viewer's release tags are a build input of its runtime (ts/v<version> on the commit marks the page "released") and can arrive after a

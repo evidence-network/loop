@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests -p test_get_release_tools.py -v
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -158,9 +159,17 @@ class InstallTest(unittest.TestCase):
         def fetch(url, timeout=60):
             return json.dumps(rels).encode() if url == "api" else self.files[url]
 
-        t = threading.Thread(target=lambda: done.append(grt.install(dest_arg, fetch=fetch, api="api", suffix=SUFFIX)))
-        t.start()
-        time.sleep(1)
+        reached, real_flock = threading.Event(), fcntl.flock
+
+        def flock_seen(fd, op):
+            reached.set()  # the install is at the lock: what follows is its wait, not a slow start
+            return real_flock(fd, op)
+
+        with mock.patch.object(grt.fcntl, "flock", flock_seen):
+            t = threading.Thread(target=lambda: done.append(grt.install(dest_arg, fetch=fetch, api="api", suffix=SUFFIX)))
+            t.start()
+            self.assertTrue(reached.wait(30), "the install never asked for the lock")
+            time.sleep(0.5)
         self.assertTrue(t.is_alive(), "the install did not wait for the build's lock")
         self.assertEqual((dest / "capsulectl").read_text(), "built from source\n")
         self.assertEqual(self.left(dest), list(self.STAMPS))

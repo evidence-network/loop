@@ -166,6 +166,13 @@ class SetupPermissionsTest(Tmp):
     def test_the_setup_waits_for_the_lock_an_install_takes(self):
         self.assert_setup_waits_for(self.tmp / "tools" / "bin.setup.lock", self.tmp / "tools")
 
+    def test_a_dotdot_through_a_symlink_names_the_physical_directory(self):
+        """`..` after a symlink: bash's logical `cd` and Python's realpath disagree unless the setup resolves with cd -P."""
+        (self.tmp / "tools" / "sub").mkdir()
+        (self.tmp / "sub-link").symlink_to(self.tmp / "tools" / "sub")
+        (self.tmp / "bin").mkdir()  # what a logical `..` would reach (bash falls back to the physical path only when the logical one is missing)
+        self.assert_setup_waits_for(self.tmp / "tools" / "bin.setup.lock", f"{self.tmp}/sub-link/..")
+
     def test_a_symlinked_bin_takes_the_lock_of_the_directory_it_names(self):
         real = self.tmp / "tools" / "real-bin"
         self.bin.rename(real)
