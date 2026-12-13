@@ -4,6 +4,7 @@ The base run is a copy of population/rehearsal/step10/run with step 10 run over 
 capsulectl-book (steps/11-report.setup.sh); without them those tests SKIP, saying so, and LOOP_REQUIRE_TOOLS=1 makes
 that an error. Each planted failure has a mutant check: with that check switched off, the plant goes through.
 """
+import base64
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -210,7 +211,7 @@ class ReportTest(Base):
             f = self.report()
         self.assertEqual(f["result"], "PASS", f["detail"])
         self.assertEqual(f["not_checked"], [])
-        self.assertEqual(sorted(f["pinned"]), ["capsulectl", "capsulectl-book"])
+        self.assertEqual(sorted(f["pinned"]), ["capsule-viewer", "capsulectl", "capsulectl-book"])
         self.assertEqual([i for _, i in finding.gaps(f["detail"])],
                          [step.PACK_ISSUE, step.VIEWER_ISSUE, step.PROVIDER_DEAL_ISSUE])
         self.assertNotIn("stand-in", f["detail"])
@@ -258,7 +259,10 @@ class ReportTest(Base):
         self.assertEqual(record["report_html_bytes"], self.page.stat().st_size)
         self.assertRegex(record["built_by"]["capsulectl"], r"^capsulectl v\S+ \(commit [0-9a-f]{40}\)$")
         self.assertRegex(record["built_by"]["capsulectl-book"], r"^capsulectl-book v\S+ \(commit [0-9a-f]{40}\)$")
-        self.assertIn("capsulectl-book", record["built_by"]["viewer"])
+        repo, ref = finding.need("capsule-viewer")
+        viewer = record["built_by"]["viewer"]
+        self.assertEqual((viewer["repository"], viewer["commit"]), (repo, ref))
+        self.assertRegex(viewer["runtime_sha256"], r"^[0-9a-f]{64}$")
 
     def test_the_page_rebuilds_to_the_same_bytes_twice_and_those_are_the_sealed_bytes(self):
         self.report()
@@ -308,6 +312,193 @@ class ReportTest(Base):
             page.write_bytes(page.read_bytes() + b"<!-- different -->" * n)
         with self.rebuild_that(second_differs), mock.patch.object(step, "check_rebuilds", return_value=[]):
             self.assertEqual(self.report()["result"], "PASS")
+
+    # --- the capsule-viewer the page is built with (loop#562) -----------------------------------------------------
+    def stamped_tools(self, edit=None, drop_stamp=False):
+        """A copy of the installed tools whose stamp `edit` (a dict of changes) alters, as the tools judge10 finds."""
+        real = step.judge10.tools()
+        box = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "bin"
+        box.mkdir()
+        for f in real[0].parent.iterdir():
+            if f.is_file():
+                shutil.copy2(f, box / f.name)
+        stamp = box / step.STAMP_NAME
+        if drop_stamp:
+            stamp.unlink()
+        elif edit:
+            kv = step.read_stamp(stamp)
+            kv.update(edit)
+            stamp.write_text("".join(f"{k} {v}\n" for k, v in kv.items()))
+        return box / "capsulectl", box / "capsulectl-book"
+
+    def test_the_page_embeds_the_runtime_the_setup_staged_and_its_digest_is_recorded(self):
+        f = self.report()
+        self.assertEqual(f["result"], "PASS", f["detail"])
+        digest = load(self.run / "11-report" / "report.json")["built_by"]["viewer"]["runtime_sha256"]
+        scripts = re.findall(r"<script>(.*?)</script>", self.page.read_text(encoding="utf-8"), re.S)
+        self.assertIn(digest, {hashlib.sha256(x.encode()).hexdigest() for x in scripts})
+
+    def test_planted_tools_built_with_another_viewer_commit_are_refused(self):
+        tools = self.stamped_tools({"viewer": "action-state-group/capsule-viewer " + "0" * 40})
+        with mock.patch.object(step.judge10, "tools", return_value=tools):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("were built with capsule-viewer action-state-group/capsule-viewer " + "0" * 40, f["detail"])
+        self.assertFalse(self.page.exists())
+
+    def test_planted_tools_with_no_viewer_stamp_are_refused(self):
+        with mock.patch.object(step.judge10, "tools", return_value=self.stamped_tools(drop_stamp=True)):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn(f"{step.STAMP_NAME} is missing", f["detail"])
+
+    def test_planted_a_binary_that_is_not_the_stamped_one_is_refused(self):
+        tools = self.stamped_tools()
+        with tools[1].open("ab") as f:
+            f.write(b"\0")
+        with mock.patch.object(step.judge10, "tools", return_value=tools):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("capsulectl-book is not the binary the setup stamped", f["detail"])
+
+    def test_planted_tools_rebuilt_from_other_evidencebook_or_capsule_cli_commits_are_refused(self):
+        for key, name in (("book", "capsulectl-book"), ("cli", "capsule-cli")):
+            with self.subTest(key=key):
+                repo = {"book": "action-state-group/evidencebook", "cli": "action-state-group/capsule-cli"}[key]
+                tools = self.stamped_tools({key: f"{repo} " + "1" * 40})  # the right repository, another commit
+                with mock.patch.object(step.judge10, "tools", return_value=tools):
+                    f = self.report()
+                self.assertEqual(f["result"], "FAIL")
+                self.assertIn(f"built from {name} {repo} " + "1" * 40, f["detail"])
+
+    def test_mutant_without_the_stamp_check_the_other_viewer_commit_passes(self):
+        tools = self.stamped_tools({"viewer": "action-state-group/capsule-viewer " + "0" * 40})
+        real = step.read_stamp
+        fixed = lambda path: {**real(path), "viewer": "%s %s" % finding.need("capsule-viewer")}
+        with mock.patch.object(step.judge10, "tools", return_value=tools), mock.patch.object(step, "read_stamp", fixed):
+            self.assertEqual(self.report()["result"], "PASS")
+
+    def test_an_older_plugin_ahead_on_the_plugin_path_is_never_run(self):
+        decoy = Path(self.tmp.name) / "decoy"
+        decoy.mkdir()
+        (decoy / "capsulectl-book").write_text(f"#!/bin/sh\ntouch {decoy}/ran\nexit 1\n")
+        (decoy / "capsulectl-book").chmod(0o755)
+        with mock.patch.dict(os.environ, {"CAPSULECTL_PLUGIN_ROOTS": str(decoy)}):
+            f = self.report()
+        self.assertEqual(f["result"], "PASS", f["detail"])
+        self.assertFalse((decoy / "ran").exists())
+
+    def candidate_that(self, change):
+        real = step.Reporter.candidate
+
+        def plant(book, bundle, page):
+            real(book, bundle, page)
+            change(Path(page))
+        return mock.patch.object(step.Reporter, "candidate", plant)
+
+    @staticmethod
+    def replace_runtime(page, code):
+        """The page's runtime script replaced by `code`, with the page's CSP hash for it updated, so the browser runs `code`."""
+        text = page.read_text(encoding="utf-8")
+        big = max(re.findall(r"<script>(.*?)</script>", text, re.S), key=len)
+        pin = lambda body: "sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+        assert pin(big) in text
+        page.write_text(text.replace(pin(big), pin(code)).replace(big, code, 1), encoding="utf-8")
+
+    @classmethod
+    def runtime_throws(cls, page):
+        """HTML and bundle stay valid; the page's runtime script raises when it starts."""
+        cls.replace_runtime(page, "throw new Error('planted runtime failure');")
+
+    def test_planted_a_page_whose_runtime_throws_at_start_fails_and_is_never_sealed(self):
+        sealed = []
+        real = step.Reporter.seal_page
+        with self.candidate_that(self.runtime_throws), mock.patch.object(step, "check_runtime", return_value=[]), \
+                mock.patch.object(step.Reporter, "seal_page", lambda *a: sealed.append(a) or real(*a)):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("the page's script raised in the browser", f["detail"])
+        self.assertIn("planted runtime failure", f["detail"])
+        self.assertEqual(sealed, [])
+
+    @classmethod
+    def runtime_noop(cls, page):
+        """HTML and bundle stay valid; the runtime does nothing, so the page stays blank."""
+        cls.replace_runtime(page, "/* planted: draws nothing */")
+
+    def test_planted_a_blank_page_whose_bundle_holds_every_summary_fails_the_browser_check(self):
+        with self.candidate_that(self.runtime_noop), mock.patch.object(step, "check_runtime", return_value=[]):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("the browser shows no text from the page", f["detail"])
+
+    def test_mutant_without_the_runtime_digest_check_a_stamp_naming_another_runtime_passes(self):
+        """The page's CSP pins its script's hash, so a page cannot be made to run another runtime by editing it: the plant is a stamp
+        naming a runtime the page does not carry (a builder that embedded its own vendored copy instead of the staged one)."""
+        tools = self.stamped_tools({"runtime_sha256": "0" * 64})
+        with mock.patch.object(step.judge10, "tools", return_value=tools):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("does not embed the capsule-viewer page runtime the setup staged", f["detail"])
+        with mock.patch.object(step.judge10, "tools", return_value=tools), mock.patch.object(step, "check_runtime", return_value=[]):
+            self.assertEqual(self.report()["result"], "PASS")
+
+    def test_planted_a_page_that_embeds_another_runtime_fails_before_the_browser_check(self):
+        with self.candidate_that(self.runtime_throws), mock.patch.object(step, "check_render", side_effect=AssertionError("not reached")):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("does not embed the capsule-viewer page runtime the setup staged", f["detail"])
+
+    def test_mutant_without_the_browser_check_the_throwing_runtime_passes(self):
+        # The plant changes the candidate only (the builder is the pinned binary), so the seal check, which also sees that the
+        # sealed page is not the page checked, is switched off with the browser check.
+        with self.candidate_that(self.runtime_throws), mock.patch.object(step, "check_runtime", return_value=[]), \
+                mock.patch.object(step, "check_render", return_value=[]), mock.patch.object(step, "check_seal", return_value=[]):
+            self.assertEqual(self.report()["result"], "PASS")
+
+    def test_planted_a_candidate_that_is_not_the_page_sealed_fails(self):
+        with self.candidate_that(lambda page: page.write_bytes(page.read_bytes() + b"<!-- other -->")), \
+                mock.patch.object(step, "check_runtime", return_value=[]), mock.patch.object(step, "check_render", return_value=[]):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("the disclosed seal record holds", f["detail"])
+        self.assertIn("the page checked is", f["detail"])
+
+    def render_of(self, body):
+        """check_render on a small static page in the real Chrome (a page with no CSP, so the probe script needs no pinned hash)."""
+        page = Path(self.tmp.name) / "static.html"
+        page.write_text(f"<!doctype html><html><body>{body}</body></html>", encoding="utf-8")
+        return step.check_render(page, ["count:deal", "term:x"], self.tmp.name)
+
+    SHOWN_ONCE = "<ul><li>count:deal</li><li>term:x</li></ul>"
+    DETAIL = "<table{attrs}><tr><td>count:deal</td><td>term:x</td></tr></table>"
+
+    def test_the_render_check_counts_what_the_browser_shows_not_the_markup(self):
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + self.DETAIL.format(attrs="")), [])
+        failing = ["the page does not show 2 of 2 figures from the verified report in the browser"]
+        self.assertEqual(self.render_of(self.SHOWN_ONCE), failing)  # the verdict list alone
+        for attrs in (" hidden", ' style="display:none"', ' style="visibility:hidden"'):  # the detail rows exist but are not shown
+            with self.subTest(attrs=attrs):
+                self.assertEqual(self.render_of(self.SHOWN_ONCE + self.DETAIL.format(attrs=attrs)), failing)
+        # the same ids in a script or a stylesheet are not shown
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + "<script>var a='count:deal term:x';</script><style>/* count:deal term:x */</style>"), failing)
+
+    def test_the_render_check_reads_the_page_after_it_settles(self):
+        """A detail table that appears (or goes away) after the first moments is judged as it stands 10 s in, not as it was at 0.5 s."""
+        shown_late = "<script>setTimeout(function(){document.getElementById('d').hidden=false;},750);</script>"
+        hidden_late = "<script>setTimeout(function(){document.getElementById('d').hidden=true;},750);</script>"
+        table = self.DETAIL.format(attrs=' id="d"')
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + table.replace('id="d"', 'id="d" hidden') + shown_late), [])
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + table + hidden_late),
+                         ["the page does not show 2 of 2 figures from the verified report in the browser"])
+
+    def test_a_missing_chrome_is_not_checked_and_a_present_one_is_required_under_loop_require_tools(self):
+        with mock.patch.object(step, "chrome_binary", return_value=None):
+            f = self.report()
+        self.assertEqual(f["result"], "NOT_CHECKED")
+        self.assertIn("no Chrome is installed", json.dumps(f["not_checked"]))
+        if os.environ.get("LOOP_REQUIRE_TOOLS") == "1":
+            self.assertIsNotNone(step.chrome_binary(), "LOOP_REQUIRE_TOOLS=1: Chrome is required for the page render check")
 
     def test_a_free_exchange_stays_in_the_denominator_and_is_no_gap(self):
         # The stand-in settles four exchanges and seals one deal: the other three are free, and no gap.
@@ -505,7 +696,6 @@ class ReportTest(Base):
             f = self.report()
         self.assertEqual(f["result"], "FAIL")
         self.assertIn("do not match the sealed digest: book report check says mismatch", f["detail"])
-        self.assertIn("the disclosed seal record holds", f["detail"])
 
     def test_mutant_without_the_seal_check_the_changed_page_passes(self):
         with self.page_changed_after_sealing(), mock.patch.object(step, "check_seal", return_value=[]):

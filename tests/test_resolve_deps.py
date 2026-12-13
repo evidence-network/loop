@@ -124,6 +124,19 @@ class ResolveTest(Base):
         self.assertEqual(r.stdout.strip(), str(out))
         self.assertIn(shas["main"], r.stderr)
 
+    def test_the_capsule_viewer_row_resolves_to_its_own_main_and_is_recorded(self):
+        """loop#562: the snapshot (deps.json, which RUN.json copies) holds the viewer commit step 11 builds its page with."""
+        lock = self.lock("capsule-viewer action-state-group/capsule-viewer main", "reporter evidence-network/loop " + "a" * 40)
+        seen = []
+
+        def lookup(repo, ref, base):
+            seen.append((repo, ref))
+            return "main", "b" * 40
+        doc = resolve_deps.resolve(lock, lookup=lookup)
+        self.assertEqual(seen, [("action-state-group/capsule-viewer", "main")])
+        row = next(d for d in doc["dependencies"] if d["name"] == "capsule-viewer")
+        self.assertEqual((row["repository"], row["ref"], row["sha"]), ("action-state-group/capsule-viewer", "main", "b" * 40))
+
     def test_the_committed_lock_resolves_every_floating_row_in_a_test_snapshot(self):
         import test_deps
         snap = test_deps.snapshot(ROOT / "versions.lock")

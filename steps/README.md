@@ -41,7 +41,7 @@ steps/<NN>-<name> --population <population dir> --out <findings dir>/<NN>-<name>
   checked; each part not checked is a `{what, why, issue}` entry naming the
   issue that owns it.
 - Every component it uses is named in `pinned` by its `versions.lock` name.
-  A step never uses an unpinned version.
+  A step never uses an unpinned version. (Step 11's `pinned` includes `capsule-viewer`, the commit its page is built with.)
 - It exits 0 once it has written its finding, whatever the result. Non-zero
   means the step itself broke; `loop.sh` then records a `FAIL` for it.
 - `steps/<NN>-<name>.setup.sh` installs what the step needs from

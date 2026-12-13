@@ -19,7 +19,7 @@
 
 | Rows | Ref | Why |
 | --- | --- | --- |
-| the ASG repositories: `capsulectl`, `capsulectl-book`, `capsule-cli`, `evidencebook`, `evidencebook-crate`, `checkpointed-local-log`, `aac-rust`, `evidence-request`, `capsules-evidence-request`, `capsule-emit`, `aac-go`, `inference-deals`, `goose-g1`, `capsule-engine` | `main` | we iterate fast; a pin only hides a break or a fix on a dependency's main |
+| the ASG repositories: `capsulectl`, `capsulectl-book`, `capsule-cli`, `capsule-viewer`, `evidencebook`, `evidencebook-crate`, `checkpointed-local-log`, `aac-rust`, `evidence-request`, `capsules-evidence-request`, `capsule-emit`, `aac-go`, `inference-deals`, `goose-g1`, `capsule-engine` | `main` | we iterate fast; a pin only hides a break or a fix on a dependency's main |
 | `mesh-llm`, `demo-mesh-llm` | fixed commit 3f8da458 (lab/asg-2026-11-26): **an exception, not the policy** | meant to float on the newest `lab/asg-*` branch of `ethanyzhang/mesh-llm`; the newest branches no longer carry Mesh-LLM/mesh-llm#3066, which step 06 needs (run 2026-11-29-live-4), so both rows wait for a branch that does (lane mesh-3066-fix; loop#517) and then move to `lab/asg-*` in a one-line PR |
 | `pay-lightning` | `main` | the payment plugin's own main |
 | `capsules` | `main` | the plugin's own main; main's 0.1.25 failed live step 12 only through capsules-plugin#445 (fixed at 8294e632, verified on the lab, loop#524) |
@@ -41,7 +41,10 @@ is no fallback to an older commit. The test suites use made-up commits (`scripts
 What the run builds from those commits:
 
 - Go (`capsulectl`, `capsulectl-book`, `capsule-cli`, the Goose node's `capsulectl-deal`, `aac-go`): from a checkout at the commit. capsule-cli at its
-  commit replaces the release evidencebook's `go.mod` names, in a run-local `go.mod`, so the commit the run recorded is the one in the binary.
+  commit replaces the release evidencebook's `go.mod` names, in a run-local `go.mod`, so the commit the run recorded is the one in the binary. The
+  same go.mod replaces the `capsule-viewer/go` module with the run's `capsule-viewer` commit, and the page runtime is staged from that commit's `ts/`
+  (`scripts/pageruntime.sh --stage`, node and npm needed): step 11's report page is built by the viewer at that commit, `capsulectl.viewer-built`
+  stamps what was built, and step 11 runs only the stamped binaries (loop#562). A host that runs step 11 needs node and npm for the setup and Chrome for the page's render check. The stapled history-card check stays on `capsule-cli`.
 - Rust (steps 02, 05, `ledger-check`): the driver builds against checkouts of evidencebook and checkpointed-local-log, with agent-action-capsule and
   evidence-request patched to their checkouts where evidencebook main's own requirements admit them (`steps/rust_main_deps.py`). A crate whose
   requirement does not admit another's main keeps the release it names (evidencebook main asked for agent-action-capsule ^0.13 while that
