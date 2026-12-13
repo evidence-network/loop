@@ -68,8 +68,8 @@ as `not_checked` when nothing verified them here:
   ([loop#619](https://github.com/evidence-network/loop/issues/619)): a verifier of
   the commitment reads the carried checkpoint for nothing else (AAC
   evidence-commitment carriers v0 §3 and §6 V3), and the `checkpoint_key` that would
-  check it comes from a card in the same commitment, so a pass would only be
-  self-attestation. Trust in a checkpoint (witnesses, first-use pins,
+  check it is one the commitment's signer chose to name, so a pass would bind
+  nothing. Trust in a checkpoint (witnesses, first-use pins,
   consistency) is the asker's admission pack's, on the stapled cards (§6 V6, §7).
 
 Per-node inputs are read from `DIR/advertise/<name>/` (`commitment.json`

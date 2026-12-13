@@ -147,8 +147,8 @@ class StepTest(unittest.TestCase):
         self.assertIn({"what": "bob: the stapled checkpoint attestation verifies",
                        "why": "its bytes are not empty and match the committed digest; its signature is not verified "
                               "here, by design: AAC carriers v0 reads it for nothing else, a checkpoint_key the same "
-                              "commitment names would only be self-attestation, and checkpoint trust is the asker's "
-                              "admission pack's (section 7)",
+                              "commitment names is one its signer chose, which binds nothing, and checkpoint trust is the "
+                              "asker's admission pack's (section 7)",
                        "issue": "evidence-network/loop#619"}, f["not_checked"])
 
     def verified_as(self, **got):

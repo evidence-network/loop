@@ -96,11 +96,11 @@ STAPLE_ISSUE = "evidence-network/loop#410"
 LIVE_GAP = ("the pinned capsules plugin signs and serves the node's commitment and returns it to its operator "
             "(capsules-plugin PR #75, in the pin), but it has not been published to nodes/commitments/ yet")
 LIVE_ISSUE = NO_ISSUE_YET
-CHECKPOINT_ISSUE = "evidence-network/loop#619"  # the ruling: digest only, by design
+CHECKPOINT_ISSUE = "evidence-network/loop#619"  # the non-stop decision: digest only, by design
 # The carried checkpoint (AAC carriers v0 section 6 V3 reads it for this and nothing else).
 CHECKPOINT_BY_DESIGN = ("its bytes are not empty and match the committed digest; its signature is not verified here, by "
-                        "design: AAC carriers v0 reads it for nothing else, a checkpoint_key the same commitment names would "
-                        "only be self-attestation, and checkpoint trust is the asker's admission pack's (section 7)")
+                        "design: AAC carriers v0 reads it for nothing else, a checkpoint_key the same commitment names is one "
+                        "its signer chose, which binds nothing, and checkpoint trust is the asker's admission pack's (section 7)")
 GIT_ID = ["-c", "user.name=loop rehearsal", "-c", "user.email=rehearsal@loop.invalid", "-c", "commit.gpgsign=false"]
 
 # Called with the carrier's work tree after the files are written and before
