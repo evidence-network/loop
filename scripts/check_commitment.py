@@ -120,6 +120,7 @@ STD_BYTES = "standard_history.bytes_mismatch"
 STD_NOT_ANSWER = "standard_history.not_an_answer"
 STD_NOT_SUBJECT = "standard_history.not_its_subject"
 STD_REQUEST = "standard_history.request_mismatch"
+CHECKPOINT_UNCOVERED = "checkpoint.uncovered"
 # The note verify() returns when the staple bytes are not supplied; callers match on it, so it is written once.
 STD_NOT_SUPPLIED = "standard_history staple bytes not supplied"
 OPAQUE = {("checkpoint", "bytes"), ("history_card", "bytes")}
@@ -596,6 +597,36 @@ def checkpoint_errors(doc):
     """The carried checkpoint: non-empty bytes that match their digest (AAC carriers v0 section 6 V3), and nothing else."""
     raw, errs = _decoded(doc["checkpoint"], "checkpoint")
     return ["checkpoint.bytes is empty"] if raw == b"" else errs
+
+
+def carried_checkpoint_log(doc):
+    """The log the carried checkpoint's statement names, or None when checkpoint.bytes is neither the signed statement
+    (a COSE_Sign1) nor an attestation holding it, base64, in `statement` (join.sh's form). No signature is verified."""
+    try:
+        raw = base64.b64decode(doc["checkpoint"]["bytes"], validate=True)
+        if raw[:1] != b"\xd2":
+            raw = base64.b64decode(json.loads(raw)["statement"], validate=True)
+        return hc.checkpoint_identity(raw)[0]
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def checkpoint_coverage(doc):
+    """(state, why) of the responder rule of AAC carriers v0 section 3, "Which checkpoint": it MUST NOT carry a checkpoint
+    of a log that no stapled card covers. State is COVERED, UNCOVERED (why starts with CHECKPOINT_UNCOVERED) or
+    NOT_CHECKED (the checkpoint names no log, or a stapled card names no stream and none matches).
+
+    It judges the responder, so verify() does not call it: a verifier compares the checkpoint with no card."""
+    log = carried_checkpoint_log(doc)
+    if log is None:
+        return "NOT_CHECKED", "checkpoint.bytes name no log"
+    streams = [entry.get("stream") for entry in hc.entries(doc)]
+    if log in streams:
+        return "COVERED", ""
+    if not streams or not all(isinstance(s, str) and s for s in streams):
+        return "NOT_CHECKED", "a stapled card names no stream"
+    return "UNCOVERED", (f"{CHECKPOINT_UNCOVERED}: the carried checkpoint is of log {log}, which no stapled card covers "
+                         f"(the cards cover {', '.join(streams)})")
 
 
 def policy_errors(doc, policy_bytes, spki_der):
