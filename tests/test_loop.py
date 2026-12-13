@@ -212,6 +212,38 @@ class LoopTest(unittest.TestCase):
         self.assertTrue(last.startswith("NOTHING RAN: the install finished but the Goose tools are still missing"), last)
         self.assertIn("scripts/goose_tools.sh --check", last)  # not "run the install", which just succeeded
 
+    def test_a_failed_install_points_next_at_the_setup_log_that_holds_the_cause_and_keeps_the_whole_output(self):
+        """loop#628: the closing line names the failing setup's own log; goose-install.log (the whole output) stays beside it."""
+        cause = self.dir / "install-logs" / "12-join.log"
+        cause.parent.mkdir()
+        cause.write_text("npm ERR! the real cause\n12-join.setup: cannot stage the capsule-viewer page runtime at abc\n")
+        stub = self.dir / "tools.sh"
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --check ] && exit 1\n"
+                        f"echo 'Install failed while building the join tool; the full log is {cause}. Fix what it names, then run the command again.' >&2\nexit 1\n")
+        stub.chmod(0o755)
+        r = self.loop_as_typed("--ecosystem", "goose", env={"LOOP_TOOLS": str(self.dir / "no-tools"), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
+        kept = out / "goose-install-12-join.log"
+        self.assertIn("the real cause", kept.read_text())
+        self.assertIn("Install failed while building the join tool", (out / "goose-install.log").read_text())
+        last = r.stdout.splitlines()[-1]
+        self.assertIn(f"Next: read {kept}", last)
+        self.assertIn("cannot stage the capsule-viewer page runtime", last)
+
+    def test_a_node_failure_puts_the_install_steps_in_the_closing_line(self):
+        stub = self.dir / "tools.sh"
+        stub.write_text("#!/bin/sh\n[ \"$1\" = --check ] && exit 1\n"
+                        "echo '12-join.setup: the demo needs Node.js 20 or later with npm to build its report page, and node is not installed. "
+                        "To fix it, run: brew install node. Then check that node --version shows v20 or later, and run the same command again from this same terminal.' >&2\nexit 1\n")
+        stub.chmod(0o755)
+        r = self.loop_as_typed("--ecosystem", "goose", env={"LOOP_TOOLS": str(self.dir / "no-tools"), "LOOP_GOOSE_TOOLS_SCRIPT": str(stub)})
+        last = r.stdout.splitlines()[-1]
+        self.assertIn("needs Node.js 20 or later with npm", last)
+        self.assertIn("brew install node", last)
+        out = self.dir / "findings" / "goose" / f"{dt.datetime.now(dt.timezone.utc):%F}-rehearsal"
+        self.assertIn(f"Next: read {out / 'goose-install.log'}", last)
+
     @unittest.skipIf(subprocess.run(["/bin/bash", "-c", '[ "${BASH_VERSINFO[0]}" -ge 4 ]']).returncode == 0,
                      "the system bash is 4 or later")
     def test_a_stock_bash_3_says_nothing_ran_with_the_fix_and_exits_2_and_finds_a_newer_bash_when_there_is_one(self):

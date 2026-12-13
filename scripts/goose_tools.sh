@@ -9,7 +9,8 @@
 # `--check` installs nothing: exit 0 when every one of those tools is there and, when LOOP_DEPS names this run's dependency
 # snapshot, was installed at that snapshot (the steps refuse tools built at older commits, and a dependency's main moves daily);
 # exit 1 when one is missing or older. A finished install records its snapshot in $LOOP_TOOLS/goose-tools.snapshot.
-# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock and network; it checks them first and
+# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock, node 20 or later with npm (only when step 12's
+# build is not already in place) and network; it checks them first and
 # names the one install command for this system. Go (1.27 or later) and Rust (1.88 or later, cargo and rustc) it installs itself
 # when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
@@ -89,6 +90,10 @@ if [ -z "${LOOP_DEPS:-}" ]; then
     || { cat "$work/resolve.log" >&2; echo "goose_tools: cannot resolve the dependencies the setups build from: check your network and run this again; if it fails the same way, report it at https://github.com/evidence-network/loop/issues" >&2; exit 1; }
   export LOOP_DEPS="$work/deps.json"
 fi
+
+# Node and npm are checked here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
+# --preflight decides, with its own cache test); a failed check prints the plain-words steps and stops the install (loop#571).
+bash "$ROOT/steps/12-join.setup.sh" --preflight < /dev/null || exit 1
 
 # One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,
 # which outlives this run, and its end is shown only when it fails.

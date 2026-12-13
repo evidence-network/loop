@@ -228,7 +228,7 @@ PY
 # shellcheck source=scripts/goose_toolchain.sh
 . "$ROOT/scripts/goose_toolchain.sh"
 { [ "$ecosystem" = goose ] || [ "$stage" = cross ]; } && goose_toolchain_use  # live runs too: step 01 reads the installed Go
-goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
+goose_cause_log="" goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   goose_driven=$(python3 -B "$ROOT/scripts/goose_rehearsal.py" --steps)
   goose_work=$(mktemp -d) && trap 'rm -rf "$goose_work"' EXIT
@@ -254,6 +254,9 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
       run_goose; rc=$?
     else
       goose_log=$goose_work/install.log rc=1 goose_install_failed=yes
+      # goose_tools.sh names the failing setup's own log ("the full log is <path>"): it holds the cause, so the closing line points there
+      # and goose-install.log (the whole installer output) is kept beside it (loop#628).
+      goose_cause_log=$(sed -n 's/.*the full log is \(.*\.log\)\. Fix what it names.*/\1/p' "$goose_work/install.log" | tail -n 1)
     fi
   fi
   case $rc in
@@ -432,8 +435,12 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   for nn in $goose_driven; do [[ " $steps " == *" $nn "* ]] && driven="$driven $nn"; done  # only the steps this run selected
   logname=goose-rehearsal.log; [ "$goose_install_failed" = yes ] && logname=goose-install.log
   cp "$goose_log" "$out/$logname"
+  summary_log=$out/$logname
+  if [ -n "$goose_cause_log" ] && [ -f "$goose_cause_log" ] && cp "$goose_cause_log" "$out/goose-install-$(basename "$goose_cause_log")"; then
+    summary_log=$out/goose-install-$(basename "$goose_cause_log")
+  fi
   python3 -B "$ROOT/scripts/goose_summary.py" --out "$out" --state "$goose_state" --work "$goose_work/work" \
-    --log "$out/$logname" --results "$goose_work/results.txt" --driven "$driven" \
+    --log "$summary_log" --results "$goose_work/results.txt" --driven "$driven" \
     $([ "$no_install" = yes ] && echo --no-install) $([ "$status" -ne 0 ] && echo --checks-failed) \
     $([ "$goose_install_failed" = yes ] && echo --install-failed) $([ "$goose_installed" = yes ] && echo --installed)
   src=$?

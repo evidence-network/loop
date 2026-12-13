@@ -16,7 +16,10 @@
 # steps/01-seal.setup.sh installs; the step stops, and says so, when it is missing.
 # Needs git and go (the version capsulectl/go.mod names, or a newer one); openssl 3
 # and python3 come from the host.
+# `--preflight` (scripts/goose_tools.sh runs it before building anything) does only the cache test and, when a rebuild is needed, the
+# node and npm check, so a machine without them is told so up front instead of after the other tools are built.
 set -euo pipefail
+preflight=no; [ "${1:-}" = --preflight ] && preflight=yes
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bin="${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/bin"
 mkdir -p "$bin"
@@ -26,7 +29,7 @@ mkdir -p "$bin"
 tighten() { chmod go-w "$bin" "$(dirname "$bin")"; for f in "$bin/capsulectl" "$bin/capsulectl-book"; do [ -e "$f" ] && chmod 755 "$f"; done; return 0; }
 tighten
 # The capsule-cli whose `verify --history` checks the stapled history_card/1 (its own pin, built by its own script).
-"$root/steps/capsule-cli.setup.sh"
+[ "$preflight" = yes ] || "$root/steps/capsule-cli.setup.sh"
 
 # shellcheck source=steps/deps.sh
 ROOT="$root"; . "$root/steps/deps.sh"
@@ -52,6 +55,26 @@ flock 8
 viewer_url="${LOOP_DEPS_BASE:-https://github.com}/$viewer_repo"
 viewer_tags="$(git ls-remote --tags "$viewer_url" 'refs/tags/ts/v*' | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)" \
   || { echo "12-join.setup: cannot list $viewer_repo's tags" >&2; exit 1; }
+# The page runtime is built with node and npm (the capsule-viewer's ts/package.json engines: node >=20). One line, so the closing line
+# of a failed install quotes all of it; apt's nodejs is 18 on Ubuntu 24.04 and carries no npm, so it is not offered.
+node_problem() {
+  local ver="" major="" found npmv="" arch how
+  command -v node >/dev/null 2>&1 && ver="$(node -p 'process.versions.node' 2>/dev/null)" || ver=""
+  major="${ver%%.*}"
+  command -v npm >/dev/null 2>&1 && npmv="$(npm --version 2>/dev/null)" || npmv=""
+  if [ -n "$ver" ] && [ "${major:-0}" -ge 20 ] 2>/dev/null && [ -n "$npmv" ]; then return 0; fi
+  if [ -z "$ver" ]; then found="node is not installed"
+  elif ! [ "${major:-0}" -ge 20 ] 2>/dev/null; then found="the node on this terminal's PATH ($(command -v node)) is version $ver"
+  else found="npm is missing or does not run"; fi
+  if [ "$(uname -s)" = Darwin ]; then
+    how="run: brew install node, then: export PATH=\"\$(brew --prefix node)/bin:\$PATH\""
+  else
+    case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; *) arch=x64 ;; esac
+    how="download the Linux $arch binaries (.tar.xz, which include npm) of the newest Node.js LTS from https://nodejs.org/en/download, unpack them (tar -xJf node-v*-linux-$arch.tar.xz), then run: export PATH=\"<the unpacked folder>/bin:\$PATH\""
+  fi
+  echo "12-join.setup: the demo needs Node.js 20 or later with npm to build its report page, and $found. To fix it, $how. Then check that node --version shows v20 or later and npm --version prints a number, and run the same command again from this same terminal." >&2
+  return 1
+}
 sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 stamp="$bin/capsulectl.viewer-built"
 stamp_get() { sed -n "s/^$1 //p" "$stamp" 2>/dev/null | head -n 1; }
@@ -66,9 +89,9 @@ if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
   echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag with $viewer_repo $viewer_sha already in $bin" >&2
   exit 0
 fi
+node_problem || exit 1
+[ "$preflight" = no ] || exit 0
 command -v go >/dev/null || { echo "12-join.setup: go is not installed" >&2; exit 1; }
-{ command -v node >/dev/null && command -v npm >/dev/null; } || {
-  echo "12-join.setup: node and npm are not installed; the capsule-viewer's page runtime is built from its ts/ (see its ts/package.json engines)" >&2; exit 1; }
 rm -f "$stamp" "$bin/capsulectl.built-from"  # a build that stops partway leaves no stamp that vouches for it
 
 src="$(mktemp -d)"

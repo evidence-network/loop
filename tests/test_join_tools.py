@@ -192,6 +192,76 @@ class SetupPermissionsTest(Tmp):
         self.bin.symlink_to(real)
         self.assert_setup_waits_for(self.tmp / "tools" / "real-bin.setup.lock", self.tmp / "tools")
 
+    def preflight(self, stubs=None, restricted=False, remote=None):
+        """steps/12-join.setup.sh --preflight with node and npm stubs on PATH, or on a PATH that holds no node at all (loop#571)."""
+        stubdir = self.tmp / "stubs"
+        stubdir.mkdir(exist_ok=True)
+        for name, body in (stubs or {}).items():
+            (stubdir / name).write_text("#!/bin/sh\n" + body + "\n")
+            (stubdir / name).chmod(0o755)
+        path = os.environ["PATH"]
+        if restricted:  # only the commands the script and its helpers use, so `command -v node` finds nothing
+            only = self.tmp / "only"
+            only.mkdir(exist_ok=True)
+            for c in "bash sh env sed cut head cat dirname mkdir chmod git flock shasum sort python3 uname tr rm mktemp basename".split():
+                real = shutil.which(c)
+                if real and not (only / c).exists():
+                    (only / c).symlink_to(real)
+            path = f"{stubdir}:{only}"
+        else:
+            path = f"{stubdir}:{path}"
+        return subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh"), "--preflight"], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=path, LOOP_TOOLS=str(self.tmp / "tools"),
+                                                                 LOOP_DEPS_BASE=str(remote or self.remote)))
+
+    NODE18 = {"node": "echo 18.19.1", "npm": "echo 9.2.0"}
+    NODE20 = {"node": "echo 20.11.0", "npm": "echo 10.2.4"}
+
+    def test_preflight_reuses_a_valid_build_without_asking_for_node(self):
+        r = self.preflight(self.NODE18)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already in", r.stderr)
+        self.assertEqual(self.preflight(restricted=True).returncode, 0)  # no node at all, valid build: nothing to ask
+
+    def test_preflight_with_a_stale_build_and_an_old_node_says_what_to_install_in_one_line(self):
+        self.stamp_it(viewer="f" * 40)  # a stamp for another viewer commit: a rebuild is needed
+        r = self.preflight({**self.NODE18, "uname": 'case "$1" in -m) echo aarch64 ;; *) echo Linux ;; esac'})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        lines = r.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, r.stderr)  # one line, so the closing line of a failed install quotes all of it
+        self.assertIn("needs Node.js 20 or later with npm", lines[0])
+        self.assertIn("is version 18.19.1", lines[0])
+        self.assertIn("https://nodejs.org/en/download", lines[0])
+        self.assertIn("linux-arm64", lines[0])
+        self.assertIn("export PATH=", lines[0])
+        self.assertIn("from this same terminal", lines[0])
+        self.assertNotIn("apt", lines[0])
+
+    def test_preflight_names_each_way_node_can_be_missing(self):
+        self.stamp_it(viewer="f" * 40)
+        r = self.preflight({"uname": "echo Linux"}, restricted=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("node is not installed", r.stderr)
+        r = self.preflight({"node": "echo 20.11.0", "npm": "exit 1"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("npm is missing or does not run", r.stderr)
+        r = self.preflight({**self.NODE20, "uname": "echo Darwin"})
+        self.assertEqual(r.returncode, 0, r.stderr)  # node 20 with npm passes whatever the system
+        r = self.preflight({**self.NODE18, "uname": "echo Darwin"})
+        self.assertIn("brew install node", r.stderr)
+        self.assertIn("brew --prefix node", r.stderr)
+
+    def test_preflight_passes_once_node_20_and_npm_are_there_and_builds_nothing(self):
+        self.stamp_it(viewer="f" * 40)
+        r = self.preflight(self.NODE20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("fetch_dep", r.stderr)
+
+    def test_preflight_stops_with_the_error_when_the_tag_listing_fails(self):
+        r = self.preflight(self.NODE20, remote=self.tmp / "no-such-remote")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot list", r.stderr)
+
     def assert_rebuilds(self, r):
         """Not reused: the setup went on to fetch (the made-up commits cannot be fetched) instead of reporting `already in`."""
         self.assertNotIn("capsulectl and capsulectl-book from", r.stderr)
