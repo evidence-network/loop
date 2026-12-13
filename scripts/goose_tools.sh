@@ -108,10 +108,14 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
     capsule-cli) what="the history card checker" ;; 02-book) what="the book checker" ;;
   esac
   echo "Building the demo's tools, $n of 5: $what..." >&2
-  # The caller's copy (LOOP_INSTALL_CAUSE_LOG, which loop.sh points its closing line at) is written as the setup runs, so another install
-  # truncating $logs/$s.log cannot swap it; each setup restarts it, and the one that fails is the last to have written it.
-  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null 2>&1 | tee "${LOOP_INSTALL_CAUSE_LOG:-/dev/null}" > "$logs/$s.log"; then
-    tail -n 20 "$logs/$s.log" >&2
+  # The setup writes to a file of this run's own; the shared $logs/$s.log (which another install may truncate) is only a copy for later
+  # reading, and the caller's copy (LOOP_INSTALL_CAUSE_LOG, which loop.sh points its closing line at) comes from this run's file.
+  bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$work/$s.log" 2>&1
+  rc=$?
+  cp "$work/$s.log" "$logs/$s.log" || exit 1
+  if [ "$rc" -ne 0 ]; then
+    [ -z "${LOOP_INSTALL_CAUSE_LOG:-}" ] || cp "$work/$s.log" "$LOOP_INSTALL_CAUSE_LOG" 2> /dev/null || true
+    tail -n 20 "$work/$s.log" >&2
     echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords from it first)." >&2
     exit 1
   fi

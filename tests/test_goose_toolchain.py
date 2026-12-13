@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip tail tee".split()
+BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip tail tee cp".split()
 
 
 def tool_dir(path: Path, extra=()):
