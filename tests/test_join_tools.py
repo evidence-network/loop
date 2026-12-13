@@ -153,10 +153,17 @@ class SetupPermissionsTest(Tmp):
         self.addCleanup(holder.stdin.close)
         self.addCleanup(holder.stdout.close)
         self.assertEqual(holder.stdout.readline().strip(), "held")
-        p = subprocess.Popen(["bash", "-c", 'umask 002 && exec bash "$0"', str(ROOT / "steps" / "12-join.setup.sh")], stdin=subprocess.DEVNULL,
+        ready = self.tmp / "at-the-lock"
+        # a flock wrapper marks the moment the setup asks for the lock, so the wait below starts there and not at a slow start
+        wrapper = 'flock() { : > "$READY"; command flock "$@"; }; export -f flock; umask 002; exec bash "$0"'
+        p = subprocess.Popen(["bash", "-c", wrapper, str(ROOT / "steps" / "12-join.setup.sh")], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             env=dict(os.environ, LOOP_TOOLS=str(tools), LOOP_DEPS_BASE=str(self.remote)))
-        time.sleep(1.5)
+                             env=dict(os.environ, LOOP_TOOLS=str(tools), LOOP_DEPS_BASE=str(self.remote), READY=str(ready)))
+        deadline = time.time() + 60
+        while not ready.exists() and p.poll() is None and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(ready.exists(), "the setup never asked for the lock")
+        time.sleep(0.5)
         self.assertIsNone(p.poll(), "the setup did not wait for the lock")
         holder.stdin.close()
         out, err = p.communicate(timeout=60)
@@ -172,6 +179,12 @@ class SetupPermissionsTest(Tmp):
         (self.tmp / "sub-link").symlink_to(self.tmp / "tools" / "sub")
         (self.tmp / "bin").mkdir()  # what a logical `..` would reach (bash falls back to the physical path only when the logical one is missing)
         self.assert_setup_waits_for(self.tmp / "tools" / "bin.setup.lock", f"{self.tmp}/sub-link/..")
+
+    def test_a_symlinked_bin_whose_name_ends_in_a_newline_takes_the_lock_of_that_directory(self):
+        real = self.tmp / "tools" / "real-bin\n"
+        self.bin.rename(real)
+        self.bin.symlink_to(real)
+        self.assert_setup_waits_for(self.tmp / "tools" / "real-bin\n.setup.lock", self.tmp / "tools")
 
     def test_a_symlinked_bin_takes_the_lock_of_the_directory_it_names(self):
         real = self.tmp / "tools" / "real-bin"

@@ -20,7 +20,6 @@ Standard library only. Exit 0 = installed, 1 = nothing installed (the reason is 
 """
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -87,6 +86,7 @@ def setup_lock_path(dest):
 def setup_lock(dest):
     """Wait for, then hold, the lock a source build into DEST holds, so an install cannot replace binaries between a build's start and
     its stamp (which would vouch for the released binaries as viewer-built). flock releases when the process exits, a crash included."""
+    import fcntl  # not on Windows, where the platform check above stops the install with its own message first
     path = setup_lock_path(dest)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)

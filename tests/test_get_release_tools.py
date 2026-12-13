@@ -165,7 +165,7 @@ class InstallTest(unittest.TestCase):
             reached.set()  # the install is at the lock: what follows is its wait, not a slow start
             return real_flock(fd, op)
 
-        with mock.patch.object(grt.fcntl, "flock", flock_seen):
+        with mock.patch.object(fcntl, "flock", flock_seen):
             t = threading.Thread(target=lambda: done.append(grt.install(dest_arg, fetch=fetch, api="api", suffix=SUFFIX)))
             t.start()
             self.assertTrue(reached.wait(30), "the install never asked for the lock")
@@ -198,7 +198,7 @@ class InstallTest(unittest.TestCase):
 
     def test_the_lock_is_the_one_step_12_takes(self):
         setup = (ROOT / "steps" / "12-join.setup.sh").read_text()
-        self.assertIn('exec 8>"$bin_real.setup.lock"', setup)
+        self.assertIn('exec 8>"$lock"', setup)
         self.assertEqual(grt.setup_lock_path(self.tmp / "bin"), Path(os.path.realpath(self.tmp)) / "bin.setup.lock")
 
     def test_the_highest_version_wins_whatever_the_lists_order(self):
