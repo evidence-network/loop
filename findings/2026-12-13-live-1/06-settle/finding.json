@@ -1,0 +1,91 @@
+{
+  "asserts": "each paid exchange's settlement is referenced by the payment_hash its payer sealed with the exchange id, no hash under two exchanges, and is final by preimage (sha256 of the payer's preimage equals the payment_hash); one value band per side per exchange, from the capsules adapter's band(); each payment carries a fee paid to a third party (fee_msat > 0); the payer's amount equals the payee's credit plus fee; and each node's settlements with a counterparty equal that counterparty's checkpoint-signed settlement bundle (counterparty_count)",
+  "detail": "node stevenmih-1: window from 2026-12-13T05:06:00Z: 229 settlement records before it and 0 without a timestamp left out; node stevenmih-1: 0 settlement legs and 2 wallet-reported settlement observations recorded, 2 with a preimage that hashes to its payment_hash; node stevenmih-2: window from 2026-12-13T05:06:00Z: 263 settlement records before it and 0 without a timestamp left out; node stevenmih-2: no settlement recorded; node stevenmih-3: window from 2026-12-13T05:06:00Z: 192 settlement records before it and 0 without a timestamp left out; node stevenmih-3: no settlement recorded; band: stevenmih-1 provider BTC decade -8, stevenmih-1 provider BTC decade -8; counterparty_count: no two nodes settled with each other; counterparty_count:stevenmih-1:stevenmih-2: stevenmih-1's check of stevenmih-2's signed bundle over the whole books reads INCONCLUSIVE with 60 paired and 13 unpaired; counterparty_count:stevenmih-1:stevenmih-3: stevenmih-1's check of stevenmih-3's signed bundle over the whole books reads INCONCLUSIVE with 44 paired and 10 unpaired; counterparty_count:stevenmih-2:stevenmih-1: stevenmih-2's check of stevenmih-1's signed bundle over the whole books reads INCONCLUSIVE with 60 paired and 13 unpaired; counterparty_count:stevenmih-3:stevenmih-1: stevenmih-3's check of stevenmih-1's signed bundle over the whole books reads INCONCLUSIVE with 44 paired and 10 unpaired; exchange_match: 125487517c7207ee3a2b557a0ce0bf698226c5a3314de889a971cff0827e4cc3: recorded by stevenmih-1 only; 5b85e8a31b161f47fc723623c49f1ddf5336c4cdc8729ffaa928c3317bea7f62: recorded by stevenmih-1 only; finality: 2 of 2 payment hashes not proven by a payer's preimage (NOT_CHECKED: Mesh-LLM/ln-payments-plugin#11 carries the preimage, the lexe-wallet-plugin#7 build reports it); rail_fee: each of 2 payments carries a wallet provider's fee (fee_msat > 0); reference: 2 payments, each referenced by one payment_hash under one exchange in each book; the peer's price: NOT_CHECKED, the records read hold no exchange the payer accepted terms for or paid on. Spend: none; this step reads settlements and never pays, with or without LOOP_LIVE_SPEND (the live run's spend is recorded by the run that pays).",
+  "finished": "2026-12-13T05:22:04Z",
+  "name": "settle",
+  "not_checked": [
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 counterparty_count on the Lightning rail",
+      "why": "no two nodes settled with each other"
+    },
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 counterparty_count:stevenmih-1:stevenmih-2 on the Lightning rail",
+      "why": "stevenmih-1's check of stevenmih-2's signed bundle over the whole books reads INCONCLUSIVE with 60 paired and 13 unpaired"
+    },
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 counterparty_count:stevenmih-1:stevenmih-3 on the Lightning rail",
+      "why": "stevenmih-1's check of stevenmih-3's signed bundle over the whole books reads INCONCLUSIVE with 44 paired and 10 unpaired"
+    },
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 counterparty_count:stevenmih-2:stevenmih-1 on the Lightning rail",
+      "why": "stevenmih-2's check of stevenmih-1's signed bundle over the whole books reads INCONCLUSIVE with 60 paired and 13 unpaired"
+    },
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 counterparty_count:stevenmih-3:stevenmih-1 on the Lightning rail",
+      "why": "stevenmih-3's check of stevenmih-1's signed bundle over the whole books reads INCONCLUSIVE with 44 paired and 10 unpaired"
+    },
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 exchange_match on the Lightning rail",
+      "why": "125487517c7207ee3a2b557a0ce0bf698226c5a3314de889a971cff0827e4cc3: recorded by stevenmih-1 only; 5b85e8a31b161f47fc723623c49f1ddf5336c4cdc8729ffaa928c3317bea7f62: recorded by stevenmih-1 only"
+    },
+    {
+      "issue": "evidence-network/loop#243",
+      "what": "step 06 finality on the Lightning rail",
+      "why": "2 of 2 payment hashes not proven by a payer's preimage (NOT_CHECKED: Mesh-LLM/ln-payments-plugin#11 carries the preimage, the lexe-wallet-plugin#7 build reports it)"
+    }
+  ],
+  "pinned": {
+    "capsules": {
+      "ref": "30a25d16ee66aa1427c27a06b43ddc60a127c362",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "lexe-wallet": {
+      "ref": "9f830c181b4042a81069df50752cf19d035a5047",
+      "repository": "Mesh-LLM/lexe-wallet-plugin"
+    },
+    "mesh-llm": {
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "repository": "ethanyzhang/mesh-llm"
+    },
+    "pay-lightning": {
+      "ref": "933b029a12e94d8e871b147520afa8513a84383a",
+      "repository": "Mesh-LLM/ln-payments-plugin"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "stevenmih-1/recorded.json",
+      "sha256": "e144f3aafd4b7b6f55b090984cacd01a035ee537b386917025525bd4fb6097f2"
+    },
+    {
+      "path": "stevenmih-2/recorded.json",
+      "sha256": "0fd0fcad4f19c53c777c4fb58f630bb83288213b91053d0f085a4bf785527917"
+    },
+    {
+      "path": "stevenmih-3/recorded.json",
+      "sha256": "08bb58bc00d793f46e2f3624166ba02e8585cd957783861e1b5aab2eae9bfcf7"
+    },
+    {
+      "path": "checks.json",
+      "sha256": "e7c49ca48f8b7fe11e835f253bb82d2a6f28eed29291665d03533731f0741381"
+    },
+    {
+      "path": "counterparty.json",
+      "sha256": "65aa718608851afeae61ecb07b9e3aa6795d73425f87f6728d1c7afce62422da"
+    },
+    {
+      "path": "price.json",
+      "sha256": "8ef0fddc9d3b28151bed8984a1b90dabf8281eec9e4fe5fd81e17a48e824c9d3"
+    }
+  ],
+  "result": "NOT_CHECKED",
+  "started": "2026-12-13T05:21:59Z",
+  "step": "06"
+}
