@@ -13,6 +13,7 @@ import importlib.util
 import io
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT / "steps"))
 import finding  # noqa: E402
 import ledger_proof  # noqa: E402
 
+VERSION_TIMEOUT = 60
 NO_SNAPSHOT = ("no dependency snapshot is set, so no installed tool counts as built at this run's commits: run "
                "scripts/resolve_deps.py and export LOOP_DEPS")
 
@@ -30,6 +32,17 @@ def _step(name):
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
+
+
+def _broken(binary):
+    """Why `binary --version` gives no answer at all, or None."""
+    try:
+        subprocess.run([str(binary), "--version"], capture_output=True, stdin=subprocess.DEVNULL, timeout=VERSION_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"did not answer --version in {VERSION_TIMEOUT} s"
+    except OSError as err:
+        return f"cannot be run ({err.strerror})"
+    return None
 
 
 def _stamp(path):
@@ -73,11 +86,15 @@ def stale():
             found.append(f"{path.name}: {path} is not one the step uses at this run's commits (steps/{setup}.setup.sh)")
     if core.is_file():
         present = {"capsulectl": True, "capsulectl-book": plugin.is_file()}
-        try:
+        # The step's own check runs the plugin with no time limit, and this runs while unittest collects: probe it first, so
+        # one that hangs or cannot be run is named here instead of stopping the collection.
+        broken = _broken(plugin) if present["capsulectl-book"] else None
+        if broken:
+            present = {"capsulectl": False, "capsulectl-book": False}
+            found.append(f"capsulectl-book: {plugin} {broken} (steps/12-join.setup.sh)")
+        else:
             _, missing = book.capsulectl()
             found += [f"{m['what']}: {m['why']} (steps/12-join.setup.sh)" for m in missing if present[m["what"]]]
-        except OSError as err:  # the step's own probe runs the plugin: one that cannot be run is named, not a traceback
-            found.append(f"capsulectl-book: {plugin} cannot be run ({err.strerror}) (steps/12-join.setup.sh)")
         # The core is also built from the run's capsule-cli commit, which its stamp names and no step re-reads.
         stamp = _stamp(core.parent / "capsulectl.built-from")
         if len(stamp) == 5 and stamp[4] != finding.need("capsule-cli")[1]:

@@ -102,6 +102,15 @@ class StaleTest(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("capsulectl-book: " + str(self.tools / "bin" / "capsulectl-book") + " cannot be run", found[0])
 
+    def test_a_plugin_that_hangs_is_named_and_does_not_stop_the_caller(self):
+        self.snapshot()
+        self.capsulectl(NEW, NEW)
+        self.program(self.tools / "bin" / "capsulectl-book", "#!/bin/sh\nexec sleep 30\n")
+        with mock.patch.object(tool_cache, "VERSION_TIMEOUT", 0.2):
+            found = tool_cache.stale()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("did not answer --version", found[0])
+
     def test_an_old_or_unstamped_capsulectl_is_stale(self):
         self.snapshot()
         self.capsulectl(OLD, OLD)
