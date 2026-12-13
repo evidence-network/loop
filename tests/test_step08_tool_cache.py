@@ -18,7 +18,7 @@ import finding  # noqa: E402
 import tool_cache  # noqa: E402
 
 OVERRIDES = ("LOOP_STEP02_BOOK_BIN", "LOOP_STEP05_DEAL_BIN", "LOOP_LEDGER_CHECK_BIN", "CAPSULECTL",
-             "CAPSULECTL_PLUGIN_ROOTS", "LOOP_DEPS")
+             "CAPSULECTL_PLUGIN_ROOTS", "CAPSULE_CLI", "LOOP_DEPS")
 NEW, OLD = "a" * 40, "b" * 40
 
 
@@ -97,9 +97,29 @@ class StaleTest(unittest.TestCase):
     def test_an_old_or_unstamped_capsulectl_is_stale(self):
         self.snapshot()
         self.capsulectl(OLD, OLD)
-        self.assertEqual(len(tool_cache.stale()), 2)
+        self.assertEqual(len(tool_cache.stale()), 3)  # both binaries, and the capsule-cli the core was built with
         (self.tools / "bin" / "capsulectl.built-from").unlink()
         self.assertIn("unstamped", tool_cache.stale()[0])
+
+    def test_a_core_built_with_an_older_capsule_cli_is_stale(self):
+        self.snapshot()
+        self.capsulectl(NEW, NEW)
+        stamp = self.tools / "bin" / "capsulectl.built-from"
+        stamp.write_text(f"repo {NEW} {NEW} capsule-cli {OLD}\n")
+        found = tool_cache.stale()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(f"built with capsule-cli {OLD}", found[0])
+
+    def test_the_installed_capsule_cli_is_judged_unless_overridden(self):
+        self.snapshot()
+        cli = self.program(self.tools / "capsule-cli" / "bin" / "capsulectl")
+        want = finding.need("capsule-cli")[1]
+        (cli.parent / "capsule-cli.built-from").write_text(f"repo {want} {want}\n")
+        self.assertEqual(tool_cache.stale(), [])
+        (cli.parent / "capsule-cli.built-from").write_text(f"repo {OLD} {OLD}\n")
+        self.assertIn("steps/capsule-cli.setup.sh", tool_cache.stale()[0])
+        os.environ["CAPSULE_CLI"] = str(cli)
+        self.assertEqual(tool_cache.stale(), [])
 
     def test_step_08s_tests_refuse_a_stale_cache_with_one_error(self):
         self.snapshot()

@@ -32,6 +32,13 @@ def _step(name):
     return module
 
 
+def _stamp(path):
+    try:
+        return path.read_text().split()
+    except OSError:
+        return []
+
+
 def stale():
     seal, book, deal = _step("01-seal"), _step("02-book"), _step("05-deal")
     tools = Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache" / "evidence-network-loop")
@@ -40,13 +47,14 @@ def stale():
         return Path(os.environ.get(env) or tools.joinpath(*default))
 
     python, verifier = seal.tools()
+    staples = selected("CAPSULE_CLI", "capsule-cli", "bin", "capsulectl")
     drivers = [(selected(env, *default), get, setup) for env, default, get, setup in (
         ("LOOP_STEP02_BOOK_BIN", ("02-book", "bin", "loop-step02-book"), book.driver, "02-book"),
         ("LOOP_STEP05_DEAL_BIN", ("05-deal", "bin", "loop-step05-deal"), deal.driver, "05-deal"),
         ("LOOP_LEDGER_CHECK_BIN", ("ledger-check", "bin", ledger_proof.CHECKER), ledger_proof.checker, "ledger-check"))]
     core = selected("CAPSULECTL", "bin", "capsulectl")
     plugin = Path(os.environ.get("CAPSULECTL_PLUGIN_ROOTS") or core.parent) / "capsulectl-book"
-    if not any(p.is_file() for p in (python, verifier, core, *(d[0] for d in drivers))):
+    if not any(p.is_file() for p in (python, verifier, core, staples, *(d[0] for d in drivers))):
         return []
     if finding.snapshot() is None:
         return [NO_SNAPSHOT]
@@ -67,4 +75,15 @@ def stale():
         present = {"capsulectl": True, "capsulectl-book": plugin.is_file()}
         _, missing = book.capsulectl()
         found += [f"{m['what']}: {m['why']} (steps/12-join.setup.sh)" for m in missing if present[m["what"]]]
+        # The core is also built from the run's capsule-cli commit, which its stamp names and no step re-reads.
+        stamp = _stamp(core.parent / "capsulectl.built-from")
+        if len(stamp) == 5 and stamp[4] != finding.need("capsule-cli")[1]:
+            found.append(f"capsulectl: built with capsule-cli {stamp[4]}, the run resolved {finding.need('capsule-cli')[1]} "
+                         "(steps/12-join.setup.sh)")
+    # The steps run whatever capsule-cli is installed (scripts/staple_verify.py); an override is the caller's own choice.
+    if staples.is_file() and not os.environ.get("CAPSULE_CLI"):
+        stamp, want = _stamp(staples.parent / "capsule-cli.built-from"), finding.need("capsule-cli")[1]
+        if stamp[1:2] != [want]:
+            found.append(f"capsule-cli: installed {stamp[1] if len(stamp) > 1 else 'unstamped'}, the run resolved {want} "
+                         "(steps/capsule-cli.setup.sh)")
     return found
