@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip tail".split()
+BASICS = "bash sh sed awk tr mktemp rm mkdir cut grep cat dirname head chmod mv tar sort uname dd sha256sum shasum perl gzip tail tee cp".split()
 
 
 def tool_dir(path: Path, extra=()):
@@ -218,15 +218,18 @@ class BuildLinesTest(unittest.TestCase):
         self.deps = self.dir / "deps.json"
         self.deps.write_text('{"schema": 1, "dependencies": []}')
 
-    def run_tools(self, setups):
+    def run_tools(self, setups, preflight_rc=0, extra_env=None):
         for s in ("goose", "01-seal", "12-join", "capsule-cli", "02-book"):
-            (self.root / "steps" / f"{s}.setup.sh").write_text(setups.get(s, "echo 'go: downloading example.com/x v1.0.0'"))
+            body = setups.get(s, "echo 'go: downloading example.com/x v1.0.0'")
+            # steps/12-join.setup.sh --preflight (node and npm, loop#571) runs before any build; the stub answers it unless a test says otherwise
+            (self.root / "steps" / f"{s}.setup.sh").write_text(('[ "${1:-}" = --preflight ] && exit "${PREFLIGHT_RC:-0}"\n' if s == "12-join" else "") + body)
         stubs = {c: "exit 0" for c in ("git", "curl", "flock", "cc", "xcode-select")}
         stubs.update({"openssl": "echo 'OpenSSL 3.0.13'", "go": "echo 'go version go1.27.4 linux/amd64'",
                       "cargo": "echo 'cargo 1.100.1 (x)'", "rustc": "echo 'rustc 1.100.1 (x)'",
                       "python3": f'exec {shutil.which("python3")} "$@"'})
         bin_ = tool_dir(self.dir / "bin", stubs)
-        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.dir / "t"), "LOOP_DEPS": str(self.deps)}
+        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.dir / "t"), "LOOP_DEPS": str(self.deps),
+               "PREFLIGHT_RC": str(preflight_rc), **(extra_env or {})}
         return subprocess.run(["bash", str(self.root / "scripts/goose_tools.sh")], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, env=env)
 
@@ -248,6 +251,28 @@ class BuildLinesTest(unittest.TestCase):
         self.assertIn(f"Install failed while building the join tool; the full log is {self.dir / 't/install-logs/12-join.log'}. "
                       "Fix what it names, then run the command again.", r.stderr)
         self.assertNotIn("4 of 5", r.stderr)
+
+    def test_a_failed_setup_leaves_its_whole_output_where_the_caller_asked(self):
+        cause = self.dir / "cause.log"
+        r = self.run_tools({"12-join": "echo 'npm ERR! the real cause'; echo 'cannot stage'; exit 1"}, extra_env={"LOOP_INSTALL_CAUSE_LOG": str(cause)})
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(cause.read_text(), "npm ERR! the real cause\ncannot stage\n")
+        self.assertEqual((self.dir / "t/install-logs/12-join.log").read_text(), cause.read_text())
+
+    def test_a_failed_node_preflight_stops_the_install_before_any_tool_builds(self):
+        r = self.run_tools({"12-join": "echo should not run >&2"}, preflight_rc=1)
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("1 of 5", r.stderr)
+        self.assertFalse((self.dir / "t/install-logs/goose.log").exists())
+
+
+class NodeDocsTest(unittest.TestCase):
+    def test_the_readme_install_list_names_node_20_and_npm_like_the_preflight(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("**Node.js 20 or later, with npm,**", readme)
+        self.assertIn("nodejs.org/en/download", readme)
+        self.assertIn("brew install node", readme)
+        self.assertIn("Node.js 20 or later with npm", (ROOT / "steps/12-join.setup.sh").read_text())
 
 
 class PreflightTest(unittest.TestCase):

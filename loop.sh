@@ -228,7 +228,7 @@ PY
 # shellcheck source=scripts/goose_toolchain.sh
 . "$ROOT/scripts/goose_toolchain.sh"
 { [ "$ecosystem" = goose ] || [ "$stage" = cross ]; } && goose_toolchain_use  # live runs too: step 01 reads the installed Go
-goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
+goose_cause_log="" goose_steps="" goose_driven="" goose_state=none goose_work="" goose_log="" goose_install_failed=no goose_installed=no
 if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   goose_driven=$(python3 -B "$ROOT/scripts/goose_rehearsal.py" --steps)
   goose_work=$(mktemp -d) && trap 'rm -rf "$goose_work"' EXIT
@@ -248,12 +248,15 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   fi
   if [ "$rc" -eq 3 ] && [ "$no_install" = no ]; then
     echo "The Goose tools are missing, or older than this run's dependencies. Installing them now (a few minutes)..." >&2
-    "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
+    LOOP_INSTALL_CAUSE_LOG=$goose_work/install-cause.log "$goose_tools" 2>&1 | tee "$goose_work/install.log" >&2
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then
       goose_installed=yes
       run_goose; rc=$?
     else
       goose_log=$goose_work/install.log rc=1 goose_install_failed=yes
+      # goose_tools.sh leaves a copy of the failing setup's own log, which holds the cause: the closing line points there and
+      # goose-install.log (the whole installer output) is kept beside it (loop#628).
+      if [ -s "$goose_work/install-cause.log" ]; then goose_cause_log=$goose_work/install-cause.log; fi
     fi
   fi
   case $rc in
@@ -432,8 +435,12 @@ if [ "$ecosystem" = goose ] && [ "$population" = rehearsal ]; then
   for nn in $goose_driven; do [[ " $steps " == *" $nn "* ]] && driven="$driven $nn"; done  # only the steps this run selected
   logname=goose-rehearsal.log; [ "$goose_install_failed" = yes ] && logname=goose-install.log
   cp "$goose_log" "$out/$logname"
+  summary_log=$out/$logname
+  if [ -n "$goose_cause_log" ] && cp "$goose_cause_log" "$out/goose-install-setup.log"; then
+    summary_log=$out/goose-install-setup.log
+  fi
   python3 -B "$ROOT/scripts/goose_summary.py" --out "$out" --state "$goose_state" --work "$goose_work/work" \
-    --log "$out/$logname" --results "$goose_work/results.txt" --driven "$driven" \
+    --log "$summary_log" --results "$goose_work/results.txt" --driven "$driven" \
     $([ "$no_install" = yes ] && echo --no-install) $([ "$status" -ne 0 ] && echo --checks-failed) \
     $([ "$goose_install_failed" = yes ] && echo --install-failed) $([ "$goose_installed" = yes ] && echo --installed)
   src=$?

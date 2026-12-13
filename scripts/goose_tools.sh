@@ -9,10 +9,12 @@
 # `--check` installs nothing: exit 0 when every one of those tools is there and, when LOOP_DEPS names this run's dependency
 # snapshot, was installed at that snapshot (the steps refuse tools built at older commits, and a dependency's main moves daily);
 # exit 1 when one is missing or older. A finished install records its snapshot in $LOOP_TOOLS/goose-tools.snapshot.
-# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock and network; it checks them first and
+# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock, node 20 or later with npm (only when step 12's
+# build is not already in place) and network; it checks them first and
 # names the one install command for this system. Go (1.27 or later) and Rust (1.88 or later, cargo and rustc) it installs itself
 # when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
+# LOOP_INSTALL_CAUSE_LOG, when set, holds the failing setup's output when this exits 1 from a setup.
 # Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -77,11 +79,6 @@ if ! openssl version 2> /dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; th
   exit 1
 fi
 
-# A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
-# from fetching a toolchain of its own, which would bypass the pinned and checksum-verified one.
-export GOTOOLCHAIN=local
-goose_toolchain_ensure || exit 1
-
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 if [ -z "${LOOP_DEPS:-}" ]; then
@@ -89,6 +86,15 @@ if [ -z "${LOOP_DEPS:-}" ]; then
     || { cat "$work/resolve.log" >&2; echo "goose_tools: cannot resolve the dependencies the setups build from: check your network and run this again; if it fails the same way, report it at https://github.com/evidence-network/loop/issues" >&2; exit 1; }
   export LOOP_DEPS="$work/deps.json"
 fi
+
+# Node and npm are checked here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
+# --preflight decides, with its own cache test); a failed check prints the plain-words steps and stops the install (loop#571).
+bash "$ROOT/steps/12-join.setup.sh" --preflight < /dev/null || exit 1
+
+# A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
+# from fetching a toolchain of its own, which would bypass the pinned and checksum-verified one.
+export GOTOOLCHAIN=local
+goose_toolchain_ensure || exit 1
 
 # One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,
 # which outlives this run, and its end is shown only when it fails.
@@ -102,8 +108,14 @@ for s in goose 01-seal 12-join capsule-cli 02-book; do
     capsule-cli) what="the history card checker" ;; 02-book) what="the book checker" ;;
   esac
   echo "Building the demo's tools, $n of 5: $what..." >&2
-  if ! bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$logs/$s.log" 2>&1; then
-    tail -n 20 "$logs/$s.log" >&2
+  # The setup writes to a file of this run's own; the shared $logs/$s.log (which another install may truncate) is only a copy for later
+  # reading, and the caller's copy (LOOP_INSTALL_CAUSE_LOG, which loop.sh points its closing line at) comes from this run's file.
+  bash "$ROOT/steps/$s.setup.sh" < /dev/null > "$work/$s.log" 2>&1
+  rc=$?
+  cp "$work/$s.log" "$logs/$s.log" || exit 1
+  if [ "$rc" -ne 0 ]; then
+    [ -z "${LOOP_INSTALL_CAUSE_LOG:-}" ] || cp "$work/$s.log" "$LOOP_INSTALL_CAUSE_LOG" 2> /dev/null || true
+    tail -n 20 "$work/$s.log" >&2
     echo "Install failed while building $what; the full log is $logs/$s.log. Fix what it names, then run the command again. If it names nothing you can fix, it is a problem in the demo: report it at https://github.com/evidence-network/loop/issues and attach that log (remove any keys or passwords from it first)." >&2
     exit 1
   fi
