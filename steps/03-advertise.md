@@ -148,7 +148,7 @@ these members; any other is refused.
 | `lcap.policy_digest` | 64 hex | sha256 of the published policy file's bytes |
 | `lcap.policy_uri` | string | where the signed policy is published; a relative path resolves against the commitment's directory |
 | `lcap.predicate_classes` | list of `<kind>:<source>` | the kinds of claim the node can answer, e.g. `performed:counterparty_half` |
-| `checkpoint.bytes` | base64 | the checkpoint at which one of the stapled cards is anchored, whole, the signed statement wrapped in an attestation. With several cards the responder picks which one's checkpoint it carries. It is never a checkpoint of a log that no stapled card covers (ECC `spec/bindings/evidence-commitment-carriers-v0.md` section 3, "Which checkpoint") |
+| `checkpoint.bytes` | base64 | the checkpoint at which one of the stapled cards is anchored, whole, the signed statement wrapped in an attestation (`join.sh`'s form; the capsules plugin carries the signed checkpoint, a COSE_Sign1, itself). With several cards the responder picks which one's checkpoint it carries. It is never a checkpoint of a log that no stapled card covers; the published Goose commitments of 2026-11-25 (`nodes/commitments/337117898122…`, `b5f6e48e8fe2…`) carry the `goose/node` checkpoint beside a `deal-cadence` card, which the checker does not test (ECC `spec/bindings/evidence-commitment-carriers-v0.md` section 3, "Which checkpoint") |
 | `checkpoint.sha256` | 64 hex | sha256 of those bytes |
 | `human_gated` | boolean | true when a person must approve each answer |
 | `answers_within` | ISO 8601 duration | how long an asker should wait before recording absence, e.g. `PT24H` |
