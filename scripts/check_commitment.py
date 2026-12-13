@@ -16,7 +16,8 @@ A commitment is one signed object saying what a node can be asked and how
   whose policy is not signed by the same key (when policy_uri is a relative
   path or a file: URI; any other scheme is reported, not fetched);
 - whose stapled history_card/1 or checkpoint bytes do not match their sha256,
-  or whose staple is not presented by its own subject.
+  whose checkpoint bytes are empty, or whose staple is not presented by its own subject.
+The checkpoint is read for nothing else: its signature is not verified, by design (loop#619).
 
 Two profiles verify. evidence-commitment/0 staples one card, `history_card`.
 evidence-commitment/1 staples one card per evidence stream (one book's log),
@@ -592,7 +593,9 @@ def standard_errors(doc, request, reply):
 
 
 def checkpoint_errors(doc):
-    return _decoded(doc["checkpoint"], "checkpoint")[1]
+    """The carried checkpoint: non-empty bytes that match their digest (AAC carriers v0 section 6 V3), and nothing else."""
+    raw, errs = _decoded(doc["checkpoint"], "checkpoint")
+    return ["checkpoint.bytes is empty"] if raw == b"" else errs
 
 
 def policy_errors(doc, policy_bytes, spki_der):

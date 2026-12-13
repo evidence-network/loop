@@ -46,7 +46,7 @@ changes with it.
 PASS means, for every node: all required fields present and well formed, no
 count, the signature verifies under the key in `spki`, the policy digest is
 the sha256 of the policy bytes, the policy is signed by the same key, and the
-staple and checkpoint bytes match their digests. The result covers what the
+staple and checkpoint bytes match their digests (the checkpoint bytes not empty). The result covers what the
 step asserts. The stapled `history_card/1` is also run through the pinned capsule-cli
 (`capsulectl verify --history`, `scripts/staple_verify.py`, installed by
 `steps/capsule-cli.setup.sh`; versions.lock's `capsule-cli`) under the node key from the carrier and the
@@ -63,9 +63,14 @@ as `not_checked` when nothing verified them here:
 
 - the stapled `history_card/1`'s own signature (its bytes, digest, profile,
   derivation and responder are checked);
-- the checkpoint attestation (verifying a checkpoint is step 02 Book's assertion
-  about its own run's log, not about the checkpoint this commitment carries; here
-  only its bytes against the committed digest).
+- the checkpoint attestation: only its bytes are checked, not empty and matching
+  the committed digest. Its signature is not verified here, by design
+  ([loop#619](https://github.com/evidence-network/loop/issues/619)): a verifier of
+  the commitment reads the carried checkpoint for nothing else (AAC
+  evidence-commitment carriers v0 §3 and §6 V3), and the `checkpoint_key` that would
+  check it comes from a card in the same commitment, so a pass would only be
+  self-attestation. Trust in a checkpoint (witnesses, first-use pins,
+  consistency) is the asker's admission pack's, on the stapled cards (§6 V6, §7).
 
 Per-node inputs are read from `DIR/advertise/<name>/` (`commitment.json`
 with the settings below, `history_card.json`, `checkpoint.json`). A
@@ -328,7 +333,7 @@ CI job) refuses a commitment with a missing or unknown field, a
 is not a mailbox key with its relays (above), a count, a bad
 signature, a policy digest that does not match the policy bytes, a policy not
 signed by the commitment's key, staple or checkpoint bytes that do not match
-their digest, a staple not presented by its subject, a /1 card whose stream is
+their digest, empty checkpoint bytes, a staple not presented by its subject, a /1 card whose stream is
 not its own log id or repeats another's, or a file not named
 `<node_id>.json`. A `policy_uri` with a scheme other than `file:` is reported
 as not fetched, not refused.
