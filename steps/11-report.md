@@ -85,7 +85,7 @@ checks it before sealing:
 | viewer build | the stamp names the run's `capsule-viewer` commit and the binaries' digests, and the page embeds the stamped runtime's sha256 | tools built at another viewer commit; a missing stamp; a changed binary |
 | renders | headless Chrome opens the candidate page, its script raises no console error, and every figure's claim id shows in the rendered page | a page whose runtime throws at start, with the bundle and HTML still valid |
 
-A failing candidate is never sealed. The stapled history-card check (steps 03 and 12) stays on `capsule-cli`.
+A failing candidate is never sealed. The `--seal` build renders the page again (no command seals existing bytes); if its bytes differed from the checked candidate the step FAILs on the seal check, and the book keeps that seal record. The page changes only when the bytes it is built from change: a viewer commit that changes neither the runtime nor the emitter's output builds the same page. The stapled history-card check (steps 03 and 12) stays on `capsule-cli`.
 
 Each plant has a mutant test (the stamp and render plants change one page, so their mutants also switch off the checks that would see the same change): with that check switched off, the plant reads PASS. The builder's viewer script is
 pinned code and isn't scanned. It holds a `rank` variable and the sentence "there is no overall score".

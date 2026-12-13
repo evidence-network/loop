@@ -4,6 +4,7 @@ The base run is a copy of population/rehearsal/step10/run with step 10 run over 
 capsulectl-book (steps/11-report.setup.sh); without them those tests SKIP, saying so, and LOOP_REQUIRE_TOOLS=1 makes
 that an error. Each planted failure has a mutant check: with that check switched off, the plant goes through.
 """
+import base64
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -316,8 +317,8 @@ class ReportTest(Base):
     def stamped_tools(self, edit=None, drop_stamp=False):
         """A copy of the installed tools whose stamp `edit` (a dict of changes) alters, as the tools judge10 finds."""
         real = step.judge10.tools()
-        box = Path(self.tmp.name) / "tools" / "bin"
-        box.mkdir(parents=True)
+        box = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "bin"
+        box.mkdir()
         for f in real[0].parent.iterdir():
             if f.is_file():
                 shutil.copy2(f, box / f.name)
@@ -360,6 +361,15 @@ class ReportTest(Base):
         self.assertEqual(f["result"], "FAIL")
         self.assertIn("capsulectl-book is not the binary the setup stamped", f["detail"])
 
+    def test_planted_tools_rebuilt_from_other_evidencebook_or_capsule_cli_commits_are_refused(self):
+        for key, name in (("book", "capsulectl-book"), ("cli", "capsule-cli")):
+            with self.subTest(key=key):
+                tools = self.stamped_tools({key: "action-state-group/x " + "1" * 40})
+                with mock.patch.object(step.judge10, "tools", return_value=tools):
+                    f = self.report()
+                self.assertEqual(f["result"], "FAIL")
+                self.assertIn(f"built from {name} action-state-group/x", f["detail"])
+
     def test_mutant_without_the_stamp_check_the_other_viewer_commit_passes(self):
         tools = self.stamped_tools({"viewer": "action-state-group/capsule-viewer " + "0" * 40})
         real = step.read_stamp
@@ -386,11 +396,18 @@ class ReportTest(Base):
         return mock.patch.object(step.Reporter, "candidate", plant)
 
     @staticmethod
-    def runtime_throws(page):
-        """HTML and bundle stay valid; the page's runtime script raises when it starts."""
+    def replace_runtime(page, code):
+        """The page's runtime script replaced by `code`, with the page's CSP hash for it updated, so the browser runs `code`."""
         text = page.read_text(encoding="utf-8")
         big = max(re.findall(r"<script>(.*?)</script>", text, re.S), key=len)
-        page.write_text(text.replace(big, "throw new Error('planted runtime failure');", 1), encoding="utf-8")
+        pin = lambda body: "sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+        assert pin(big) in text
+        page.write_text(text.replace(pin(big), pin(code)).replace(big, code, 1), encoding="utf-8")
+
+    @classmethod
+    def runtime_throws(cls, page):
+        """HTML and bundle stay valid; the page's runtime script raises when it starts."""
+        cls.replace_runtime(page, "throw new Error('planted runtime failure');")
 
     def test_planted_a_page_whose_runtime_throws_at_start_fails_and_is_never_sealed(self):
         sealed = []
@@ -400,14 +417,13 @@ class ReportTest(Base):
             f = self.report()
         self.assertEqual(f["result"], "FAIL")
         self.assertIn("the page's script raised in the browser", f["detail"])
+        self.assertIn("planted runtime failure", f["detail"])
         self.assertEqual(sealed, [])
 
-    @staticmethod
-    def runtime_noop(page):
+    @classmethod
+    def runtime_noop(cls, page):
         """HTML and bundle stay valid; the runtime does nothing, so the page stays blank."""
-        text = page.read_text(encoding="utf-8")
-        big = max(re.findall(r"<script>(.*?)</script>", text, re.S), key=len)
-        page.write_text(text.replace(big, "/* planted: draws nothing */", 1), encoding="utf-8")
+        cls.replace_runtime(page, "/* planted: draws nothing */")
 
     def test_planted_a_blank_page_whose_bundle_holds_every_summary_fails_the_browser_check(self):
         with self.candidate_that(self.runtime_noop), mock.patch.object(step, "check_runtime", return_value=[]):

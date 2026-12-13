@@ -120,7 +120,7 @@ class SetupPermissionsTest(Tmp):
 
     def stamp_it(self, viewer=None):
         (self.bin / "capsulectl.viewer-built").write_text(
-            f"viewer {self.viewer_repo} {viewer or self.viewer}\ntags {self.tags_digest()}\nruntime_sha256 {'a' * 64}\n"
+            f"viewer {self.viewer_repo} {viewer or self.viewer}\nbook {self.repo} {self.tag}\ncli {self.cli_repo} {self.cli}\ntags {self.tags_digest()}\nruntime_sha256 {'a' * 64}\n"
             f"runtime_commit {'b' * 40}\nruntime_tag none\ncapsulectl {self.sha(self.bin / 'capsulectl')}\n"
             f"capsulectl-book {self.sha(self.bin / 'capsulectl-book')}\n")
 

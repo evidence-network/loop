@@ -477,6 +477,12 @@ def private_tools(capsulectl, plugin, tmp):
     if stamp.get("viewer") != f"{repo} {ref}":
         raise Refused(f"capsulectl and capsulectl-book were built with capsule-viewer {stamp.get('viewer')}, the run resolved "
                       f"{repo} {ref}; run steps/11-report.setup.sh")
+    # The whole build, not the viewer alone: another run's setup may have rebuilt the shared tools at other evidencebook or capsule-cli commits.
+    for row, key in (("capsulectl-book", "book"), ("capsule-cli", "cli")):
+        want = "%s %s" % finding.need(row)
+        if stamp.get(key) != want:
+            raise Refused(f"capsulectl and capsulectl-book were built from {row} {stamp.get(key)}, the run resolved {want}; "
+                          "run steps/11-report.setup.sh")
     box = Path(tmp) / "tools"
     box.mkdir()
     copies = {}
@@ -530,7 +536,7 @@ def check_render(page, claim_ids, tmp):
         raise NotChecked("the report page rendered in a browser", "no Chrome is installed (set CHROME to its path)")
     profile = tempfile.mkdtemp(dir=tmp, prefix="chrome-")
     # The page is a local file with everything inline, so no name resolves (a viewer that fetched something would show as an error).
-    # Chrome keeps its sandbox except where CI says it runs as root in a container (the site job's render passes --no-sandbox too).
+    # Chrome keeps its sandbox except under CI (the hosted runners' containers; the site job's render passes --no-sandbox too).
     sandbox = ["--no-sandbox"] if os.environ.get("CI") else []
     r = subprocess.run([chrome, "--headless=new", *sandbox, "--disable-gpu", "--use-mock-keychain", "--password-store=basic",
                         f"--user-data-dir={profile}", "--host-resolver-rules=MAP * ~NOTFOUND", "--enable-logging=stderr", "--v=0",

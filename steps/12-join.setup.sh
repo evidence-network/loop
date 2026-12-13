@@ -10,7 +10,7 @@
 # Both are built with the capsule-viewer commit the run resolved (versions.lock's `capsule-viewer` row, loop#562): its Go module
 # replaces the one the evidencebook tag requires in the run-local go.mod, and its page runtime is staged from that commit's ts/ with the
 # viewer's own scripts/pageruntime.sh --stage (its committed copy can lag ts/), which needs node and npm. capsulectl.viewer-built, written
-# last, records the viewer commit, the staged runtime's sha256, the commit and tag that runtime was built at, and each binary's sha256;
+# last, records the evidencebook and capsule-cli commits and the viewer commit, the staged runtime's sha256, the commit and tag that runtime was built at, and each binary's sha256;
 # steps/11-report runs only binaries that match it.
 # The step also runs aac-go's cross_language binding on each binding record, which
 # steps/01-seal.setup.sh installs; the step stops, and says so, when it is missing.
@@ -58,6 +58,7 @@ stamp_get() { sed -n "s/^$1 //p" "$stamp" 2>/dev/null | head -n 1; }
 if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
    [ "$(cut -d' ' -f1,2,4,5 "$bin/capsulectl.built-from" 2>/dev/null)" = "$book_repo $book_tag capsule-cli $cli_sha" ] && \
    [ "$(stamp_get viewer)" = "$viewer_repo $viewer_sha" ] && [ "$(stamp_get tags)" = "$viewer_tags" ] && \
+   [ "$(stamp_get book)" = "$book_repo $book_tag" ] && [ "$(stamp_get cli)" = "$cli_repo $cli_sha" ] && \
    [ "$(stamp_get capsulectl)" = "$(sha256_of "$bin/capsulectl")" ] && \
    [ "$(stamp_get capsulectl-book)" = "$(sha256_of "$bin/capsulectl-book")" ]; then
   echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag with $viewer_repo $viewer_sha already in $bin" >&2
@@ -108,6 +109,8 @@ tighten
 # The stamp is written last, after both binaries are in place.
 cat >"$stamp" <<STAMP
 viewer $viewer_repo $viewer_sha
+book $book_repo $book_tag
+cli $cli_repo $cli_sha
 tags $viewer_tags
 runtime_sha256 $runtime_sha
 runtime_commit $runtime_commit
