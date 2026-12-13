@@ -83,11 +83,11 @@ checks it before sealing:
 | Check | Holds when | Planted failure |
 |---|---|---|
 | viewer build | the stamp names the run's `capsulectl-book`, `capsule-cli` and `capsule-viewer` commits and the binaries' digests, and the page embeds the stamped runtime's sha256 | tools built at another viewer commit; a missing stamp; a changed binary |
-| renders | headless Chrome opens the candidate page, its script raises no console error, and every figure's claim id shows at least twice in the rendered page (the verdict list and the claim's detail row) | a page whose runtime throws at start, with the bundle and HTML still valid |
+| renders | headless Chrome opens the candidate page, its script raises no console error, and every figure's claim id shows at least twice in the text the browser shows, `document.body.innerText` (the verdict list and the claim's detail row; content hidden by CSS does not count, and no viewer markup is named) | a page whose runtime throws at start, with the bundle and HTML still valid |
 
 A failing candidate is never sealed. The `--seal` build renders the page again (no command seals existing bytes); if its bytes differed from the checked candidate the step FAILs on the seal check, and the book keeps that seal record. The page changes only when the bytes it is built from change: a viewer commit that changes neither the runtime nor the emitter's output builds the same page. The stapled history-card check (steps 03 and 12) stays on `capsule-cli`.
 
-Each plant has a mutant test (the stamp and render plants change one page, so their mutants also switch off the checks that would see the same change): with that check switched off, the plant reads PASS. The builder's viewer script is
+Each planted failure that changes the built page or the tools has a mutant test (the missing-stamp, changed-binary and rebuilt-tools plants are refusals before anything is built and have none; the render plants change one page, so their mutants also switch off the checks that would see the same change): with that check switched off, the plant reads PASS. The builder's viewer script is
 pinned code and isn't scanned. It holds a `rank` variable and the sentence "there is no overall score".
 
 Countersigned means a second signer, holding a key the reporting operator does not control, signs the page seal. Step 11

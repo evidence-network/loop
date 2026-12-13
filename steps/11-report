@@ -39,10 +39,11 @@ are the deal and settlement records 10's Results cite, for the exchanges figure:
                              capsule-viewer commits, their digests match it, and the page embeds the stamped runtime;
                 renders      the candidate page, built before sealing, opens in
                              headless Chrome without a console error and shows
-                             each figure's claim id at least twice (the verdict list
-                             and the claim's detail row; the embedded bundle holds
-                             them whether or not the runtime drew the page); a
-                             failing page is not sealed.
+                             each figure's claim id at least twice in the text the
+                             browser shows, document.body.innerText (the verdict
+                             list and the claim's detail row; CSS-hidden content
+                             and the embedded bundle do not count); a failing page
+                             is not sealed.
                 rebuilds     two rebuilds of the page have the same bytes, and
                              they are the sealed bytes;
                 result bundle   the report Result's bundle verifies;
@@ -58,6 +59,7 @@ Live records are collected by the operator from the lab's own nodes, never throu
 The design is steps/11-report.md. Exit 0 once the finding is written.
 """
 import argparse
+import base64
 import contextlib
 import fnmatch
 import hashlib
@@ -527,10 +529,30 @@ def check_runtime(page, viewer):
     return []
 
 
+PROBE = ('setTimeout(function(){var p=document.createElement("pre");p.id="loop-probe";p.textContent=document.body.innerText;'
+         'document.body.appendChild(p);},500);')
+
+
+def probe_copy(page, tmp):
+    """A copy of the page, for the browser check only, with one script appended that writes document.body.innerText into the page.
+
+    innerText is what the browser shows: it leaves out display:none and visibility:hidden content, so no markup or class of the viewer is
+    named. The page's CSP pins its scripts by hash, so the copy's list gains the probe's hash. The candidate itself is never changed."""
+    text = Path(page).read_text(encoding="utf-8")
+    pin = "'sha256-" + base64.b64encode(hashlib.sha256(PROBE.encode()).digest()).decode() + "'"
+    text = re.sub(r"(script-src )", lambda m: m.group(1) + pin + " ", text, count=1)
+    head, sep, tail = text.rpartition("</body>")
+    copy = Path(tempfile.mkdtemp(dir=tmp, prefix="probe-")) / Path(page).name
+    copy.write_text(f"{head}<script>{PROBE}</script>{sep}{tail}" if sep else f"{text}<script>{PROBE}</script>", encoding="utf-8")
+    return copy
+
+
 def check_render(page, claim_ids, tmp):
     """The page opens in headless Chrome, runs its script without a console error, and shows each figure's claim id.
 
     The seal, the rebuilds and the embedded bundle only prove bytes; a viewer whose script throws at start passes all of them.
+    What counts as shown is document.body.innerText (see probe_copy): each claim id at least twice, in the verdict list and in the
+    claim's detail row, so a detail table hidden by CSS leaves one.
     Raises NotChecked when there is no Chrome (the tests refuse that under LOOP_REQUIRE_TOOLS=1)."""
     chrome = chrome_binary()
     if not chrome:
@@ -541,20 +563,17 @@ def check_render(page, claim_ids, tmp):
     sandbox = ["--no-sandbox"] if os.environ.get("CI") else []
     r = subprocess.run([chrome, "--headless=new", *sandbox, "--disable-gpu", "--use-mock-keychain", "--password-store=basic",
                         f"--user-data-dir={profile}", "--host-resolver-rules=MAP * ~NOTFOUND", "--enable-logging=stderr", "--v=0",
-                        "--virtual-time-budget=15000", "--dump-dom", Path(page).resolve().as_uri()],
+                        "--virtual-time-budget=15000", "--dump-dom", probe_copy(page, tmp).resolve().as_uri()],
                        capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
     problems = []
     errors = [l.strip()[:200] for l in r.stderr.splitlines() if re.search(r"CONSOLE.*(Uncaught|Error)|\bERROR:CONSOLE", l)]
     if errors:
         problems.append(f"the page's script raised in the browser: {errors[0]}")
-    # The text the browser shows: scripts and styles removed, since the embedded bundle holds every summary whether or not the runtime drew it.
-    visible = re.sub(r"<(script|style)\b.*?</\1>", " ", r.stdout, flags=re.S | re.I)
-    dom = " ".join(re.sub(r"<[^>]+>", " ", html.unescape(visible)).split())
-    # Each claim shows twice or more on the real page (the verdict list and its detail rows): a viewer that draws the summary but not the
-    # report's rows leaves one.
-    missing = [i for i in claim_ids if len(re.findall(r"(?<![\w:-])" + re.escape(i) + r"(?![\w:-])", dom)) < 2]
-    if r.returncode != 0 or not dom:
-        problems.append(f"the browser could not render the page (exit {r.returncode})")
+    m = re.search(r'<pre id="loop-probe">(.*?)</pre>', r.stdout, re.S)
+    shown = " ".join(html.unescape(m.group(1)).split()) if m else ""
+    missing = [i for i in claim_ids if len(re.findall(r"(?<![\w:-])" + re.escape(i) + r"(?![\w:-])", shown)) < 2]
+    if r.returncode != 0 or not shown:
+        problems.append(f"the browser shows no text from the page (exit {r.returncode})")
     elif missing:
         problems.append(f"the page does not show {len(missing)} of {len(claim_ids)} figures from the verified report in the browser")
     return problems

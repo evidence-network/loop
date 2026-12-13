@@ -430,7 +430,7 @@ class ReportTest(Base):
         with self.candidate_that(self.runtime_noop), mock.patch.object(step, "check_runtime", return_value=[]):
             f = self.report()
         self.assertEqual(f["result"], "FAIL")
-        self.assertIn("figures from the verified report in the browser", f["detail"])
+        self.assertIn("the browser shows no text from the page", f["detail"])
 
     def test_mutant_without_the_runtime_digest_check_a_stamp_naming_another_runtime_passes(self):
         """The page's CSP pins its script's hash, so a page cannot be made to run another runtime by editing it: the plant is a stamp
@@ -464,17 +464,24 @@ class ReportTest(Base):
         self.assertIn("the disclosed seal record holds", f["detail"])
         self.assertIn("the page checked is", f["detail"])
 
-    def test_planted_a_page_that_draws_only_the_verdict_list_fails_the_render_check(self):
-        """Each claim id must show in the report's detail rows as well as in the verdict list: a stand-in browser that shows each id once."""
-        dom = "<html><body><ul>" + "".join(f"<li>{i}</li>" for i in ("count:deal", "term:x")) + "</ul></body></html>"
-        done = subprocess.CompletedProcess([], 0, stdout=dom, stderr="")
-        with mock.patch.object(step, "chrome_binary", return_value="/chrome"), mock.patch.object(step.subprocess, "run", return_value=done):
-            problems = step.check_render(self.page, ["count:deal", "term:x"], self.tmp.name)
-        self.assertEqual(problems, ["the page does not show 2 of 2 figures from the verified report in the browser"])
-        dom_twice = dom.replace("</ul>", "</ul><table><tr><td>count:deal</td><td>term:x</td></tr></table>")
-        done = subprocess.CompletedProcess([], 0, stdout=dom_twice, stderr="")
-        with mock.patch.object(step, "chrome_binary", return_value="/chrome"), mock.patch.object(step.subprocess, "run", return_value=done):
-            self.assertEqual(step.check_render(self.page, ["count:deal", "term:x"], self.tmp.name), [])
+    def render_of(self, body):
+        """check_render on a small static page in the real Chrome (a page with no CSP, so the probe script needs no pinned hash)."""
+        page = Path(self.tmp.name) / "static.html"
+        page.write_text(f"<!doctype html><html><body>{body}</body></html>", encoding="utf-8")
+        return step.check_render(page, ["count:deal", "term:x"], self.tmp.name)
+
+    SHOWN_ONCE = "<ul><li>count:deal</li><li>term:x</li></ul>"
+    DETAIL = "<table{attrs}><tr><td>count:deal</td><td>term:x</td></tr></table>"
+
+    def test_the_render_check_counts_what_the_browser_shows_not_the_markup(self):
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + self.DETAIL.format(attrs="")), [])
+        failing = ["the page does not show 2 of 2 figures from the verified report in the browser"]
+        self.assertEqual(self.render_of(self.SHOWN_ONCE), failing)  # the verdict list alone
+        for attrs in (" hidden", ' style="display:none"', ' style="visibility:hidden"'):  # the detail rows exist but are not shown
+            with self.subTest(attrs=attrs):
+                self.assertEqual(self.render_of(self.SHOWN_ONCE + self.DETAIL.format(attrs=attrs)), failing)
+        # the same ids in a script or a stylesheet are not shown
+        self.assertEqual(self.render_of(self.SHOWN_ONCE + "<script>var a='count:deal term:x';</script><style>/* count:deal term:x */</style>"), failing)
 
     def test_a_missing_chrome_is_not_checked_and_a_present_one_is_required_under_loop_require_tools(self):
         with mock.patch.object(step, "chrome_binary", return_value=None):
