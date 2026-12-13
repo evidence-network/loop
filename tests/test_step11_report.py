@@ -402,6 +402,30 @@ class ReportTest(Base):
         self.assertIn("the page's script raised in the browser", f["detail"])
         self.assertEqual(sealed, [])
 
+    @staticmethod
+    def runtime_noop(page):
+        """HTML and bundle stay valid; the runtime does nothing, so the page stays blank."""
+        text = page.read_text(encoding="utf-8")
+        big = max(re.findall(r"<script>(.*?)</script>", text, re.S), key=len)
+        page.write_text(text.replace(big, "/* planted: draws nothing */", 1), encoding="utf-8")
+
+    def test_planted_a_blank_page_whose_bundle_holds_every_summary_fails_the_browser_check(self):
+        with self.candidate_that(self.runtime_noop), mock.patch.object(step, "check_runtime", return_value=[]):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("figures from the verified report in the browser", f["detail"])
+
+    def test_mutant_without_the_runtime_digest_check_a_stamp_naming_another_runtime_passes(self):
+        """The page's CSP pins its script's hash, so a page cannot be made to run another runtime by editing it: the plant is a stamp
+        naming a runtime the page does not carry (a builder that embedded its own vendored copy instead of the staged one)."""
+        tools = self.stamped_tools({"runtime_sha256": "0" * 64})
+        with mock.patch.object(step.judge10, "tools", return_value=tools):
+            f = self.report()
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("does not embed the capsule-viewer page runtime the setup staged", f["detail"])
+        with mock.patch.object(step.judge10, "tools", return_value=tools), mock.patch.object(step, "check_runtime", return_value=[]):
+            self.assertEqual(self.report()["result"], "PASS")
+
     def test_planted_a_page_that_embeds_another_runtime_fails_before_the_browser_check(self):
         with self.candidate_that(self.runtime_throws), mock.patch.object(step, "check_render", side_effect=AssertionError("not reached")):
             f = self.report()

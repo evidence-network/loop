@@ -33,7 +33,15 @@ are the deal and settlement records 10's Results cite, for the exchanges figure:
                 denominators every number in a figure is "k of n", k <= n;
                 no score     no score, rank, rating or leaderboard field or word
                              in the page's data. The builder's viewer script is
-                             pinned code and is not scanned.
+                             pinned code and is not scanned;
+                viewer build the tools carry the stamp steps/12-join.setup.sh wrote
+                             for the run's capsule-viewer commit, their digests
+                             match it, and the page embeds the stamped runtime;
+                renders      the candidate page, built before sealing, opens in
+                             headless Chrome without a console error and shows
+                             each figure's claim id (the embedded bundle holds them
+                             whether or not the runtime drew the page); a failing
+                             page is not sealed.
                 rebuilds     two rebuilds of the page have the same bytes, and
                              they are the sealed bytes;
                 result bundle   the report Result's bundle verifies;
@@ -512,8 +520,8 @@ def check_runtime(page, viewer):
     return []
 
 
-def check_render(page, summaries, tmp):
-    """The page opens in headless Chrome, runs its script without a console error, and shows each figure's summary.
+def check_render(page, claim_ids, tmp):
+    """The page opens in headless Chrome, runs its script without a console error, and shows each figure's claim id.
 
     The seal, the rebuilds and the embedded bundle only prove bytes; a viewer whose script throws at start passes all of them.
     Raises NotChecked when there is no Chrome (the tests refuse that under LOOP_REQUIRE_TOOLS=1)."""
@@ -521,20 +529,25 @@ def check_render(page, summaries, tmp):
     if not chrome:
         raise NotChecked("the report page rendered in a browser", "no Chrome is installed (set CHROME to its path)")
     profile = tempfile.mkdtemp(dir=tmp, prefix="chrome-")
-    r = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--use-mock-keychain", "--password-store=basic",
-                        f"--user-data-dir={profile}", "--enable-logging=stderr", "--v=0", "--virtual-time-budget=15000",
-                        "--dump-dom", Path(page).resolve().as_uri()],
+    # The page is a local file with everything inline, so no name resolves (a viewer that fetched something would show as an error).
+    # Chrome keeps its sandbox except where CI says it runs as root in a container (the site job's render passes --no-sandbox too).
+    sandbox = ["--no-sandbox"] if os.environ.get("CI") else []
+    r = subprocess.run([chrome, "--headless=new", *sandbox, "--disable-gpu", "--use-mock-keychain", "--password-store=basic",
+                        f"--user-data-dir={profile}", "--host-resolver-rules=MAP * ~NOTFOUND", "--enable-logging=stderr", "--v=0",
+                        "--virtual-time-budget=15000", "--dump-dom", Path(page).resolve().as_uri()],
                        capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
     problems = []
     errors = [l.strip()[:200] for l in r.stderr.splitlines() if re.search(r"CONSOLE.*(Uncaught|Error)|\bERROR:CONSOLE", l)]
     if errors:
         problems.append(f"the page's script raised in the browser: {errors[0]}")
-    dom = " ".join(re.sub(r"<[^>]+>", " ", html.unescape(r.stdout)).split())
-    missing = [s for s in summaries if " ".join(s.split()) not in dom]
+    # The text the browser shows: scripts and styles removed, since the embedded bundle holds every summary whether or not the runtime drew it.
+    visible = re.sub(r"<(script|style)\b.*?</\1>", " ", r.stdout, flags=re.S | re.I)
+    dom = " ".join(re.sub(r"<[^>]+>", " ", html.unescape(visible)).split())
+    missing = [i for i in claim_ids if i not in dom]
     if r.returncode != 0 or not dom:
         problems.append(f"the browser could not render the page (exit {r.returncode})")
     elif missing:
-        problems.append(f"the page does not show {len(missing)} of {len(summaries)} figures from the verified report in the browser")
+        problems.append(f"the page does not show {len(missing)} of {len(claim_ids)} figures from the verified report in the browser")
     return problems
 
 
@@ -778,7 +791,7 @@ def report_with(run, out, population, pop, population_dir, proof, tmp, page, jud
     book.candidate(bundle, candidate)
     problems = check_runtime(candidate, viewer)
     if not problems:
-        problems = check_render(candidate, [c["presentation"]["summary"] for c in page_statement(candidate)["claims"]], tmp)
+        problems = check_render(candidate, [c["id"] for c in page_statement(candidate)["claims"]], tmp)
     if problems:
         return problems, [], []
     built = book.seal_page(bundle, page)

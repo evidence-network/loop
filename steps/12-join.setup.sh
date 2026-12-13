@@ -38,8 +38,15 @@ read -r viewer_repo viewer_sha < <(dep capsule-viewer)
 # Both come from one evidencebook commit: the plugin embeds the core it is built against.
 [ "$core_repo $core_tag" = "$book_repo $book_tag" ] || {
   echo "12-join.setup: capsulectl ($core_repo $core_tag) and capsulectl-book ($book_repo $book_tag) must resolve to the same commit" >&2; exit 1; }
+# One setup at a time builds into this bin: a second one replacing a binary between the first's build and its stamp would leave a stamp
+# that vouches for a mixed set.
+command -v flock >/dev/null || { echo "12-join.setup: flock is not installed (macOS: brew install flock)" >&2; exit 1; }
+exec 8>"$bin.setup.lock"
+flock 8
 # The viewer's release tags are a build input of its runtime (ts/v<version> on the commit marks the page "released") and can arrive after a
 # merge, so the cache key holds the remote's tag list as well as the commit.
+# (Listing them asks the remote even when everything is cached; a remote that cannot be reached stops the setup, as the run's own
+# dependency resolution would have.)
 viewer_url="${LOOP_DEPS_BASE:-https://github.com}/$viewer_repo"
 viewer_tags="$(git ls-remote --tags "$viewer_url" 'refs/tags/ts/v*' | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)" \
   || { echo "12-join.setup: cannot list $viewer_repo's tags" >&2; exit 1; }
