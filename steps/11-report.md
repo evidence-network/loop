@@ -55,7 +55,7 @@ The finding commits `report.json` and the page's sha256 (`report_html_sha256`), 
 the pinned builder rebuilds it byte for byte from `result.bundle.json`. `--page PATH` leaves a local copy to look at.
 `report.json` names what built it (`built_by`: the `--version` line of the pinned `capsulectl` and `capsulectl-book`, and the
 `capsule-viewer` commit, page runtime sha256, runtime build commit and tag they were built with: `versions.lock`'s floating
-`capsule-viewer` row, loop#562; the page's bytes, so its sealed digest, change with the viewer commit). The pinned `capsulectl book report build --seal` renders the page from the report Result's bundle and seals the page's
+`capsule-viewer` row, loop#562; the page's bytes, so its sealed digest, change with the viewer's runtime and emitter output). The pinned `capsulectl book report build --seal` renders the page from the report Result's bundle and seals the page's
 sha256, the bundle digest and the Result root as a `report_page_seal` record, under a checkpoint. `book report check
 --page` answers match or mismatch. The seal record is disclosed as `seal.bundle.json`, so the sealed digest stays
 checkable after a scratch book is gone. Page text that names the two questions (did the evidence verify, is this the
@@ -82,8 +82,8 @@ checks it before sealing:
 
 | Check | Holds when | Planted failure |
 |---|---|---|
-| viewer build | the stamp names the run's `capsule-viewer` commit and the binaries' digests, and the page embeds the stamped runtime's sha256 | tools built at another viewer commit; a missing stamp; a changed binary |
-| renders | headless Chrome opens the candidate page, its script raises no console error, and every figure's claim id shows in the rendered page | a page whose runtime throws at start, with the bundle and HTML still valid |
+| viewer build | the stamp names the run's `capsulectl-book`, `capsule-cli` and `capsule-viewer` commits and the binaries' digests, and the page embeds the stamped runtime's sha256 | tools built at another viewer commit; a missing stamp; a changed binary |
+| renders | headless Chrome opens the candidate page, its script raises no console error, and every figure's claim id shows at least twice in the rendered page (the verdict list and the claim's detail row) | a page whose runtime throws at start, with the bundle and HTML still valid |
 
 A failing candidate is never sealed. The `--seal` build renders the page again (no command seals existing bytes); if its bytes differed from the checked candidate the step FAILs on the seal check, and the book keeps that seal record. The page changes only when the bytes it is built from change: a viewer commit that changes neither the runtime nor the emitter's output builds the same page. The stapled history-card check (steps 03 and 12) stays on `capsule-cli`.
 

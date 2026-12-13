@@ -364,11 +364,12 @@ class ReportTest(Base):
     def test_planted_tools_rebuilt_from_other_evidencebook_or_capsule_cli_commits_are_refused(self):
         for key, name in (("book", "capsulectl-book"), ("cli", "capsule-cli")):
             with self.subTest(key=key):
-                tools = self.stamped_tools({key: "action-state-group/x " + "1" * 40})
+                repo = {"book": "action-state-group/evidencebook", "cli": "action-state-group/capsule-cli"}[key]
+                tools = self.stamped_tools({key: f"{repo} " + "1" * 40})  # the right repository, another commit
                 with mock.patch.object(step.judge10, "tools", return_value=tools):
                     f = self.report()
                 self.assertEqual(f["result"], "FAIL")
-                self.assertIn(f"built from {name} action-state-group/x", f["detail"])
+                self.assertIn(f"built from {name} {repo} " + "1" * 40, f["detail"])
 
     def test_mutant_without_the_stamp_check_the_other_viewer_commit_passes(self):
         tools = self.stamped_tools({"viewer": "action-state-group/capsule-viewer " + "0" * 40})
@@ -462,6 +463,18 @@ class ReportTest(Base):
         self.assertEqual(f["result"], "FAIL")
         self.assertIn("the disclosed seal record holds", f["detail"])
         self.assertIn("the page checked is", f["detail"])
+
+    def test_planted_a_page_that_draws_only_the_verdict_list_fails_the_render_check(self):
+        """Each claim id must show in the report's detail rows as well as in the verdict list: a stand-in browser that shows each id once."""
+        dom = "<html><body><ul>" + "".join(f"<li>{i}</li>" for i in ("count:deal", "term:x")) + "</ul></body></html>"
+        done = subprocess.CompletedProcess([], 0, stdout=dom, stderr="")
+        with mock.patch.object(step, "chrome_binary", return_value="/chrome"), mock.patch.object(step.subprocess, "run", return_value=done):
+            problems = step.check_render(self.page, ["count:deal", "term:x"], self.tmp.name)
+        self.assertEqual(problems, ["the page does not show 2 of 2 figures from the verified report in the browser"])
+        dom_twice = dom.replace("</ul>", "</ul><table><tr><td>count:deal</td><td>term:x</td></tr></table>")
+        done = subprocess.CompletedProcess([], 0, stdout=dom_twice, stderr="")
+        with mock.patch.object(step, "chrome_binary", return_value="/chrome"), mock.patch.object(step.subprocess, "run", return_value=done):
+            self.assertEqual(step.check_render(self.page, ["count:deal", "term:x"], self.tmp.name), [])
 
     def test_a_missing_chrome_is_not_checked_and_a_present_one_is_required_under_loop_require_tools(self):
         with mock.patch.object(step, "chrome_binary", return_value=None):

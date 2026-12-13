@@ -162,5 +162,59 @@ class SetupPermissionsTest(Tmp):
         self.assert_rebuilds(self.setup_run())
 
 
+@unittest.skipUnless(shutil.which("go") and shutil.which("node") and shutil.which("npm") and shutil.which("flock"),
+                     "the setup needs go, node, npm and flock before it fetches the viewer")
+class ViewerFetchTest(Tmp):
+    """The setup's viewer fetch with local fixture repositories at real commits: the viewer's release tags reach the staging script
+    (a depth-1 fetch without them stages another runtime), and the setup stops at the Go build, which the fixtures do not have."""
+
+    def repo(self, name, files, tag=None):
+        path = self.tmp / "remote" / name
+        path.mkdir(parents=True)
+        run = lambda *a: subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        run("init", "-q", "-b", "main")
+        for rel, body in files.items():
+            (path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (path / rel).write_text(body)
+            (path / rel).chmod(0o755 if rel.endswith(".sh") else 0o644)
+        run("add", "-A")
+        run("commit", "-q", "-m", "first")
+        if tag:
+            run("tag", tag)
+        (path / "later.txt").write_text("later\n")
+        run("add", "-A")
+        run("commit", "-q", "-m", "second")
+        return run("rev-parse", "HEAD"), run("rev-parse", "HEAD~1")
+
+    def test_the_viewers_release_tags_are_fetched_for_the_staging_script(self):
+        book, _ = self.repo("action-state-group/evidencebook", {"capsulectl/go.mod": "module example.com/x\n\ngo 1.21\n", "capsulectl/go.sum": ""})
+        cli, _ = self.repo("action-state-group/capsule-cli", {"README": "x\n"})
+        out = self.tmp / "stub.out"
+        stub = ("#!/bin/sh\n"
+                f"git rev-parse -q --verify 'ts/v0.1.0^{{commit}}' >> {out} || echo no-tag >> {out}\n"
+                "mkdir -p go/pageruntime\n: > go/pageruntime/evidence-graph.iife.js\n"
+                "echo 'const Commit = \"0000000000000000000000000000000000000000\"' > go/pageruntime/pageruntime.go\n")
+        viewer, parent = self.repo("action-state-group/capsule-viewer", {"scripts/pageruntime.sh": stub}, tag="ts/v0.1.0")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import json
+        snap = test_deps.snapshot(ROOT / "versions.lock")
+        for d in snap["dependencies"]:
+            d["sha"] = {"capsulectl": book, "capsulectl-book": book, "capsule-cli": cli, "capsule-viewer": viewer}.get(d["name"], d["sha"])
+        deps = self.tmp / "deps.json"
+        deps.write_text(json.dumps(snap))
+        cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
+        cli_bin.mkdir(parents=True)
+        (cli_bin / "capsulectl").write_text("#!/bin/sh\n")
+        (cli_bin / "capsulectl").chmod(0o755)
+        (cli_bin / "capsule-cli.built-from").write_text(f"action-state-group/capsule-cli {cli} {cli}\n")
+        r = subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps), LOOP_DEPS_BASE=str(self.tmp / "remote")))
+        self.assertTrue(out.exists(), r.stderr)
+        self.assertEqual(out.read_text().strip(), parent, "the tag's commit reached the shallow clone the staging script ran in")
+        self.assertNotEqual(r.returncode, 0)  # the fixtures hold no Go module to build
+        self.assertFalse((self.tmp / "tools" / "bin" / "capsulectl.viewer-built").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

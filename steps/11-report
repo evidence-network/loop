@@ -35,13 +35,14 @@ are the deal and settlement records 10's Results cite, for the exchanges figure:
                              in the page's data. The builder's viewer script is
                              pinned code and is not scanned;
                 viewer build the tools carry the stamp steps/12-join.setup.sh wrote
-                             for the run's capsule-viewer commit, their digests
-                             match it, and the page embeds the stamped runtime;
+                             for the run's capsulectl-book, capsule-cli and
+                             capsule-viewer commits, their digests match it, and the page embeds the stamped runtime;
                 renders      the candidate page, built before sealing, opens in
                              headless Chrome without a console error and shows
-                             each figure's claim id (the embedded bundle holds them
-                             whether or not the runtime drew the page); a failing
-                             page is not sealed.
+                             each figure's claim id at least twice (the verdict list
+                             and the claim's detail row; the embedded bundle holds
+                             them whether or not the runtime drew the page); a
+                             failing page is not sealed.
                 rebuilds     two rebuilds of the page have the same bytes, and
                              they are the sealed bytes;
                 result bundle   the report Result's bundle verifies;
@@ -549,7 +550,9 @@ def check_render(page, claim_ids, tmp):
     # The text the browser shows: scripts and styles removed, since the embedded bundle holds every summary whether or not the runtime drew it.
     visible = re.sub(r"<(script|style)\b.*?</\1>", " ", r.stdout, flags=re.S | re.I)
     dom = " ".join(re.sub(r"<[^>]+>", " ", html.unescape(visible)).split())
-    missing = [i for i in claim_ids if i not in dom]
+    # Each claim shows twice or more on the real page (the verdict list and its detail rows): a viewer that draws the summary but not the
+    # report's rows leaves one.
+    missing = [i for i in claim_ids if len(re.findall(r"(?<![\w:-])" + re.escape(i) + r"(?![\w:-])", dom)) < 2]
     if r.returncode != 0 or not dom:
         problems.append(f"the browser could not render the page (exit {r.returncode})")
     elif missing:
