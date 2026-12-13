@@ -46,7 +46,9 @@ steps/capsule-cli.setup.sh) under the node key and each card entry's checkpoint_
 node, a stand-in staple (the harness builds an evidence-commitment/0, loop#407), a missing binary or an entry
 without a checkpoint_key (allowed, never refused here) leaves the card not checked. The carried checkpoint is checked
 for non-empty bytes that match their digest; its signature is not verified here, by design (loop#619: AAC carriers
-v0 section 6 V3; checkpoint trust is the asker's admission pack's, section 7). An
+v0 section 6 V3; checkpoint trust is the asker's admission pack's, section 7). Its log is judged as the responder's
+duty (section 3, "Which checkpoint"): a node whose checkpoint is of a log no stapled card covers fails
+(checkpoint.uncovered, loop#621), in a run started at or after CHECKPOINT_COVERAGE_SINCE. An
 evidence-commitment/0 is not run (capsule-cli takes no keys for it). Each is a sentence in detail on a PASS when not
 verified, otherwise a not_checked entry.
 """
@@ -82,6 +84,15 @@ ASSERTS_STAPLE = (", and, where the pinned capsule-cli is installed, no stapled 
 ASSERTS_NOSTR = (", and, for a node advertising on Nostr, the announce event read back from its relays carries "
                  "exactly the git carrier's commitment bytes (the newest valid commitment on its relays, announced "
                  "by the node)")
+# Added when the responder's checkpoint rule was judged on a node (cc.checkpoint_coverage, loop#621).
+ASSERTS_CHECKPOINT = (", and, where a node's checkpoint and stapled cards name their logs, the checkpoint is of a log one of those "
+                      "cards covers")
+# A run started before this is judged without that rule, as it was recorded, so step 08 reproduces its bundle (loop#621).
+CHECKPOINT_COVERAGE_SINCE = "2026-12-14T00:00:00Z"
+COVERAGE_ISSUE = "evidence-network/loop#621"  # owns a checkpoint or card that names no log
+# evidencebook#1466 made the Goose node carry its own card's checkpoint; a commitment signed before it can carry goose/node's.
+GOOSE_PRODUCER_FIXED = "2026-12-10"
+GOOSE_PUBLISHED = "2026-11-25T13:07:59Z"  # the issued_at of the two commitments loop#625 re-publishes
 # What keeps a stapled history_card/1's signature unchecked: no installed capsule-cli, an evidence-commitment/0
 # (capsule-cli takes no keys for it; the plain rehearsal harness builds only /0, so its stand-in staples are this case,
 # loop#407) or a card entry without a checkpoint_key (an allowed shape, not refused).
@@ -354,7 +365,22 @@ def nostr_node(population, out, node_name, rec, key_id, read, files):
     return rec, files
 
 
-def verify_node(out, name, rec, key_id, read, live):
+def coverage_errors(doc, rec):
+    """Judge the checkpoint rule on doc, record its state in rec, and return the node's errors."""
+    state, why = cc.checkpoint_coverage(doc)
+    rec["checkpoint_coverage"] = state
+    if state != "UNCOVERED":
+        return []
+    issued = doc.get("issued_at")
+    if cc.carried_checkpoint_log(doc) == "goose/node" and isinstance(issued, str) and issued < GOOSE_PRODUCER_FIXED:
+        why += (f"; signed {issued[:10]}, before the producer's fix of {GOOSE_PRODUCER_FIXED} "
+                "(action-state-group/evidencebook#1466, d9969682)")
+        if issued == GOOSE_PUBLISHED:
+            why += "; not re-published since, which is pending (evidence-network/loop#625)"
+    return [why]
+
+
+def verify_node(out, name, rec, key_id, read, live, coverage=True):
     """The verification record of one node's commitment, and the proof files it wrote: `read(path)` is the
     carrier's bytes at HEAD:<path> (or None), from git (check_node) or from the proof (judge_live)."""
     rec["carrier"] = ("git repository" if live else "git scratch repository (carrier.bundle)") + \
@@ -419,6 +445,8 @@ def verify_node(out, name, rec, key_id, read, live):
                 if std["report"] is not None:
                     (out / f"{name}.standard-verify.json").write_text(json.dumps(std["report"], indent=2, sort_keys=True) + "\n")
                     proofs.append(f"{name}.standard-verify.json")
+        if coverage and not errs:  # judged on a commitment that verifies: a broken one may not be readable at all
+            errs += coverage_errors(doc, rec)
     rec["result"] = "FAIL" if errs else "PASS"
     rec["errors"], rec["notes"] = errs, notes
     if doc is not None and not errs:
@@ -591,7 +619,8 @@ def judge_live(pop, out, started):
             f = files.get(path, out / f"{name}.policy.json")
             return f.read_bytes()
         try:
-            r, files_written = verify_node(out, name, rec, entry.get("key_id"), read, True)
+            r, files_written = verify_node(out, name, rec, entry.get("key_id"), read, True,
+                                           started >= CHECKPOINT_COVERAGE_SINCE)
         except OSError as e:
             r, files_written = {**rec, "result": "FAIL", "carrier": CARRIER_FILE, "notes": [],
                                 "errors": [f"a file carrier.json says HEAD held is not in the proof ({e})"]}, []
@@ -681,6 +710,12 @@ def conclude(out, kind, records, proof, started, pinned=(), gaps=()):
                        "the node key and the checkpoint key each card entry names: digest, envelope and checkpoint "
                        "signatures, the card's checkpoint anchor and responder. Caller invariance and request binding are not part of it (a "
                        "commitment carries no request, and no second caller's answer is held).")
+        unread = [r["name"] for r in checked if r.get("checkpoint_coverage") == "NOT_CHECKED"  # a node's own, never the
+                  and r.get("inputs") in (None, "signed by the node")]                            # harness's made-up inputs
+        if unread:
+            detail += " " + finding.outside(
+                f"whether a stapled card covers the carried checkpoint's log ({', '.join(unread)}), where one side names no log",
+                COVERAGE_ISSUE)
         for r in checked:
             if r["staple_verify"]["state"] != "PASS":
                 detail += " " + finding.outside(
@@ -704,8 +739,10 @@ def conclude(out, kind, records, proof, started, pinned=(), gaps=()):
                     STAPLE_ISSUE)
     else:
         not_checked += outside
+    judged = any(r.get("checkpoint_coverage") in ("COVERED", "UNCOVERED") for r in records)
     ran = any(r.get("staple_verify", {}).get("ran") or r.get("standard_verify", {}).get("ran") for r in records)
-    return finding.write(out, result=result, population=kind, asserts=ASSERTS + (ASSERTS_NOSTR if nostr_read else "") + (ASSERTS_STAPLE if ran else ""),
+    return finding.write(out, result=result, population=kind, asserts=ASSERTS + (ASSERTS_NOSTR if nostr_read else "")
+                         + (ASSERTS_STAPLE if ran else "") + (ASSERTS_CHECKPOINT if judged else ""),
                          pinned=list(pinned) + (["capsule-cli"] if ran else []), proof=proof, detail=detail, not_checked=not_checked, started=started)
 
 

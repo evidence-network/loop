@@ -72,6 +72,22 @@ as `not_checked` when nothing verified them here:
   nothing. Trust in a checkpoint (witnesses, first-use pins,
   consistency) is the asker's admission pack's, on the stapled cards (§6 V6, §7).
 
+### The carried checkpoint's log
+
+A responder MUST NOT carry a checkpoint of a log that no stapled card covers
+(AAC carriers v0 §3, "Which checkpoint"). The step judges each node on it: the
+log named by the checkpoint statement (the COSE_Sign1 itself, or the one inside
+join.sh's attestation; its signature is not read) must be the `stream` of one of
+the stapled cards, or the node fails as `checkpoint.uncovered`
+([loop#621](https://github.com/evidence-network/loop/issues/621)). When the
+checkpoint names no log, or a stapled card names no stream and none matches, it
+is not checked, never failed. It is the responder's duty, not the verifier's: a
+verifier of the commitment compares the checkpoint with no card, so
+`scripts/check_commitment.py` (the `commitments` CI job, asks) does not refuse
+it. A live run whose step 03 started before 2026-12-14 is judged without the rule, so step 08
+reproduces it as recorded; the two published Goose commitments that break it are
+recorded in `findings/goose/checkpoint-uncovered.md`.
+
 Per-node inputs are read from `DIR/advertise/<name>/` (`commitment.json`
 with the settings below, `history_card.json`, `checkpoint.json`). A
 rehearsal node without them gets stand-ins, and the finding says so.
@@ -153,7 +169,7 @@ these members; any other is refused.
 | `lcap.policy_digest` | 64 hex | sha256 of the published policy file's bytes |
 | `lcap.policy_uri` | string | where the signed policy is published; a relative path resolves against the commitment's directory |
 | `lcap.predicate_classes` | list of `<kind>:<source>` | the kinds of claim the node can answer, e.g. `performed:counterparty_half` |
-| `checkpoint.bytes` | base64 | the checkpoint at which one of the stapled cards is anchored, whole, the signed statement wrapped in an attestation (`join.sh`'s form; the capsules plugin carries the signed checkpoint, a COSE_Sign1, itself). With several cards the responder picks which one's checkpoint it carries. It is never a checkpoint of a log that no stapled card covers; the published Goose commitments of 2026-11-25 (`nodes/commitments/337117898122…`, `b5f6e48e8fe2…`) carry the `goose/node` checkpoint beside a `deal-cadence` card, which the checker does not test (ECC `spec/bindings/evidence-commitment-carriers-v0.md` section 3, "Which checkpoint") |
+| `checkpoint.bytes` | base64 | the checkpoint at which one of the stapled cards is anchored, whole, the signed statement wrapped in an attestation (`join.sh`'s form; the capsules plugin carries the signed checkpoint, a COSE_Sign1, itself). With several cards the responder picks which one's checkpoint it carries. It is never a checkpoint of a log that no stapled card covers (AAC carriers v0 section 3, "Which checkpoint"; [below](#the-carried-checkpoints-log))  |
 | `checkpoint.sha256` | 64 hex | sha256 of those bytes |
 | `human_gated` | boolean | true when a person must approve each answer |
 | `answers_within` | ISO 8601 duration | how long an asker should wait before recording absence, e.g. `PT24H` |

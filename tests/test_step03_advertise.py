@@ -34,8 +34,8 @@ TOOLS = shutil.which("openssl") and shutil.which("git")
 SKIP_WHY = "SKIPPED LOUDLY: step 03 signs and verifies with the openssl command and publishes with git; one is missing"
 
 
-def load_step():
-    loader = importlib.machinery.SourceFileLoader("step03_advertise", str(ROOT / "steps" / "03-advertise"))
+def load_step(name="03-advertise"):
+    loader = importlib.machinery.SourceFileLoader("step_" + name.replace("-", "_"), str(ROOT / "steps" / name))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
@@ -208,15 +208,34 @@ def staple_parts(key_id):
     return request, reply
 
 
-def goose_commitment(key_pem, out_dir, standard=None):
+def cbor(v):
+    """The little CBOR a checkpoint statement needs: unsigned ints, byte and text strings, arrays, maps."""
+    def head(major, n):
+        return bytes([major << 5 | n]) if n < 24 else bytes([major << 5 | 25]) + n.to_bytes(2, "big")
+    if isinstance(v, int):
+        return head(0, v)
+    if isinstance(v, (bytes, str)):
+        raw = v.encode() if isinstance(v, str) else v
+        return head(2 if isinstance(v, bytes) else 3, len(raw)) + raw
+    if isinstance(v, list):
+        return head(4, len(v)) + b"".join(map(cbor, v))
+    return head(5, len(v)) + b"".join(cbor(k) + cbor(x) for k, x in v.items())
+
+
+def statement_of(log):
+    """A checkpoint statement (COSE_Sign1) of `log`; its signature is junk, as nothing here reads it."""
+    return b"\xd2" + cbor([cbor({4: b"k" * 32, 15: {1: log, 2: log}}), {}, b"", b""])
+
+
+def goose_commitment(key_pem, out_dir, standard=None, checkpoint=None, stream="goose/node"):
     """A /1 commitment as G1's loop_advertise writes it (node book goose/node, community goose), signed by key_pem,
     with its signed policy: {commitment, policy} paths under out_dir. TEST keys only. `standard` is a function
     (request, reply) -> (request, reply) applied to the staple parts after the member's digests are taken from
     the originals: the commitment then names a standard_history staple and the paths carry the (altered) bytes."""
     spki = cc.spki_from_pem(Path(str(key_pem).replace("node-key.pem", "node-key.pub.pem")).read_text())
     key_id = cc.key_id_of(spki)
-    statement = b"goose node book checkpoint statement"
-    artifact = json.dumps({"evidence_stream": "goose/node", "history": []}, separators=(",", ":")).encode()
+    statement = checkpoint or b"goose node book checkpoint statement"
+    artifact = json.dumps({"evidence_stream": stream, "history": []}, separators=(",", ":")).encode()
     card = json.dumps({"profile": cc.STAPLE_PROFILE, "subject": {"full_history": None}, "derivation": "history_card/1",
                        "anchor": {"digest": hashlib.sha256(statement).hexdigest()}, "responder": key_id,
                        "artifact_digest": hashlib.sha256(artifact).hexdigest(), "artifact": cc.b64url(artifact),
@@ -247,7 +266,7 @@ def goose_commitment(key_pem, out_dir, standard=None):
                  "predicate_classes": ["performed:counterparty_half"]},
         "checkpoint": {"sha256": hashlib.sha256(statement).hexdigest(), "bytes": b64(statement)},
         "human_gated": True, "answers_within": "PT24H",
-        "history_cards": [{"stream": "goose/node", "community": "goose", "derivation": "history_card/1",
+        "history_cards": [{"stream": stream, "community": "goose", "derivation": "history_card/1",
                            "sha256": hashlib.sha256(card).hexdigest(), "bytes": b64(card)}],
         **member,
     }, key_pem)
@@ -448,6 +467,46 @@ class NodeSignedTest(unittest.TestCase):
                 self.assertTrue(all(p.startswith("nodes/commitments/") for p in files), files)
                 self.assertIn(f"nodes/commitments/{key_id}.json", files)
 
+    def uncovered(self):
+        return goose_commitment(self.keys / "alice" / "node-key.pem", self.tmp / "alice-signed",
+                                checkpoint=statement_of("goose/node"), stream="deal-cadence/0413")
+
+    def test_a_checkpoint_of_a_log_no_card_covers_fails_the_node_and_step_08_reproduces_it(self):
+        f, nodes, out = self.run_with({"alice": self.uncovered()})
+        self.assertEqual(f["result"], "FAIL")
+        self.assertEqual(nodes["alice"]["checkpoint_coverage"], "UNCOVERED")
+        self.assertEqual(nodes["alice"]["errors"], [
+            "checkpoint.uncovered: the carried checkpoint is of log goose/node, which no stapled card covers (AAC carriers "
+            "v0 section 3; the cards cover deal-cadence/0413); signed 2026-11-01, before the producer's fix of 2026-12-10 "
+            "(action-state-group/evidencebook#1466, d9969682)"])
+        self.assertIn("checkpoint.uncovered", f["detail"])
+        self.assertIn("name their logs, the checkpoint is of a log", f["asserts"])
+        self.assertEqual(finding.check(out.parent), [])
+        doc = json.loads((self.pop / "population.json").read_text())
+        for n in doc["nodes"]:  # 08 reads the repository's keys: point it at this copy's
+            n["key_dir"] = str(self.keys / n["name"])
+        (self.pop / "population.json").write_text(json.dumps(doc))
+        step08 = load_step("08-verify")
+        step08.STAGES["t-0308"] = ["03", "08"]
+        (out.parent / "run.json").write_text(json.dumps(
+            {"population": "rehearsal", "stage": "t-0308", "started": f["started"], "steps": ["03", "08"]}))
+        step08.main(["--population", str(self.pop), "--out", str(out.parent / "08-verify")])
+        manifest = json.loads((out.parent / "08-verify" / "verified.json").read_text())
+        self.assertEqual([(e["status"], e["rederived"]["result"]) for e in manifest["steps"]], [("reproduced", "FAIL")])
+
+    def test_an_unreadable_checkpoint_passes_and_the_detail_names_the_gap(self):
+        signed = goose_commitment(self.keys / "alice" / "node-key.pem", self.tmp / "alice-signed")
+        f, nodes, _ = self.run_with({"alice": signed})
+        self.assertEqual((f["result"], nodes["alice"]["checkpoint_coverage"]), ("PASS", "NOT_CHECKED"), f["detail"])
+        self.assertIn(("whether a stapled card covers the carried checkpoint's log (alice), where one side names no log",
+                       "evidence-network/loop#621"), finding.gaps(f["detail"]))
+
+    def test_the_two_published_commitments_reason_names_the_re_publication(self):
+        path = ROOT / "nodes" / "commitments" / "b5f6e48e8fe2db30422a2b6f5ce07be4edfcca7db6c65972713026a8a155f43a.json"
+        errs = load_step().coverage_errors(json.loads(path.read_text()), {})
+        if errs:  # gone once loop#625 publishes a corrected commitment
+            self.assertIn("not re-published since, which is pending (evidence-network/loop#625)", errs[0])
+
     def test_a_node_signed_commitment_with_an_extra_member_fails(self):
         signed = goose_commitment(self.keys / "alice" / "node-key.pem", self.tmp / "alice-signed")
         path = Path(signed["commitment"])
@@ -533,6 +592,31 @@ class LiveTest(unittest.TestCase):
         node = json.loads((out / "verification.json").read_text())["nodes"][0]
         self.assertEqual(node["errors"], ["the commitment is not under this node's key"])
 
+
+    def uncovered_carrier(self):
+        repo = self.published_carrier()
+        signed = goose_commitment(ALICE_KEY, self.tmp / "signed", checkpoint=statement_of("goose/node"),
+                                  stream="deal-cadence/0413")
+        tree = repo / "nodes" / "commitments"
+        shutil.copyfile(signed["commitment"], tree / f"{alice_node_id()}.json")
+        shutil.copyfile(signed["policy"], tree / "policies" / f"{alice_node_id()}.json")
+        subprocess.run(["git", "-C", str(repo), *self.step.GIT_ID, "commit", "-qam", "uncovered"], check=True)
+        return repo
+
+    def test_live_an_uncovered_checkpoint_fails_a_run_started_since_the_rule(self):
+        carrier = self.uncovered_carrier()
+        self.step.CHECKPOINT_COVERAGE_SINCE = "2000-01-01T00:00:00Z"
+        f, out = self.run_live("live-published", carrier)  # run_live re-runs judge_live on the proof: the FAIL reproduces
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("checkpoint.uncovered", f["detail"])
+
+    def test_live_a_run_started_before_the_rule_reproduces_as_recorded(self):
+        carrier = self.uncovered_carrier()
+        self.step.CHECKPOINT_COVERAGE_SINCE = "9999-01-01T00:00:00Z"
+        f, out = self.run_live("live-published", carrier)
+        self.assertEqual(f["result"], "PASS", f["detail"])
+        self.assertNotIn("checkpoint_coverage", json.loads((out / "verification.json").read_text())["nodes"][0])
+        self.assertNotIn("name their logs", f["asserts"])
 
     def stapled_carrier(self, standard, drop=()):
         """A carrier where alice's key published a commitment naming a standard_history/1 staple, with the parts
@@ -629,6 +713,47 @@ class LiveTest(unittest.TestCase):
                                   capture_output=True).stdout
         self.assertEqual((out / "lab-1.commitment.json").read_bytes(), at_first)
         self.assertEqual(f["result"], "PASS", f["detail"])
+
+
+@unittest.skipUnless(TOOLS, SKIP_WHY)
+class CheckpointCoverageTest(unittest.TestCase):
+    """cc.checkpoint_coverage: AAC carriers v0 section 3, "Which checkpoint", the responder's MUST NOT."""
+
+    def coverage(self, carried, streams):
+        cards = [{"stream": s} for s in streams]
+        doc = {"profile": cc.PROFILE_1, "history_cards": cards,
+               "checkpoint": {"bytes": base64.b64encode(carried).decode()}}
+        return cc.checkpoint_coverage(doc)
+
+    def test_the_statement_itself_and_join_shs_attestation_name_the_log(self):
+        statement = statement_of("alice-book/2026-12")
+        attestation = json.dumps({"book_id": "not read", "statement": base64.b64encode(statement).decode()}).encode()
+        for carried in (statement, attestation):
+            self.assertEqual(self.coverage(carried, ["alice-book/2026-12", "alice-ledger"]), ("COVERED", ""))
+            state, why = self.coverage(carried, ["alice-book/2026-11"])  # another window is another log
+            self.assertEqual(state, "UNCOVERED")
+            self.assertTrue(why.startswith(cc.CHECKPOINT_UNCOVERED + ":"), why)
+
+    def test_a_side_that_names_no_log_is_not_checked_never_a_breach(self):
+        for carried in (b"rehearsal stand-in", b'{"statement": "!"}', b"[1]", b"\xd2\x84"):
+            self.assertEqual(self.coverage(carried, ["goose/node"])[0], "NOT_CHECKED", carried)
+        self.assertEqual(self.coverage(statement_of(""), ["goose/node"])[0], "NOT_CHECKED")  # an empty name names no log
+        self.assertEqual(self.coverage(statement_of("goose/node"), [None])[0], "NOT_CHECKED")
+        self.assertEqual(self.coverage(statement_of("goose/node"), [])[0], "NOT_CHECKED")
+        self.assertEqual(self.coverage(statement_of("goose/node"), ["goose/node", None])[0], "COVERED")
+
+    def test_the_commitment_verifier_does_not_apply_the_responders_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            signed = goose_commitment(ALICE_KEY, Path(tmp), checkpoint=statement_of("x/y"))
+            errs, _ = cc.check_file(signed["commitment"])
+        self.assertEqual([e for e in errs if "uncovered" in e], [])
+
+    def test_every_published_commitment_is_covered_but_the_two_awaiting_re_publication(self):
+        states = {p.name[:12]: cc.checkpoint_coverage(json.loads(p.read_text()))[0]
+                  for p in sorted((ROOT / "nodes" / "commitments").glob("*.json"))}
+        # loop#625 re-publishes these two; until then they are the only ones that may break the rule.
+        self.assertLessEqual({k for k, v in states.items() if v == "UNCOVERED"}, {"337117898122", "b5f6e48e8fe2"}, states)
+        self.assertEqual({v for v in states.values()} - {"UNCOVERED"}, {"COVERED"}, states)
 
 
 @unittest.skipUnless(TOOLS, SKIP_WHY)

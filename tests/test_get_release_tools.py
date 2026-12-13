@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -71,6 +72,61 @@ class InstallTest(unittest.TestCase):
             os.environ.pop("LOOP_TOOLS", None)
             if old is not None:
                 os.environ["LOOP_TOOLS"] = old
+
+    STAMPS = ("capsulectl.built-from", "capsulectl.viewer-built")
+
+    def stamp(self):
+        dest = self.tmp / "dest"
+        dest.mkdir(exist_ok=True)
+        for name in self.STAMPS:
+            (dest / name).write_text("a source build's stamp\n")
+        return dest
+
+    def left(self, dest):
+        return [name for name in self.STAMPS if (dest / name).exists()]
+
+    def test_both_source_build_stamps_are_removed(self):
+        dest = self.stamp()
+        self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertEqual(self.left(dest), [])
+
+    def test_a_write_that_fails_before_any_replace_keeps_the_stamps_and_leaves_no_temporary_file(self):
+        dest = self.stamp()
+        with mock.patch.object(grt.os, "chmod", side_effect=[None, OSError("disk full")]), self.assertRaises(OSError):
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), sorted(self.STAMPS))
+
+    def test_a_replace_that_fails_partway_leaves_no_stamp(self):
+        dest = self.stamp()
+        real, done = os.replace, []
+
+        def second_fails(src, dst):
+            if done:
+                raise OSError("disk full")
+            done.append(dst)
+            real(src, dst)
+
+        with mock.patch.object(grt.os, "replace", second_fails), self.assertRaises(OSError):
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertEqual(self.left(dest), [])
+
+    def test_a_stamp_written_during_the_replaces_is_removed(self):
+        dest = self.tmp / "dest"
+        real = os.replace
+
+        def build_stamps_meanwhile(src, dst):
+            self.stamp()
+            real(src, dst)
+
+        with mock.patch.object(grt.os, "replace", build_stamps_meanwhile):
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3")])
+        self.assertEqual(self.left(dest), [])
+
+    def test_a_digest_failure_keeps_the_stamps_with_the_binaries_they_name(self):
+        dest = self.stamp()
+        with self.assertRaises(ValueError):
+            self.run_install([self.release("capsulectl/v0.1.3", "v0.1.3", bad_sum=True)])
+        self.assertEqual(self.left(dest), list(self.STAMPS))
 
     def test_the_highest_version_wins_whatever_the_lists_order(self):
         # a backport (v0.1.4) published after v0.2.0 is listed first by GitHub, and must not win

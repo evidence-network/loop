@@ -9,7 +9,9 @@ are neither a draft nor a pre-release and whose tag is `capsulectl/vX.Y.Z` (comp
 not win), downloads that release's `capsulectl-<tag>-<os>-<arch>` and
 `capsulectl-book-<tag>-<os>-<arch>` and its SHA256SUMS, refuses a binary whose sha256 is not in SHA256SUMS, and installs them as
 DEST/capsulectl and DEST/capsulectl-book (mode 755, not group-writable: capsulectl refuses a plugin others can write), removing
-the `capsulectl.built-from` stamp a source build of steps/12-join.setup.sh left there, which would name a build these binaries are not. It prints
+the `capsulectl.built-from` and `capsulectl.viewer-built` stamps a source build of steps/12-join.setup.sh left there, which would
+name a build these binaries are not. Released tools carry no viewer build, so steps/11-report refuses them ("capsulectl.viewer-built
+is missing ... run steps/11-report.setup.sh"). It prints
 the two exports join.sh reads and the release it took. It stops with a message when the API cannot be reached, no release
 qualifies, or the release has no binary for this platform (build from source then: the loop's own steps/12-join.setup.sh with a
 LOOP_DEPS from scripts/resolve_deps.py, which needs Go). The loop's own runs do not use this: they float on main (VERSIONS.md).
@@ -104,15 +106,27 @@ def install(dest, fetch=get, api=API, suffix=None):
         if expected.get(name) != digest:
             raise ValueError(f"{name}: sha256 {digest} is not the one in {tag}'s SHA256SUMS ({expected.get(name)}): nothing installed")
         got[tool] = data
-    paths = {}
-    for tool, data in got.items():
-        fd, tmp = tempfile.mkstemp(dir=dest, prefix=f".{tool}.")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(tmp, 0o755)
-        os.replace(tmp, dest / tool)
-        paths[tool] = dest / tool
-    (dest / "capsulectl.built-from").unlink(missing_ok=True)
+    stamps = [dest / "capsulectl.built-from", dest / "capsulectl.viewer-built"]
+
+    def drop_stamps():
+        for stamp in stamps:
+            stamp.unlink(missing_ok=True)
+
+    staged, paths = {}, {}
+    try:
+        for tool, data in got.items():
+            fd, staged[tool] = tempfile.mkstemp(dir=dest, prefix=f".{tool}.")
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.chmod(staged[tool], 0o755)
+        drop_stamps()  # before the first replace: a replace that fails partway leaves no stamp vouching for a mixed set
+        for tool, tmp in staged.items():
+            os.replace(tmp, dest / tool)
+            paths[tool] = dest / tool
+    finally:
+        for tmp in staged.values():
+            Path(tmp).unlink(missing_ok=True)
+    drop_stamps()  # and after the last: a build that stamped in between does not name these binaries
     return tag, paths
 
 

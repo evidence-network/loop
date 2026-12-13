@@ -28,8 +28,10 @@ TOOLS_DIR = Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache" / "evide
 
 sys.path.insert(0, str(STEPS))
 sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import finding  # noqa: E402
 import ledger_console  # noqa: E402
+import tool_cache  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader("step08_verify", str(STEPS / "08-verify"))
 _spec = importlib.util.spec_from_loader("step08_verify", _loader)
@@ -47,6 +49,10 @@ ALL = [TOOLS_DIR / "01-seal" / "bin" / "cross_language", TOOLS_DIR / "02-book" /
        TOOLS_DIR / "bin" / "capsulectl-book"]
 HAS_ALL = HAS_BASE and HAS_GO and all(p.is_file() for p in ALL)
 NO_ALL = "SKIPPED LOUDLY: the full rehearsal run needs every step's tools; run steps/*.setup.sh"
+# A tool built at other commits is refused by its step, which then reads here as a wrong verdict: say so once instead.
+STALE = tool_cache.stale()
+if STALE:
+    raise ImportError("stale tools, so no test here is run; run the setups named (or steps/*.setup.sh):\n  " + "\n  ".join(STALE))
 for ok, why in ((HAS_BASE, NO_BASE), (HAS_GO, NO_GO), (HAS_ALL, NO_ALL)):
     if not ok:
         if os.environ.get("LOOP_REQUIRE_TOOLS") == "1":
