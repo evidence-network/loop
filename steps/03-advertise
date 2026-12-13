@@ -45,9 +45,9 @@ verified by the pinned capsule-cli (`capsulectl verify --history`, scripts/stapl
 steps/capsule-cli.setup.sh) under the node key and each card entry's checkpoint_key: a failing property fails the
 node, a stand-in staple (the harness builds an evidence-commitment/0, loop#407), a missing binary or an entry
 without a checkpoint_key (allowed, never refused here) leaves the card not checked. The
-checkpoint attestation is not verified here (step 02 owns it). An evidence-commitment/0 is not run (capsule-cli takes no
-keys for it). Each is a sentence in detail on a PASS when not
-verified, otherwise a not_checked entry.
+checkpoint attestation is not verified here (step 02 verifies a checkpoint of its own run's log, not the one the
+commitment carries). An evidence-commitment/0 is not run (capsule-cli takes no keys for it). Each is a sentence in
+detail on a PASS when not verified, otherwise a not_checked entry.
 """
 import argparse
 import base64
@@ -95,7 +95,8 @@ STAPLE_ISSUE = "evidence-network/loop#410"
 LIVE_GAP = ("the pinned capsules plugin signs and serves the node's commitment and returns it to its operator "
             "(capsules-plugin PR #75, in the pin), but it has not been published to nodes/commitments/ yet")
 LIVE_ISSUE = NO_ISSUE_YET
-CHECKPOINT_ISSUE = "evidence-network/loop: step 02 Book (steps/02-book) verifies the checkpoint"
+CHECKPOINT_ISSUE = ("evidence-network/loop: step 02 Book (steps/02-book) verifies a checkpoint of its own run's log, "
+                    "not the checkpoint the commitment carries")
 GIT_ID = ["-c", "user.name=loop rehearsal", "-c", "user.email=rehearsal@loop.invalid", "-c", "commit.gpgsign=false"]
 
 # Called with the carrier's work tree after the files are written and before
@@ -635,7 +636,8 @@ def conclude(out, kind, records, proof, started, pinned=(), gaps=()):
                                    + "; ".join(r["staple_verify"]["not_checked"]),
                             "issue": STAPLE_ISSUE})
         outside.append({"what": f"{r['name']}: the stapled checkpoint attestation verifies",
-                        "why": "its bytes match the committed digest; verifying the checkpoint is step 02's assertion",
+                        "why": "its bytes match the committed digest; it is not verified here: step 02 verifies a "
+                               "checkpoint of its own run's log, not the checkpoint this commitment carries",
                         "issue": CHECKPOINT_ISSUE})
         if "standard_history" in r and not r["standard_history"]["verified"]:
             outside.append({"what": f"{r['name']}: the standard_history/1 staple verifies",
@@ -668,8 +670,9 @@ def conclude(out, kind, records, proof, started, pinned=(), gaps=()):
         standins = [r["name"] for r in checked if r.get("inputs") == "stand-in"]
         if standins:
             detail += f" The staple of {', '.join(standins)} is a rehearsal stand-in."
-        detail += (f" The stapled checkpoint attestation is step 02's assertion; here ({names}) only its bytes are "
-                   "matched to the committed digest.")
+        detail += (" The stapled checkpoint attestation is not verified here: step 02 verifies a checkpoint of its own "
+                   f"run's log, not the checkpoint the commitment carries. Here ({names}) only its bytes are matched to "
+                   "the committed digest.")
         verified = [(r["name"], r) for r in checked if r["staple_verify"]["state"] == "PASS"]
         if verified:
             kinds = " and ".join(sorted({card_kind(rec) for _, rec in verified}))
