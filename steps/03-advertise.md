@@ -84,7 +84,7 @@ checkpoint names no log, or a stapled card names no stream and none matches, it
 is not checked, never failed. It is the responder's duty, not the verifier's: a
 verifier of the commitment compares the checkpoint with no card, so
 `scripts/check_commitment.py` (the `commitments` CI job, asks) does not refuse
-it. A live run started before 2026-12-14 is judged without the rule, so step 08
+it. A live run whose step 03 started before 2026-12-14 is judged without the rule, so step 08
 reproduces it as recorded; the two published Goose commitments that break it are
 recorded in `findings/goose/checkpoint-uncovered.md`.
 

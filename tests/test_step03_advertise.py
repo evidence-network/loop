@@ -478,8 +478,7 @@ class NodeSignedTest(unittest.TestCase):
         self.assertEqual(nodes["alice"]["errors"], [
             "checkpoint.uncovered: the carried checkpoint is of log goose/node, which no stapled card covers (AAC carriers "
             "v0 section 3; the cards cover deal-cadence/0413); signed 2026-11-01, before the producer's fix of 2026-12-10 "
-            "(action-state-group/evidencebook#1466, d9969682), and not re-published since; re-publishing is pending "
-            "(evidence-network/loop#625)"])
+            "(action-state-group/evidencebook#1466, d9969682)"])
         self.assertIn("checkpoint.uncovered", f["detail"])
         self.assertIn("name their logs, the checkpoint is of a log", f["asserts"])
         self.assertEqual(finding.check(out.parent), [])
@@ -494,6 +493,19 @@ class NodeSignedTest(unittest.TestCase):
         step08.main(["--population", str(self.pop), "--out", str(out.parent / "08-verify")])
         manifest = json.loads((out.parent / "08-verify" / "verified.json").read_text())
         self.assertEqual([(e["status"], e["rederived"]["result"]) for e in manifest["steps"]], [("reproduced", "FAIL")])
+
+    def test_an_unreadable_checkpoint_passes_and_the_detail_names_the_gap(self):
+        signed = goose_commitment(self.keys / "alice" / "node-key.pem", self.tmp / "alice-signed")
+        f, nodes, _ = self.run_with({"alice": signed})
+        self.assertEqual((f["result"], nodes["alice"]["checkpoint_coverage"]), ("PASS", "NOT_CHECKED"), f["detail"])
+        self.assertIn(("whether a stapled card covers the carried checkpoint's log (alice), where one side names no log",
+                       "evidence-network/loop#621"), finding.gaps(f["detail"]))
+
+    def test_the_two_published_commitments_reason_names_the_re_publication(self):
+        path = ROOT / "nodes" / "commitments" / "b5f6e48e8fe2db30422a2b6f5ce07be4edfcca7db6c65972713026a8a155f43a.json"
+        errs = load_step().coverage_errors(json.loads(path.read_text()), {})
+        if errs:  # gone once loop#625 publishes a corrected commitment
+            self.assertIn("not re-published since, which is pending (evidence-network/loop#625)", errs[0])
 
     def test_a_node_signed_commitment_with_an_extra_member_fails(self):
         signed = goose_commitment(self.keys / "alice" / "node-key.pem", self.tmp / "alice-signed")
