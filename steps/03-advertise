@@ -44,8 +44,9 @@ node gets stand-ins, named as such in the finding. The stapled history_card/1 (a
 verified by the pinned capsule-cli (`capsulectl verify --history`, scripts/staple_verify.py, installed by
 steps/capsule-cli.setup.sh) under the node key and each card entry's checkpoint_key: a failing property fails the
 node, a stand-in staple (the harness builds an evidence-commitment/0, loop#407), a missing binary or an entry
-without a checkpoint_key (allowed, never refused here) leaves the card not checked. The checkpoint attestation is not
-verified here (step 02 verifies a checkpoint of its own run's log, not the one this commitment carries). An
+without a checkpoint_key (allowed, never refused here) leaves the card not checked. The carried checkpoint is checked
+for non-empty bytes that match their digest; its signature is not verified here, by design (loop#619: AAC carriers
+v0 section 6 V3; checkpoint trust is the asker's admission pack's, section 7). An
 evidence-commitment/0 is not run (capsule-cli takes no keys for it). Each is a sentence in detail on a PASS when not
 verified, otherwise a not_checked entry.
 """
@@ -95,7 +96,11 @@ STAPLE_ISSUE = "evidence-network/loop#410"
 LIVE_GAP = ("the pinned capsules plugin signs and serves the node's commitment and returns it to its operator "
             "(capsules-plugin PR #75, in the pin), but it has not been published to nodes/commitments/ yet")
 LIVE_ISSUE = NO_ISSUE_YET
-CHECKPOINT_ISSUE = "evidence-network/loop#619"  # nothing verifies the checkpoint a commitment carries
+CHECKPOINT_ISSUE = "evidence-network/loop#619"  # the non-stop decision: digest only, by design
+# The carried checkpoint (AAC carriers v0 section 6 V3 reads it for this and nothing else).
+CHECKPOINT_BY_DESIGN = ("its bytes are not empty and match the committed digest; its signature is not verified here, by "
+                        "design: AAC carriers v0 reads it for nothing else, a checkpoint_key the same commitment names is one "
+                        "its signer chose, which binds nothing, and checkpoint trust is the asker's admission pack's (section 7)")
 GIT_ID = ["-c", "user.name=loop rehearsal", "-c", "user.email=rehearsal@loop.invalid", "-c", "commit.gpgsign=false"]
 
 # Called with the carrier's work tree after the files are written and before
@@ -635,9 +640,7 @@ def conclude(out, kind, records, proof, started, pinned=(), gaps=()):
                                    + "; ".join(r["staple_verify"]["not_checked"]),
                             "issue": STAPLE_ISSUE})
         outside.append({"what": f"{r['name']}: the stapled checkpoint attestation verifies",
-                        "why": "its bytes match the committed digest; it is not verified here: step 02 verifies a "
-                               "checkpoint of its own run's log, not the checkpoint this commitment carries",
-                        "issue": CHECKPOINT_ISSUE})
+                        "why": CHECKPOINT_BY_DESIGN, "issue": CHECKPOINT_ISSUE})
         if "standard_history" in r and not r["standard_history"]["verified"]:
             outside.append({"what": f"{r['name']}: the standard_history/1 staple verifies",
                             "why": "its two digests " + ("and its answer's responder and request are checked" if r["standard_history"]["bytes_checked"]
@@ -669,9 +672,7 @@ def conclude(out, kind, records, proof, started, pinned=(), gaps=()):
         standins = [r["name"] for r in checked if r.get("inputs") == "stand-in"]
         if standins:
             detail += f" The staple of {', '.join(standins)} is a rehearsal stand-in."
-        detail += (" The stapled checkpoint attestation is not verified here: step 02 verifies a checkpoint of its own "
-                   "run's log, not the checkpoint this commitment carries. Only its bytes are matched to the committed "
-                   f"digest ({names}).")
+        detail += f" The stapled checkpoint of {names}: {CHECKPOINT_BY_DESIGN}."
         verified = [(r["name"], r) for r in checked if r["staple_verify"]["state"] == "PASS"]
         if verified:
             kinds = " and ".join(sorted({card_kind(rec) for _, rec in verified}))

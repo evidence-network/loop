@@ -315,6 +315,11 @@ class CheckerTest(TwoBooks):
         std = base64.b64encode(cc.unb64url(key)).decode()
         self.assertEqual(cc.card_checkpoint_key({"checkpoint_key": std}), cc.card_checkpoint_key({"checkpoint_key": key}))
 
+    def test_an_empty_checkpoint_is_refused_even_with_its_digest(self):
+        empty = {"bytes": "", "sha256": hashlib.sha256(b"").hexdigest()}
+        errs, _ = self.verify(self.resigned(lambda d: d.__setitem__("checkpoint", empty)))
+        self.assertEqual(errs, ["checkpoint.bytes is empty"])
+
     def test_answers_derivations_must_include_history_card(self):
         errs, _ = self.verify(self.resigned(lambda d: d["answers"].__setitem__("derivations", ["checkpoints"])))
         self.assertIn("answers.derivations must include history_card/1, the derivation stapled", errs)

@@ -115,9 +115,8 @@ class StepTest(unittest.TestCase):
         self.assertIn("a rehearsal stand-in in an evidence-commitment/0", f["detail"])
         # A stand-in staple is the /0 gap, owned by loop#410 (the closed plugin issue #266 owns nothing now).
         self.assertNotIn("capsule-cli", f["pinned"])
-        self.assertIn("The stapled checkpoint attestation is not verified here: step 02 verifies a checkpoint of its own "
-                      "run's log, not the checkpoint this commitment carries. Only its bytes are matched to the committed "
-                      "digest (alice, bob).", f["detail"])
+        self.assertIn(f"The stapled checkpoint of alice, bob: {self.step.CHECKPOINT_BY_DESIGN}.", f["detail"])
+        self.assertIn("its signature is not verified here, by design", f["detail"])
         self.assertIn("The staple of bob is a rehearsal stand-in.", f["detail"])
         # The bytes fetched back are the bytes in the carrier bundle's HEAD.
         repo = self.tmp / "clone"
@@ -146,8 +145,10 @@ class StepTest(unittest.TestCase):
         self.assertEqual(finding.check(out.parent), [])
         # bob passed, so the run lists what it did not verify of bob's checkpoint.
         self.assertIn({"what": "bob: the stapled checkpoint attestation verifies",
-                       "why": "its bytes match the committed digest; it is not verified here: step 02 verifies a "
-                              "checkpoint of its own run's log, not the checkpoint this commitment carries",
+                       "why": "its bytes are not empty and match the committed digest; its signature is not verified "
+                              "here, by design: AAC carriers v0 reads it for nothing else, a checkpoint_key the same "
+                              "commitment names is one its signer chose, which binds nothing, and checkpoint trust is the "
+                              "asker's admission pack's (section 7)",
                        "issue": "evidence-network/loop#619"}, f["not_checked"])
 
     def verified_as(self, **got):
