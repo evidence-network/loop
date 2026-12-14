@@ -85,8 +85,9 @@ is not checked, never failed. It is the responder's duty, not the verifier's: a
 verifier of the commitment compares the checkpoint with no card, so
 `scripts/check_commitment.py` (the `commitments` CI job, asks) does not refuse
 it. A live run whose step 03 started before 2026-12-14 is judged without the rule, so step 08
-reproduces it as recorded; the two published Goose commitments that break it are
-recorded in `findings/goose/checkpoint-uncovered.md`.
+reproduces it as recorded; the two Goose commitments published 2026-11-25 that broke it were re-signed
+and re-published in evidence-network/loop#625, and are recorded in
+`findings/goose/checkpoint-uncovered.md`.
 
 Per-node inputs are read from `DIR/advertise/<name>/` (`commitment.json`
 with the settings below, `history_card.json`, `checkpoint.json`). A

@@ -92,7 +92,6 @@ CHECKPOINT_COVERAGE_SINCE = "2026-12-14T00:00:00Z"
 COVERAGE_ISSUE = "evidence-network/loop#621"  # owns a checkpoint or card that names no log
 # evidencebook#1466 made the Goose node carry its own card's checkpoint; a commitment signed before it can carry goose/node's.
 GOOSE_PRODUCER_FIXED = "2026-12-10"
-GOOSE_PUBLISHED = "2026-11-25T13:07:59Z"  # the issued_at of the two commitments loop#625 re-publishes
 # What keeps a stapled history_card/1's signature unchecked: no installed capsule-cli, an evidence-commitment/0
 # (capsule-cli takes no keys for it; the plain rehearsal harness builds only /0, so its stand-in staples are this case,
 # loop#407) or a card entry without a checkpoint_key (an allowed shape, not refused).
@@ -375,8 +374,6 @@ def coverage_errors(doc, rec):
     if cc.carried_checkpoint_log(doc) == "goose/node" and isinstance(issued, str) and issued < GOOSE_PRODUCER_FIXED:
         why += (f"; signed {issued[:10]}, before the producer's fix of {GOOSE_PRODUCER_FIXED} "
                 "(action-state-group/evidencebook#1466, d9969682)")
-        if issued == GOOSE_PUBLISHED:
-            why += "; not re-published since, which is pending (evidence-network/loop#625)"
     return [why]
 
 
