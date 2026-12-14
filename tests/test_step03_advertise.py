@@ -501,12 +501,6 @@ class NodeSignedTest(unittest.TestCase):
         self.assertIn(("whether a stapled card covers the carried checkpoint's log (alice), where one side names no log",
                        "evidence-network/loop#621"), finding.gaps(f["detail"]))
 
-    def test_the_two_published_commitments_reason_names_the_re_publication(self):
-        path = ROOT / "nodes" / "commitments" / "b5f6e48e8fe2db30422a2b6f5ce07be4edfcca7db6c65972713026a8a155f43a.json"
-        errs = load_step().coverage_errors(json.loads(path.read_text()), {})
-        if errs:  # gone once loop#625 publishes a corrected commitment
-            self.assertIn("not re-published since, which is pending (evidence-network/loop#625)", errs[0])
-
     def test_a_node_signed_commitment_with_an_extra_member_fails(self):
         signed = goose_commitment(self.keys / "alice" / "node-key.pem", self.tmp / "alice-signed")
         path = Path(signed["commitment"])
@@ -748,12 +742,10 @@ class CheckpointCoverageTest(unittest.TestCase):
             errs, _ = cc.check_file(signed["commitment"])
         self.assertEqual([e for e in errs if "uncovered" in e], [])
 
-    def test_every_published_commitment_is_covered_but_the_two_awaiting_re_publication(self):
+    def test_every_published_commitment_is_covered(self):
         states = {p.name[:12]: cc.checkpoint_coverage(json.loads(p.read_text()))[0]
                   for p in sorted((ROOT / "nodes" / "commitments").glob("*.json"))}
-        # loop#625 re-publishes these two; until then they are the only ones that may break the rule.
-        self.assertLessEqual({k for k, v in states.items() if v == "UNCOVERED"}, {"337117898122", "b5f6e48e8fe2"}, states)
-        self.assertEqual({v for v in states.values()} - {"UNCOVERED"}, {"COVERED"}, states)
+        self.assertEqual(set(states.values()), {"COVERED"}, states)
 
 
 @unittest.skipUnless(TOOLS, SKIP_WHY)
