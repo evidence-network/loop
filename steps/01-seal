@@ -82,7 +82,7 @@ SIGNATURE_EXIT = {0: "authored", 1: "invalid", 3: "unclaimed"}
 
 SEAL = r"""
 import json, sys
-from capsule_emit import seal
+from capsule_evidence import seal
 model = json.loads(sys.argv[4])
 result = seal({"prompt": "rehearsal inference"}, action="inference_completion",
               operator=sys.argv[5], developer="loop-step-01", model=model,
