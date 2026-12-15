@@ -9,7 +9,7 @@ Usage: watch.py [--daily DIR] [--rehearsal DIR] [--ondemand DIR] [--findings DIR
 Writes DIR/watch/index.html, data.json, watch.js, watch-layout.js, the
 vendored d3 (vendor/d3-7.9.0/) and, for each stapled node stream whose node advertises a
 disclosure-policy/0, its page (history/<node_id>/<stream>.html, drawn by the vendored
-vendor/capsule-viewer-0.17.0/ History view),
+vendor/capsule-viewer-0.39.0/ History view),
 served at <pages root>/watch/. Run it after
 site/build.py, which empties DIR.
 
@@ -61,7 +61,7 @@ PAGE = "watch"
 FORMAT = "watch/2"
 D3 = "vendor/d3-7.9.0"
 # The shared History view (capsule-viewer, evidence-network/loop#360): its script and stylesheet, as released.
-VIEWER = "vendor/capsule-viewer-0.17.0"
+VIEWER = "vendor/capsule-viewer-0.39.0"
 HISTORY_DIR = "history"
 POLICY_PROFILE = "disclosure-policy/0"
 # The graph's own size, in SVG units: the layout and the seeds are inside it.
@@ -262,7 +262,7 @@ def history_cards(commitment):
 # --- History pages: the shared capsule-viewer History view, one page per node and stream ----------------------
 
 # A node's advertised disclosure-policy/0 member -> the History view's `sharing` member, and what each may be.
-# The view (0.17.0) takes each member optionally.
+# The view (0.39.0) takes each member optionally.
 SHARES = (("share_standard_history", "standard_history", {"on": True, "off": False}),
           ("share_history_segments", "history_segments", {"off": "off", "counterparties": "counterparties", "peers": "peers"}),
           ("share_record_at_completion", "record_at_completion", {"counterparty": "counterparty", "off": "off"}),
@@ -275,29 +275,36 @@ def pack_sharing(member):
     """The View's `sharing` from a disclosure-pack/0 member (profile §7, read backwards), or None when it is refused.
 
     A setting the tiers do not state, or that the view has no true words for, is left out. `record_at_completion` is
-    a push the holder makes, not an answer, and so is sending a verdict: `adjudications` is passed only as off.
-    `stranger_safe` is left out when the pack has judged rows, which may refuse what the tier lists. `history_segments` is left out when only some of the three record
-    subjects are listed. `standard_history` and `exchange_corroboration` are never passed as on: a pack lists them
-    for requesters who sign, and the view's lines say anyone (capsule-viewer#1391). `standard_history` is passed as
-    off only when the counterparty tier lists a Service History derivation and the identified tier lists no history
-    derivation: the view's "off" line says the other side of an exchange gets it."""
+    a push the holder makes, not an answer, and so is sending a verdict: `adjudications` is `when_asked` where the
+    counterparty tier lists the adjudication answer, else off. A pack with judged rows may refuse what the stranger tier
+    lists: `stranger_safe` is passed with `stranger_may_be_refused` when the list is not empty (the view refuses the
+    flag beside an empty list), and alone when it is. `history_segments` is left out when only some of the three record
+    subjects are listed. `standard_history` and `exchange_corroboration` are `signed_requesters` where the identified
+    tier lists the derivation (a pack lists them for requesters who sign; capsule-viewer#1391), never on. A derivation
+    the pack does not list is left out, except `standard_history` as off when the counterparty tier lists a Service
+    History derivation and the identified tier lists no history derivation: the view's "off" line says the other side
+    of an exchange gets it, and `exchange_corroboration` as off."""
     if disclosure_pack.refusal(member):
         return None
     tiers = member["tiers"]
     identified, counterparty = set(tiers["identified"]["answers"]), set(tiers["counterparty"]["answers"])
-    out = {}
-    if "adjudication" not in counterparty:
-        out["adjudications"] = "off"
-    if not member["judged"]:
-        out["stranger_safe"] = disclosure_pack.stranger_answers(member)
+    out = {"adjudications": "when_asked" if "adjudication" in counterparty else "off"}
+    stranger = disclosure_pack.stranger_answers(member)
+    out["stranger_safe"] = stranger
+    if member["judged"] and stranger:
+        out["stranger_may_be_refused"] = True
     records = counterparty & {"record", "exchange", "correlation"}
     if len(records) in (0, 3):
         out["history_segments"] = "counterparties" if records else "off"
     if "deal_half" in counterparty:
         out["share_deal_half"] = "counterparty"
-    if disclosure_pack.EXCHANGE_CORROBORATION not in identified:
+    if disclosure_pack.EXCHANGE_CORROBORATION in identified:
+        out["exchange_corroboration"] = "signed_requesters"
+    else:
         out["exchange_corroboration"] = False
-    if counterparty & set(disclosure_pack.SERVICE_HISTORY) and "standard_history/5" not in identified and not any(
+    if identified & set(disclosure_pack.SERVICE_HISTORY):
+        out["standard_history"] = "signed_requesters"
+    elif counterparty & set(disclosure_pack.SERVICE_HISTORY) and "standard_history/5" not in identified and not any(
             disclosure_pack.HEX64.fullmatch(a) and a != disclosure_pack.EXCHANGE_CORROBORATION for a in identified):
         out["standard_history"] = False
     return out
@@ -328,57 +335,82 @@ def sharing(policy_doc):
     return out
 
 
+RFC3339 = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})", re.ASCII)
+
+
+class HistoryInput(dict):
+    """A `history-view/v0` input that remembers its stream, which the view has no place for."""
+
+    def __init__(self, doc, stream):
+        super().__init__(doc)
+        self.stream = stream
+
+
+def rfc3339(value):
+    """Whether `value` is a time the History view reads (an RFC 3339 instant, at most 64 characters)."""
+    m = isinstance(value, str) and len(value) <= 64 and RFC3339.fullmatch(value)
+    if not m:
+        return False
+    try:
+        dt.date(int(m[1]), int(m[2]), int(m[3]))
+    except ValueError:
+        return False
+    return int(m[4]) < 24 and int(m[5]) < 60 and int(m[6]) < 60
+
+
 def history_input(node_id, stream, answer, policy_doc, built_at, no_policy="nopolicy"):
     """(the `history-view/v0` input for one stream of a node, None) or (None, why no page can be written).
 
-    Built from what the card itself says, with nothing verified here: each checkpoint of the card's history is a
-    row (its issued_at, its log_size, its anchor the SHA-256 of the checkpoint statement), every signature,
-    witness and second-signature slot unchecked. A card whose checkpoints cannot be read is `unreadable`."""
+    Built from what the card itself says, with nothing verified here: the node's log is the view's `chain`, from the
+    card's latest checkpoint (its issued_at, its log_size, its anchor the SHA-256 of the checkpoint statement), its
+    witness unchecked. A card whose checkpoints cannot be read is `unreadable`, with no chain."""
     if not isinstance(stream, str) or not stream:
         return None, "stream"
-    if not isinstance(built_at, str):
+    if not rfc3339(built_at):
         return None, "issued_at"
     if not isinstance(policy_doc, dict):
         return None, no_policy
     share = sharing(policy_doc)
     if share is None:
         return None, "policy"
-    # The vendored view needs `sharing` on this page, and with any it says anyone gets the checkpoint summaries: so a
-    # page is drawn only for a policy that offers strangers checkpoints (loop#601).
+    # The view needs `sharing` on a node page, and with any it says what strangers get, so a policy that does not say
+    # whether it lists a stranger answer draws no page. A list without checkpoints is drawn as it is (the view then
+    # names no checkpoint summary), and so is one a judged row may refuse (loop#596).
     member = policy_doc.get("policy")
-    if disclosure_pack.is_pack(member):
-        if "checkpoints" not in disclosure_pack.stranger_answers(member):
-            return None, "pack"
-        if member["judged"]:  # a judged row may refuse what the tier lists
-            return None, "judged"
-    elif "stranger_safe" not in member:
-        return None, "unsaid"
-    elif "stranger_safe" not in share:  # sharing() could not read it
-        return None, "policy"
-    elif "checkpoints" not in share["stranger_safe"]:
-        return None, "pack"
-    rows, readable = [], True
-    for statement, payload in hc.card_statements(answer):
+    if not disclosure_pack.is_pack(member):
+        if "stranger_safe" not in member:
+            return None, "unsaid"
+        if "stranger_safe" not in share:  # sharing() could not read it
+            return None, "policy"
+    # A card that cannot be decoded lists no checkpoints to read, which is not an empty history.
+    rows, readable = [], answer is not None and hc.card_result(answer) is not None
+    for statement, payload in (hc.card_statements(answer) if readable else ()):
         issued, size = (payload or {}).get("issued_at"), (payload or {}).get("log_size")
         try:
             anchor = hashlib.sha256(bytes.fromhex(statement)).hexdigest()
         except (ValueError, TypeError):
             anchor = None
-        if not (isinstance(issued, str) and isinstance(size, int) and not isinstance(size, bool) and anchor):
+        if not (readable and rfc3339(issued) and isinstance(size, int) and not isinstance(size, bool)
+                and 0 <= size < 2**53 and anchor):
             readable = False
             break
-        rows.append({"kind": "checkpoint", "cut_at": issued, "log_size": size, "anchor": anchor,
-                     "signature": "not_run", "witness": {"state": "not_checked"},
-                     "second_signature": {"state": "not_checked"}})
-    doc = {"view": "history-view/v0", "kind": "checkpoint", "surface": "neutral", "reader": "recipient",
-           "holder": {"node": node_id, "stream": stream}, "audience": {"kind": "anyone"}, "built_at": built_at,
-           "checked": {"where": "builder", "by": "loop site/watch.py"},
-           "checks": [{"id": "checkpoint_signatures", "status": "not_run"},
-                      {"id": "checkpoint_chain", "status": "not_run"}],
-           "sharing": share}
+        rows.append({"cut_at": issued, "log_size": size, "anchor": anchor})
+    # A node page (capsule-viewer 0.39.0): the node's public summary lists no deals, and its log is one trust row, the
+    # chain, read from its latest checkpoint. The stream is the page's own, not the view's.
+    doc = HistoryInput({"view": "history-view/v0", "kind": "deal", "surface": "neutral", "reader": "recipient",
+                        "holder": {"node": node_id}, "audience": {"kind": "anyone"}, "built_at": built_at,
+                        "checked": {"where": "builder", "by": "loop site/watch.py"},
+                        "checks": [{"id": "checkpoint_signatures", "status": "not_run"},
+                                   {"id": "checkpoint_chain", "status": "not_run"}],
+                        "rows": [], "rows_shared": False, "sharing": share}, stream)
     if not readable:
-        return doc | {"outcome": {"kind": "unreadable"}, "rows": []}, None
-    return doc | {"rows": rows}, None
+        doc["outcome"] = {"kind": "unreadable"}
+        return doc, None
+    if rows:
+        last = max(rows, key=lambda r: r["log_size"])
+        doc["chain"] = {"entries": last["log_size"], "last_sealed_at": last["cut_at"], "anchor": last["anchor"],
+                        "witness": {"state": "not_checked"}}
+    return doc, None
 
 
 def slug(stream, taken):
@@ -396,8 +428,7 @@ def history_pages(node_id, commitment, policy_doc, no_policy="nopolicy"):
     """[(card index, relative page path or None, input or None, why not)] for each stapled card, in the order
     `history_cards` lists them: the page path and input when it can be drawn, else why it cannot ("stream": the card
     names no stream, "issued_at": the commitment has no issue time, "policy": its advertised policy is not a
-    disclosure-policy/0, "pack": its policy gives strangers no checkpoint summaries, which the vendored view cannot
-    say, "judged": its rules may refuse them, "unsaid": its policy does not say whether it does, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
+    disclosure-policy/0, "unsaid": its policy does not say what strangers get, and, with no policy_doc, `no_policy`: advertised_policy's reason)."""
     entries, one = staples(commitment)
     taken, out = set(), []
     for i, c in enumerate(entries):
@@ -425,7 +456,7 @@ def history_page(doc):
     blob = json.dumps(doc, sort_keys=True, separators=(",", ":"))
     # Inside a script block "<" and "&" must not start a tag, a comment or an entity: a stream name is the node's own.
     blob = blob.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    title = f"History · node {doc['holder']['node'][:12]} · {doc['holder']['stream']}"
+    title = f"History · node {doc['holder']['node'][:12]} · {doc.stream}"
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{e(title)}</title><style>{HISTORY_CSS}</style></head><body>\n"

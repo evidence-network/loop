@@ -55,8 +55,10 @@ class VectorTest(unittest.TestCase):
         for name, member in VALID.items():
             with self.subTest(name):
                 self.assertIsNone(disclosure_pack.refusal(member))
-                self.assertEqual(sharing(member).get("stranger_safe"),
-                                 None if member["judged"] else member["tiers"]["stranger"]["answers"])
+                self.assertEqual(sharing(member).get("stranger_safe"), member["tiers"]["stranger"]["answers"])
+                # A judged row may refuse what the tier lists, and the view says so beside a list that names something.
+                self.assertEqual(sharing(member).get("stranger_may_be_refused"),
+                                 True if member["judged"] and member["tiers"]["stranger"]["answers"] else None)
                 self.assertEqual(terms(member)["stranger_safe"], member["tiers"]["stranger"]["answers"])
 
     def test_every_refused_member_is_refused_by_each_reader(self):
@@ -98,7 +100,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_person_default(self):
         self.assertEqual(sharing(VALID["person default"]),
-                         {"exchange_corroboration": False,
+                         {"adjudications": "when_asked", "exchange_corroboration": False,
                           "history_segments": "counterparties", "share_deal_half": "counterparty",
                           "stranger_safe": STRANGER})  # standard_history/5 has no true line in the view
 
@@ -119,12 +121,32 @@ class WatchTest(unittest.TestCase):
             member["tiers"]["counterparty"]["answers"] = [digest]
             self.assertIs(sharing(member)["standard_history"], False)
 
-    def test_what_only_a_signing_requester_gets_is_not_drawn_as_open_to_anyone(self):
+    def test_what_only_a_signing_requester_gets_is_drawn_as_that_and_not_as_open_to_anyone(self):
         out = sharing(VALID["known definition digests"])
-        self.assertNotIn(True, (out.get("standard_history"), out.get("exchange_corroboration")))
+        self.assertEqual((out["standard_history"], out["exchange_corroboration"]),
+                         ("signed_requesters", "signed_requesters"))
         member = json.loads(json.dumps(VALID["node default"]))
         member["tiers"]["identified"]["answers"] = [disclosure_pack.EXCHANGE_CORROBORATION]
-        self.assertNotIn("exchange_corroboration", sharing(member))
+        out = sharing(member)
+        self.assertEqual(out["exchange_corroboration"], "signed_requesters")
+        self.assertNotIn("standard_history", out)  # standard_history/5 and unknown digests have no line in the view
+        for digest in disclosure_pack.SERVICE_HISTORY:
+            member["tiers"]["identified"]["answers"] = [digest]
+            self.assertEqual(sharing(member)["standard_history"], "signed_requesters")
+            self.assertIs(sharing(member)["exchange_corroboration"], False)
+
+    def test_596_adjudications_are_when_asked_where_the_counterparty_tier_lists_them(self):
+        member = json.loads(json.dumps(VALID["node default"]))
+        self.assertEqual(sharing(member)["adjudications"], "when_asked")
+        member["tiers"]["counterparty"]["answers"] = ["record"]
+        self.assertEqual(sharing(member)["adjudications"], "off")
+
+    def test_596_a_refusable_stranger_list_is_flagged_only_when_it_names_something(self):
+        member = json.loads(json.dumps(VALID["a judged row"]))
+        self.assertIs(sharing(member)["stranger_may_be_refused"], True)
+        member["tiers"]["stranger"]["answers"] = []
+        out = sharing(member)  # the view refuses the flag beside an empty list
+        self.assertEqual((out["stranger_safe"], "stranger_may_be_refused" in out), ([], False))
 
     def test_what_the_tiers_do_not_state_is_left_out(self):
         member = json.loads(json.dumps(VALID["node default"]))
