@@ -65,7 +65,7 @@ if [ ${#missing[@]} -gt 0 ]; then
       for m in "${missing[@]}"; do
         case $m in cc) apt+=(build-essential) ;; flock) apt+=(util-linux) ;; python3) apt+=(python3 python3-venv) ;; *) apt+=("$m") ;; esac
       done
-      fix="apt-get install -y ${apt[*]} (as root; with sudo in front otherwise"
+      fix="apt-get update && apt-get install -y ${apt[*]} (as root; otherwise put sudo in front of each of the two commands"
       [[ " ${missing[*]} " == *" python3 "* ]] && fix="$fix; python3 must be 3.10 or later, so on an older release install a newer python3 first"
       fix="$fix)" ;;
     *) fix="install ${missing[*]} with your system's package manager (the C compiler is cc or gcc; python3 needs 3.10 or later with its venv module)" ;;
