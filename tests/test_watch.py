@@ -45,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -67,8 +68,8 @@ SVG_NS = "http://www.w3.org/2000/svg"
 D3_URLS = {SVG_NS, "http://www.w3.org/1999/xhtml", "http://www.w3.org/1999/xlink", "http://www.w3.org/2000/xmlns/",
            "http://www.w3.org/XML/1998/namespace", "https://d3js.org"}
 D3 = ROOT / "site" / "vendor" / "d3-7.9.0"
-CV = ROOT / "site" / "vendor" / "capsule-viewer-0.17.0"
-CV_SHA256 = "a01b3b23c43e50570458d6355e234846f2befa432df2aacc13b19738b1672ede"
+CV = ROOT / "site" / "vendor" / "capsule-viewer-0.39.0"
+CV_SHA256 = "023dd5257c9ca064c11f503aac0e0592362fea9e70ae519076e20e895693b662"
 D3_SHA256 = "f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539"
 NODE = shutil.which("node") or os.path.expanduser("~/.local/opt/node-v22.23.3/bin/node")
 MONEY = re.compile(r"amount|band|msat|currency|price|fee\b|usd|usdc|sats?\b|payment", re.I)
@@ -221,7 +222,7 @@ class WatchTest(unittest.TestCase):
 
     def test_the_page_and_its_files_are_written_under_watch(self):
         got = sorted(p.relative_to(self.out / "watch").as_posix() for p in (self.out / "watch").rglob("*") if p.is_file())
-        v = "vendor/capsule-viewer-0.17.0/"
+        v = "vendor/capsule-viewer-0.39.0/"
         self.assertEqual(got, ["data.json", f"history/{nid(1)}/node-one-book.html", f"history/{nid(2)}/node-two-book-a.html",
                                f"history/{nid(2)}/node-two-book-b.html", "index.html", v + "LICENSE",
                                v + "LICENSE-BSD-3-Clause", v + "history-view.iife.js", "vendor/d3-7.9.0/LICENSE",
@@ -743,7 +744,9 @@ class WatchTest(unittest.TestCase):
                 continue
             text = p.read_text(encoding="utf-8")
             urls = set(re.findall(r"https?://[^\s\"'<>)]+", text))
-            self.assertLessEqual(urls, D3_URLS if p.name == "d3.min.js" else {SVG_NS}, p.name)
+            # The viewer builds a link from an address it is given (`http://${raw}`): a template, not a fetched URL.
+            allowed = D3_URLS if p.name == "d3.min.js" else {SVG_NS, "http://${raw}`"} if p.name == "history-view.iife.js" else {SVG_NS}
+            self.assertLessEqual(urls, allowed, p.name)
             self.assertNotIn("@import", text)
             self.assertNotIn("<link", text)
         scripts = re.findall(r"<script([^>]*)>", self.page)
@@ -864,7 +867,7 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(watch.advertised_policy(c, FIX), (None, "nopolicy"))
 
     def test_597_the_panel_has_words_for_each_reason(self):
-        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "pack", "judged", "unsaid"):
+        for why in ("nopolicy", "policy", "uri", "missing", "digest", "stream", "issued_at", "unsaid"):
             self.assertRegex(self.js, rf"\b{why}: \"")
 
     def test_597_a_card_whose_policy_cannot_be_used_says_why(self):
@@ -913,18 +916,19 @@ class WatchTest(unittest.TestCase):
         page = (self.out / "watch" / "history" / nid(2) / "node-two-book-a.html").read_text(encoding="utf-8")
         scripts = re.findall(r"<script([^>]*)>", page)
         self.assertEqual(scripts, [' type="application/json" id="history-input"',
-                                   ' src="../../vendor/capsule-viewer-0.17.0/history-view.iife.js"', ""])
+                                   ' src="../../vendor/capsule-viewer-0.39.0/history-view.iife.js"', ""])
         doc = json.loads(re.search(r'id="history-input">(.*?)</script>', page, re.S).group(1))
         self.assertEqual(doc["sharing"], {"standard_history": True, "history_segments": "peers",
                                           "record_at_completion": "counterparty", "adjudications": "off",
                                           "exchange_corroboration": True,
                                           "stranger_safe": ["checkpoints", "history_card/1"]})
-        self.assertEqual(doc["holder"], {"node": nid(2), "stream": "node-two-book-a"})
-        self.assertEqual([r["log_size"] for r in doc["rows"]], [63])
-        # Nothing is verified here: every slot says so, and no witness is passed on from the card's receipts.
-        for r in doc["rows"]:
-            self.assertEqual((r["signature"], r["witness"], r["second_signature"]),
-                             ("not_run", {"state": "not_checked"}, {"state": "not_checked"}))
+        self.assertEqual(doc["holder"], {"node": nid(2)})
+        self.assertIn("History · node " + nid(2)[:12] + " · node-two-book-a", page)  # the stream is the page's, not the view's
+        # A node's public summary lists no deals; its log is the one chain row, from the latest checkpoint.
+        self.assertEqual((doc["kind"], doc["rows"], doc["rows_shared"]), ("deal", [], False))
+        self.assertEqual(doc["chain"]["entries"], 63)
+        # Nothing is verified here: the slot says so, and no witness is passed on from the card's receipts.
+        self.assertEqual(doc["chain"]["witness"], {"state": "not_checked"})
         self.assertNotIn("witness-one", page)
         self.assertIn('<a href="../../index.html">Back to the watch page</a>', page)
         self.assertIn("Not checked: the node&#x27;s signatures on the commitment and on the policy file.", page)
@@ -966,12 +970,12 @@ class WatchTest(unittest.TestCase):
         low = shown.lower()  # the view's own words on a neutral page: no product name, none of the banned terms
         for b in test_site.BRANDS:
             self.assertIsNone(re.search(rf"\b{re.escape(b)}\b", low), b)
-        for text in ("goose/node log", "2 checkpoints", "127 entries", "What this node shares", "What this does not show",
-                     "Second signature", "Not checked here"):
-            self.assertIn(text, shown)
+        for text in ("No deals shown", "127 entries sealed", "What this node shares", "What this does not show",
+                     "Not checked here"):
+            self.assertIn(text, self.text(shown))
 
     def test_p_a_stream_name_cannot_end_the_scripts_block(self):
-        doc = {"holder": {"node": "5" * 64, "stream": "x<!--<script></script><b>&"}, "rows": []}
+        doc = watch.HistoryInput({"holder": {"node": "5" * 64}, "rows": []}, "x<!--<script></script><b>&")
         page = watch.history_page(doc)
         blob = re.search(r'id="history-input">(.*?)</script>', page, re.S).group(1)
         for ch in "<>&":
@@ -1011,7 +1015,7 @@ class WatchTest(unittest.TestCase):
         nameless["history_cards"][0]["bytes"] = ""  # and no card to name one
         self.assertEqual(why(nameless, policy), [(None, "stream")])
 
-    def test_p_a_pack_without_checkpoint_summaries_for_strangers_has_no_page(self):
+    def test_p_a_pack_without_checkpoint_summaries_for_strangers_has_a_page_that_names_none(self):
         g = FIX / "goose"
         commitment = json.loads((g / "commitment.json").read_text())
         member = json.loads((ROOT / "join-default-pack.json").read_text())
@@ -1020,44 +1024,81 @@ class WatchTest(unittest.TestCase):
         self.assertIsNotNone(page)
         self.assertIn("checkpoints", doc["sharing"]["stranger_safe"])
         member["tiers"]["stranger"]["answers"] = ["history_card/1"]  # what `capsulectl commitment publish` writes
-        self.assertEqual([(page, doc, why) for _, page, doc, why in watch.history_pages("5" * 64, commitment, policy)],
-                         [(None, None, "pack")])
-        self.assertIn("pack: \"its policy gives strangers no checkpoint summaries, which this page can't show yet\"",
-                      (ROOT / "site" / "watch.js").read_text())
+        (_, page, doc, why), = watch.history_pages("5" * 64, commitment, policy)
+        self.assertEqual((page is not None, why), (True, None))  # loop#596: the `pack` reason is gone
+        self.assertEqual(doc["sharing"]["stranger_safe"], ["history_card/1"])
+        shown = self.node_viewer("process.stdout.write(H.historyViewHtml(arg))", self.input_file(doc))
+        self.assertIn("the History Card", self.text(shown))  # the view's line for the stranger list ...
+        self.assertNotIn("a summary of its checkpoints", self.text(shown))  # ... and no promise of checkpoint summaries
+        self.assertNotRegex(self.js, r"\bpack: \"")
 
-    def test_601_a_page_only_when_the_settings_policy_offers_strangers_checkpoints(self):
+    @staticmethod
+    def text(html):
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).replace(" .", ".").replace(" ,", ",")
+
+    def input_file(self, doc):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "input.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path
+
+    def test_596_the_signed_requester_keys_reach_the_view_and_it_accepts_them(self):
+        commitment = json.loads((FIX / "goose" / "commitment.json").read_text())
+        member = json.loads((ROOT / "join-default-pack.json").read_text())
+        member["tiers"]["identified"]["answers"] = [watch.disclosure_pack.EXCHANGE_CORROBORATION,
+                                                    watch.disclosure_pack.SERVICE_HISTORY[0]]
+        member["judged"] = [{"id": "j-1", "pack": "p", "version": "1", "digest": "a" * 64}]
+        policy = {"profile": "disclosure-policy/0", "policy": member}
+        (_, page, doc, _), = watch.history_pages("5" * 64, commitment, policy)
+        self.assertIsNotNone(page)
+        sharing = doc["sharing"]
+        self.assertEqual((sharing["standard_history"], sharing["exchange_corroboration"], sharing["adjudications"],
+                          sharing["stranger_may_be_refused"]),
+                         ("signed_requesters", "signed_requesters", "when_asked", True))
+        shown = self.node_viewer("process.stdout.write(H.historyViewHtml(arg))", self.input_file(doc))
+        self.assertIn("With any node that signs its request: the Service History", self.text(shown))
+        self.assertIn("gives its verdict to the node judged when that node asks", self.text(shown))
+        self.assertIn("A rule of this node may still refuse a request.", self.text(shown))  # the list is one a rule may refuse
+        self.assertNotIn("history-view refused", shown)
+
+    def test_601_a_page_for_any_stranger_list_and_none_when_the_policy_does_not_say(self):
         g = FIX / "goose"
         commitment = json.loads((g / "commitment.json").read_text())
         why = lambda p: [(page is not None, why) for _, page, _, why in watch.history_pages(  # noqa: E731
             "5" * 64, commitment, {"profile": "disclosure-policy/0", "policy": p})]
-        self.assertEqual(why({"stranger_safe": ["history_card/2", "checkpoints"]}), [(True, None)])
-        for refused in (["history_card/2"], ["history_card/2", "checkpoint_range"], []):
-            self.assertEqual(why({"stranger_safe": refused}), [(False, "pack")], refused)
+        for listed in (["history_card/2", "checkpoints"], ["history_card/2"], ["history_card/2", "checkpoint_range"], []):
+            self.assertEqual(why({"stranger_safe": listed}), [(True, None)], listed)
         self.assertEqual(why({"share_deal_half": "counterparty"}), [(False, "unsaid")])
         for unreadable in ("checkpoints", ["checkpoints", 7], None):
             self.assertEqual(why({"stranger_safe": unreadable}), [(False, "policy")], unreadable)
         self.assertIn('unsaid: "its policy does not say whether strangers get checkpoint summaries"', self.js)
 
-    def test_601_the_built_site_has_no_page_for_a_node_whose_policy_does_not_offer_checkpoints(self):
+    def test_601_the_built_site_has_a_page_for_every_node_whose_policy_says_what_strangers_get(self):
         by_id, by_key = watch.listing(ROOT / "nodes")
         held = watch.commitments(ROOT / "lab" / "runs", ROOT / "nodes", by_id, by_key, lambda p: Path(p).name)
-        offered = []
         for nid_, (_, c, folder) in held.items():
             policy, _ = watch.advertised_policy(c, folder)
-            offers = "checkpoints" in policy["policy"].get("stranger_safe", [])
             for _, page, doc, why in watch.history_pages(nid_, c, policy):
-                self.assertEqual((page is not None, why), (offers, None if offers else "pack"), nid_[:12])
-            offered.append(offers)
-        self.assertIn(False, offered)  # main publishes such policies today
+                self.assertEqual((page is not None, why), (True, None), nid_[:12])
+                shown = self.node_viewer("process.stdout.write(H.historyViewHtml(arg))", self.input_file(doc))
+                self.assertNotIn("history-view refused", shown, nid_[:12])  # the vendored view accepts each input
 
-    def test_601_a_pack_with_judged_rows_has_no_page(self):
+    def test_601_a_pack_with_judged_rows_has_a_page_that_may_refuse(self):
         commitment = json.loads((FIX / "goose" / "commitment.json").read_text())
         member = json.loads((ROOT / "join-default-pack.json").read_text())
         member["judged"] = [{"id": "j-1", "pack": "p", "version": "1", "digest": "a" * 64}]
         policy = {"profile": "disclosure-policy/0", "policy": member}
         self.assertIsNone(watch.disclosure_pack.refusal(member))
-        self.assertEqual([(page, why) for _, page, _, why in watch.history_pages("5" * 64, commitment, policy)],
-                         [(None, "judged")])
+        (_, page, doc, why), = watch.history_pages("5" * 64, commitment, policy)
+        self.assertEqual((page is not None, why), (True, None))
+        self.assertIs(doc["sharing"]["stranger_may_be_refused"], True)
+        member["tiers"]["stranger"]["answers"] = []  # the view refuses the flag beside an empty list
+        (_, page, doc, why), = watch.history_pages("5" * 64, commitment, policy)
+        self.assertEqual((page is not None, why), (True, None))
+        self.assertNotIn("stranger_may_be_refused", doc["sharing"])
+        shown = self.node_viewer("process.stdout.write(H.historyViewHtml(arg))", self.input_file(doc))
+        self.assertNotIn("history-view refused", shown)
 
     def test_p_a_card_whose_checkpoints_cannot_be_read_is_unreadable(self):
         g = FIX / "goose"
@@ -1069,6 +1110,39 @@ class WatchTest(unittest.TestCase):
         commitment["history_cards"][0]["bytes"] = base64.b64encode(json.dumps(card).encode()).decode()
         (_, _, doc, _), = watch.history_pages("5" * 64, commitment, policy)
         self.assertEqual((doc["outcome"], doc["rows"]), ({"kind": "unreadable"}, []))
+        self.assertNotIn("chain", doc)
+
+    def unreadable_when(self, mutate):
+        g = FIX / "goose"
+        commitment, policy = json.loads((g / "commitment.json").read_text()), json.loads((g / "policy.json").read_text())
+        mutate(commitment)
+        (_, page, doc, _), = watch.history_pages("5" * 64, commitment, policy)
+        self.assertIsNotNone(page)
+        self.assertEqual(doc["outcome"], {"kind": "unreadable"})
+        self.assertNotIn("chain", doc)
+        shown = self.node_viewer("process.stdout.write(H.historyViewHtml(arg))", self.input_file(doc))
+        self.assertNotIn("history-view refused", shown)  # the view accepts the page, and says it could not read the answer
+
+    def test_596_a_card_that_cannot_be_decoded_is_unreadable_not_empty(self):
+        self.unreadable_when(lambda c: c["history_cards"][0].update(bytes="!"))
+
+    def test_596_a_checkpoint_time_the_view_would_refuse_makes_the_card_unreadable(self):
+        for issued in ("yesterday", "\uff12\uff10\uff12\uff16-11-03T18:09:41Z", None):
+            real = watch.hc.card_statements
+            with unittest.mock.patch.object(watch.hc, "card_statements", lambda a, r=real, i=issued: [
+                    (st, {**(p or {}), "issued_at": i}) for st, p in r(a)]):
+                self.unreadable_when(lambda c: None)
+        for time in ("yesterday", "2026-02-30T00:00:00Z", "2026-11-03T24:00:00Z"):
+            self.assertFalse(watch.rfc3339(time), time)
+        for time in ("2026-11-03T18:09:41Z", "2026-11-03T18:09:41.5+01:00"):
+            self.assertTrue(watch.rfc3339(time), time)
+        self.assertFalse(watch.rfc3339(None))
+        self.assertFalse(watch.rfc3339("\uff12\uff10\uff12\uff16-11-03T18:09:41Z"))  # the view reads ASCII digits only
+        commitment = json.loads((FIX / "goose" / "commitment.json").read_text())
+        policy = json.loads((FIX / "goose" / "policy.json").read_text())
+        for built_at in ("later", 5):
+            self.assertEqual([w for _, _, _, w in watch.history_pages("5" * 64, commitment | {"issued_at": built_at}, policy)],
+                             ["issued_at"])
 
     def test_n_the_card_list_names_only_stream_derivation_witnesses_and_its_page(self):
         for n in self.data["nodes"].values():
@@ -1243,7 +1317,9 @@ class WatchTest(unittest.TestCase):
                     continue  # its wording pack's provenance names the product words' source; never drawn (below)
                 self.assertIsNone(re.search(rf"\b{re.escape(b)}\b", low), (p.name, b))
             # The public leak-lint rule (.github/leak_lint.py BRACKET_ID): [ + three or more hyphenated segments + ].
-            self.assertIsNone(re.search(r"\[[a-z0-9]{2,}(?:-[a-z0-9]{2,}){2,}\]", low), p.name)
+            # (an HTML attribute selector, `[data-...]`, is exempt there too, as in the lint)
+            self.assertEqual([m for m in re.findall(r"\[[a-z0-9]{2,}(?:-[a-z0-9]{2,}){2,}\]", low)
+                              if not m[1:].startswith(("data-", "aria-"))], [], p.name)
         prose = re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", "", self.page, flags=re.S))
         self.assertNotIn("%", prose)  # (in the script, % is the remainder operator)
         self.assertIsNone(re.search(r"\btop\b", prose, re.I))

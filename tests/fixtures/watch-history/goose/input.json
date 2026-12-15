@@ -3,6 +3,14 @@
   "kind": "anyone"
  },
  "built_at": "2026-11-03T18:09:41Z",
+ "chain": {
+  "anchor": "61a8f45b3a62ffc705c32634b96938ea042db777cc37983378fa4b134f09dff4",
+  "entries": 127,
+  "last_sealed_at": "2026-11-03T18:07:12Z",
+  "witness": {
+   "state": "not_checked"
+  }
+ },
  "checked": {
   "by": "loop site/watch.py",
   "where": "builder"
@@ -18,39 +26,12 @@
   }
  ],
  "holder": {
-  "node": "5555555555555555555555555555555555555555555555555555555555555555",
-  "stream": "goose/node"
+  "node": "5555555555555555555555555555555555555555555555555555555555555555"
  },
- "kind": "checkpoint",
+ "kind": "deal",
  "reader": "recipient",
- "rows": [
-  {
-   "anchor": "84cd6fd33934324d04bc8f1481d2bb5eb813b170b03e5f313be009eaacc43b4f",
-   "cut_at": "2026-11-03T12:00:03Z",
-   "kind": "checkpoint",
-   "log_size": 61,
-   "second_signature": {
-    "state": "not_checked"
-   },
-   "signature": "not_run",
-   "witness": {
-    "state": "not_checked"
-   }
-  },
-  {
-   "anchor": "61a8f45b3a62ffc705c32634b96938ea042db777cc37983378fa4b134f09dff4",
-   "cut_at": "2026-11-03T18:07:12Z",
-   "kind": "checkpoint",
-   "log_size": 127,
-   "second_signature": {
-    "state": "not_checked"
-   },
-   "signature": "not_run",
-   "witness": {
-    "state": "not_checked"
-   }
-  }
- ],
+ "rows": [],
+ "rows_shared": false,
  "sharing": {
   "share_deal_half": "counterparty",
   "stranger_safe": [
