@@ -878,6 +878,13 @@ class WatchTest(unittest.TestCase):
 
     def test_597_every_published_node_resolves_to_a_policy_its_listed_key_signed(self):
         # The page compares digests only; this holds what is on main to signatures under the listed key.
+        # verify_sig shells out to the openssl on PATH; the macOS system LibreSSL cannot load an Ed25519 key (#633).
+        # The same predicate as openssl_ed25519 in steps/08-verify.
+        r = subprocess.run(["openssl", "version"], capture_output=True, text=True) if shutil.which("openssl") else None
+        m = r and re.match(r"OpenSSL (\d+)\.", r.stdout)
+        if not (r and r.returncode == 0 and m and int(m.group(1)) >= 3):
+            self.skipTest("SKIPPED LOUDLY: verifying Ed25519 signatures needs OpenSSL 3+ on PATH, found "
+                          + ((r and r.stdout.strip()) or "no openssl"))
         sys.path.insert(0, str(ROOT / "scripts"))
         import check_commitment as cc
         by_id, by_key = watch.listing(ROOT / "nodes")
