@@ -46,6 +46,12 @@ def node20_path(tmp):
     return f"{d}:{os.environ['PATH']}"
 
 
+def write_tool(path, commit, mode):
+    """A stand-in binary whose --version names `commit` as the real ones do (the setups rebuild one that does not)."""
+    path.write_text(f"#!/bin/sh\necho 'capsulectl v0.0.0-main.x (commit {commit})'\n")
+    path.chmod(mode)
+
+
 class Tmp(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -104,15 +110,13 @@ class SetupPermissionsTest(Tmp):
         self.bin = self.tmp / "tools" / "bin"
         self.bin.mkdir(parents=True)
         for name in ("capsulectl", "capsulectl-book"):
-            (self.bin / name).write_text("#!/bin/sh\n")
-            (self.bin / name).chmod(0o775)
+            write_tool(self.bin / name, self.tag, 0o775)  # the version a build made with the right -X flags reports
         (self.bin / "capsulectl.built-from").write_text(f"{self.repo} {self.tag} {self.tag} capsule-cli {self.cli}\n")
         # steps/12-join.setup.sh runs steps/capsule-cli.setup.sh first; with that tool already built at the run's commit nothing is fetched
         # (the snapshot's commits are made up in tests, so a fetch would fail and must never be attempted)
         cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
         cli_bin.mkdir(parents=True)
-        (cli_bin / "capsulectl").write_text("#!/bin/sh\n")
-        (cli_bin / "capsulectl").chmod(0o755)
+        write_tool(cli_bin / "capsulectl", self.cli, 0o755)
         (cli_bin / "capsule-cli.built-from").write_text(f"{self.cli_repo} {self.cli} {self.cli}\n")
         self.remote = self.tmp / "remote"
         self.viewer_git = self.remote / self.viewer_repo
@@ -213,7 +217,7 @@ class SetupPermissionsTest(Tmp):
         if restricted:  # only the commands the script and its helpers use, so `command -v node` finds nothing
             only = self.tmp / "only"
             only.mkdir(exist_ok=True)
-            for c in "bash sh env sed cut head cat dirname mkdir chmod git flock shasum sort python3 uname tr rm mktemp basename".split():
+            for c in "bash sh env sed cut head cat dirname mkdir chmod git flock shasum sort python3 uname tr rm mktemp basename grep".split():
                 real = shutil.which(c)
                 if real and not (only / c).exists():
                     (only / c).symlink_to(real)
@@ -293,6 +297,12 @@ class SetupPermissionsTest(Tmp):
         self.stamp_it(viewer="0" * 40)
         self.assert_rebuilds(self.setup_run())
 
+    def test_a_build_that_reports_no_commit_is_rebuilt_not_reused(self):
+        """A binary built before the -X flags named the capsule-evidence core reports `0.1.0-dev (commit unknown)` under matching stamps."""
+        write_tool(self.bin / "capsulectl-book", "unknown", 0o775)
+        self.stamp_it()  # its digest matches: only the reported commit differs
+        self.assert_rebuilds(self.setup_run())
+
     def test_a_missing_stamp_is_rebuilt_not_reused(self):
         (self.bin / "capsulectl.viewer-built").unlink()
         self.assert_rebuilds(self.setup_run())
@@ -350,8 +360,7 @@ class ViewerFetchTest(Tmp):
         deps.write_text(json.dumps(snap))
         cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
         cli_bin.mkdir(parents=True)
-        (cli_bin / "capsulectl").write_text("#!/bin/sh\n")
-        (cli_bin / "capsulectl").chmod(0o755)
+        write_tool(cli_bin / "capsulectl", cli, 0o755)
         (cli_bin / "capsule-cli.built-from").write_text(f"action-state-group/capsule-cli {cli} {cli}\n")
         r = subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, PATH=node20_path(self.tmp), LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps),

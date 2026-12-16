@@ -16,7 +16,9 @@ dest="${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/capsule-cli/bin"
 ROOT="$root"; . "$root/steps/deps.sh"
 read -r repo tag < <(dep capsule-cli) || exit 1
 [ -n "${tag:-}" ] || { echo "capsule-cli.setup: capsule-cli is not pinned in versions.lock" >&2; exit 1; }
-if [ -x "$dest/capsulectl" ] && [ "$(cut -d' ' -f1,2 "$dest/capsule-cli.built-from" 2>/dev/null)" = "$repo $tag" ]; then
+# A build whose --version does not name the commit it was built from (one made before the -X flags below named the right package) is rebuilt.
+if [ -x "$dest/capsulectl" ] && [ "$(cut -d' ' -f1,2 "$dest/capsule-cli.built-from" 2>/dev/null)" = "$repo $tag" ] && \
+   "$dest/capsulectl" --version 2>&1 | grep -qF "(commit $(cut -d' ' -f3 "$dest/capsule-cli.built-from"))"; then
   echo "capsule-cli.setup: $repo $tag already in $dest" >&2
   exit 0
 fi
@@ -27,7 +29,9 @@ trap 'rm -rf "$src"' EXIT
 fetch_dep "$repo" "$tag" "$src/repo" || exit 1
 commit="$(git -C "$src/repo" rev-parse HEAD)"
 version="$(dep_version "$tag")"
-pkg="github.com/$repo/cli"
+# The version and commit capsulectl reports live in the capsule-evidence core capsule-cli consumes since capsule-cli#869 (not in capsule-cli/cli, which a
+# -X flag would silently miss, leaving "0.1.0-dev (commit unknown)").
+pkg="github.com/action-state-group/capsule-evidence/capsulectl/cli"
 mkdir -p "$dest"
 (cd "$src/repo" && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -ldflags "-s -w -buildid= -X $pkg.CLIVersion=$version -X $pkg.CLICommit=$commit" -o "$dest/capsulectl" ./cmd/capsulectl)
