@@ -27,7 +27,9 @@ trap 'rm -rf "$src"' EXIT
 fetch_dep "$repo" "$tag" "$src/repo" || exit 1
 commit="$(git -C "$src/repo" rev-parse HEAD)"
 version="$(dep_version "$tag")"
-pkg="github.com/$repo/cli"
+# The version and commit capsulectl reports live in the capsule-evidence core capsule-cli consumes since capsule-cli#869 (not in capsule-cli/cli, which a
+# -X flag would silently miss, leaving "0.1.0-dev (commit unknown)").
+pkg="github.com/action-state-group/capsule-evidence/capsulectl/cli"
 mkdir -p "$dest"
 (cd "$src/repo" && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -ldflags "-s -w -buildid= -X $pkg.CLIVersion=$version -X $pkg.CLICommit=$commit" -o "$dest/capsulectl" ./cmd/capsulectl)
