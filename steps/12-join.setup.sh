@@ -85,13 +85,15 @@ sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 stamp="$bin/capsulectl.viewer-built"
 stamp_get() { sed -n "s/^$1 //p" "$stamp" 2>/dev/null | head -n 1; }
 # Built already at this commit, capsule-cli commit and viewer commit and tags (steps/02-book.setup.sh runs this script too): nothing to do.
-# The stamp's binary digests must still match the files, so an interrupted or replaced build is rebuilt, never reused.
+# The stamp's binary digests must still match the files, so an interrupted or replaced build is rebuilt, never reused; so is one whose
+# --version does not name the commit it was built from (a build made before the -X flags named the right package reports none).
 if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
    [ "$(cut -d' ' -f1,2,4,5 "$bin/capsulectl.built-from" 2>/dev/null)" = "$book_repo $book_tag capsule-cli $cli_sha" ] && \
    [ "$(stamp_get viewer)" = "$viewer_repo $viewer_sha" ] && [ "$(stamp_get tags)" = "$viewer_tags" ] && \
    [ "$(stamp_get book)" = "$book_repo $book_tag" ] && [ "$(stamp_get cli)" = "$cli_repo $cli_sha" ] && \
    [ "$(stamp_get capsulectl)" = "$(sha256_of "$bin/capsulectl")" ] && \
-   [ "$(stamp_get capsulectl-book)" = "$(sha256_of "$bin/capsulectl-book")" ]; then
+   [ "$(stamp_get capsulectl-book)" = "$(sha256_of "$bin/capsulectl-book")" ] && \
+   "$bin/capsulectl-book" --version 2>&1 | grep -qF "(commit $(cut -d' ' -f3 "$bin/capsulectl.built-from"))"; then
   echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag with $viewer_repo $viewer_sha already in $bin" >&2
   exit 0
 fi

@@ -16,7 +16,9 @@ dest="${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/capsule-cli/bin"
 ROOT="$root"; . "$root/steps/deps.sh"
 read -r repo tag < <(dep capsule-cli) || exit 1
 [ -n "${tag:-}" ] || { echo "capsule-cli.setup: capsule-cli is not pinned in versions.lock" >&2; exit 1; }
-if [ -x "$dest/capsulectl" ] && [ "$(cut -d' ' -f1,2 "$dest/capsule-cli.built-from" 2>/dev/null)" = "$repo $tag" ]; then
+# A build whose --version does not name the commit it was built from (one made before the -X flags below named the right package) is rebuilt.
+if [ -x "$dest/capsulectl" ] && [ "$(cut -d' ' -f1,2 "$dest/capsule-cli.built-from" 2>/dev/null)" = "$repo $tag" ] && \
+   "$dest/capsulectl" --version 2>&1 | grep -qF "(commit $(cut -d' ' -f3 "$dest/capsule-cli.built-from"))"; then
   echo "capsule-cli.setup: $repo $tag already in $dest" >&2
   exit 0
 fi
