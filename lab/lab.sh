@@ -1848,57 +1848,78 @@ stop_nodes() {
 # --- prune-stage (loop#641) -------------------------------------------------------------------
 # cmd_prune_stage STAGED_DIR KIT ENVFILE: after a roll onto STAGED_DIR, remove the staged ml-* dirs and src/<name>-<sha> trees under its
 # parent (LAB_STAGE_DIR) that are older than the previous build, so the 30 GiB free-space floor of `stage` holds without a person. The
-# previous build is the staged dir(s) the roll's KIT records in its *.old.paths. Kept always: STAGED_DIR, the previous build, anything the
-# env file, a node's launcher or config.toml or a running process names, and every source tree a kept build's stamps (mesh-llm.commit,
-# capsules.commit, pay-lightning/pay-lightning.commit) name. "Older" is the marker file's mtime (written once at build, never touched on reuse)
-# for a staged dir and the directory mtime for a source tree, both strictly older than the previous build's marker, so a build newer than the
-# previous one (a stage the roll did not use, or the target of an out-of-order reuse) stays. Only complete ml-* dirs whose marker verifies and
-# src/(mesh-llm|capsules|pay-lightning)-<40 hex> are candidates: .partial-* dirs and every other name are never touched. When any input cannot be
-# read or is corrupt nothing is removed. A failure is logged and never fails the caller (the roll is already done).
+# previous build is the staged dir(s) the roll's KIT records in each of this host's *.old.paths. Kept always: STAGED_DIR, the previous build,
+# anything the env file (its text and the values a fresh bash holds after sourcing it), a node's launcher or config.toml or a running
+# process's command line names, and every source tree that a retained build's stamps (mesh-llm.commit, capsules.commit,
+# pay-lightning/pay-lightning.commit) name. "Older" is the marker file's mtime (written once at build, never touched on reuse) for a staged
+# dir and the directory mtime for a source tree, both strictly older than the previous build's marker, so a build newer than the previous one
+# (a stage the roll did not use, or the target of an out-of-order reuse) stays. Only complete ml-* dirs whose marker verifies and
+# src/(mesh-llm|capsules|pay-lightning)-<40 hex> are candidates: .partial-* dirs and every other name are never touched. Everything is decided
+# before anything is removed, and when any input cannot be read, parsed or searched nothing is removed. A failure is logged and never
+# fails the caller (the roll is already done).
 prune_keep_all() { echo "prune-stage: keeping everything: $*" >&2; return 0; }
+# prune_named CORPUS PATH: 0 the corpus names PATH, 1 it does not, 2 the search failed.
+prune_named() { local rc=0; grep -qF -- "$2" "$1" || rc=$?; [ "$rc" -le 1 ] || return 2; return "$rc"; }
 cmd_prune_stage() {
   local D=${1:-} kit=${2:-} envfile=${3:-}
   [ -n "$D" ] && [ -n "$kit" ] && [ -n "$envfile" ] && [ $# -le 3 ] || die "usage: lab.sh [--dry-run] prune-stage <staged-dir> <roll kit> <live env file>"
   D=${D%/}
-  local stage=${D%/*} src corpus rest name d m sha f n p kept_sha=" " cutoff="" line verb
+  local stage=${D%/*} src corpus rest name d m sha f n p kept_sha=" " cutoff="" line verb rc nl
   src="$stage/src"
   [ -d "$D" ] && [ -d "$kit" ] && [ -r "$envfile" ] || { prune_keep_all "$D, the kit $kit or the env file $envfile is not readable"; return 0; }
+  case $envfile in /*) ;; *) envfile=$PWD/$envfile ;; esac
   [ "$DRY" = 1 ] && verb="would remove" || verb=removed
-  # The previous build: the staged dirs under $stage that the kit's old binaries, runtimes and capsules sit in.
-  local -a prev=() cand=()
-  for f in "$kit"/*.old.paths; do
-    [ -r "$f" ] || { prune_keep_all "the kit has no readable *.old.paths"; return 0; }
-    while IFS= read -r line; do
-      case "$line" in "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;; esac
-    done < "$f"
+  # The previous build: the staged dirs under $stage that each of this host's nodes' old binaries, runtime and capsules sit in. The kit holds
+  # exactly three newline-terminated lines per node (roll_save_files); anything else is a truncated kit.
+  local -a prev=() keep=() retained=() doomed=() doomed_src=()
+  for n in "${MINE[@]}"; do
+    f="$kit/$n.old.paths"
+    [ -r "$f" ] && [ "$(wc -l < "$f" | tr -d ' ')" = 3 ] || { prune_keep_all "the kit has no complete $n.old.paths"; return 0; }
+    for nl in 1 3; do
+      line=$(sed -n "${nl}p" "$f")
+      case "$line" in "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;; *) prune_keep_all "$n's old build ($line) is not a staged dir under $stage"; return 0 ;; esac
+    done
+    line=$(sed -n 2p "$f")
+    case "$line" in "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;; esac
   done
-  [ "${#prev[@]}" -gt 0 ] || { prune_keep_all "the previous build is not a staged dir under $stage"; return 0; }
+  [ "${#prev[@]}" -gt 0 ] || { prune_keep_all "the previous build is not known"; return 0; }
   for p in "${prev[@]}"; do
     [ -f "$p/.asg-lab-rebuild" ] || { prune_keep_all "the previous build $p has no marker"; return 0; }
     if [ -z "$cutoff" ] || [ "$cutoff" -nt "$p/.asg-lab-rebuild" ]; then cutoff="$p/.asg-lab-rebuild"; fi
   done
-  # What names a path: the env file, every node's launcher and config.toml, every running process's command line and executable.
+  # What names a path: the env file as text and as a fresh bash holds it after sourcing (it may build a path from another variable), every
+  # node's launcher and config.toml, and every running process's command line (a process that exits meanwhile is no reference).
   corpus=$(mktemp) || { prune_keep_all "no temp file"; return 0; }
-  cat "$envfile" > "$corpus" || { rm -f "$corpus"; prune_keep_all "cannot read $envfile"; return 0; }
-  for n in "${NODES[@]}"; do
+  cat "$envfile" > "$corpus" \
+    && env PATH="$PATH" HOME="${HOME:-/}" LOOP_LIVE_ENV="$envfile" bash -c 'set -a; . "$1" > /dev/null 2>&1 || exit 1; env' _ "$envfile" >> "$corpus" 2> /dev/null \
+    || { rm -f "$corpus"; prune_keep_all "cannot read or source $envfile"; return 0; }
+  for n in "${MINE[@]}"; do
     for f in "$LAB_DIR/run/$n.sh" "$(home_of "$n")/config.toml"; do
-      [ -r "$f" ] || { rm -f "$corpus"; prune_keep_all "cannot read $f"; return 0; }
-      cat "$f" >> "$corpus"
+      [ -r "$f" ] && cat "$f" >> "$corpus" || { rm -f "$corpus"; prune_keep_all "cannot read $f"; return 0; }
     done
   done
   for f in /proc/[0-9]*; do
     [ -d "$f" ] || continue
-    { tr '\0' '\n' < "$f/cmdline"; readlink "$f/exe"; } >> "$corpus" 2> /dev/null || true
+    tr '\0' '\n' < "$f/cmdline" >> "$corpus" 2> /dev/null || [ ! -d "$f" ] || { rm -f "$corpus"; prune_keep_all "cannot read $f/cmdline"; return 0; }
   done
-  # The staged dirs kept, and their stamps' source commits.
-  local -a keep=("$D" "${prev[@]}")
+  # Classify every staged dir before anything is removed: kept (current, previous, named), retained (kept or newer than the cutoff or failing
+  # its marker), or doomed. Every retained build's stamps protect its source trees.
+  keep=("$D" "${prev[@]}")
   for d in "$stage"/ml-*; do
     [ -d "$d" ] || continue
     name=${d##*/}
     [[ $name =~ ^ml-[0-9a-f]{12}-cap[0-9a-f]{12}(-pl[0-9a-f]{12})?$ ]] || continue
-    if grep -qF -- "$d" "$corpus"; then keep+=("$d"); else cand+=("$d"); fi
+    [ "$d" = "$D" ] && continue
+    for p in "${prev[@]}"; do [ "$d" = "$p" ] && continue 2; done
+    rc=0; prune_named "$corpus" "$d" || rc=$?
+    if [ "$rc" = 2 ]; then rm -f "$corpus"; prune_keep_all "the search of the references failed"; return 0; fi
+    m="$d/.asg-lab-rebuild"
+    if [ "$rc" = 0 ]; then keep+=("$d")
+    elif [ -f "$m" ] && [ "$cutoff" -nt "$m" ]; then
+      if [ "$(stage_marker "$d" 2> /dev/null)" = "$(cat "$m")" ]; then doomed+=("$d"); else echo "prune-stage: keeping $d: it does not match its marker" >&2; retained+=("$d"); fi
+    else retained+=("$d"); fi
   done
-  for d in "${keep[@]}"; do
+  for d in "${keep[@]}" "${retained[@]+"${retained[@]}"}"; do
     for f in mesh-llm.commit capsules.commit; do
       sha=$(tr -d '[:space:]' < "$d/$f" 2> /dev/null) || sha=""
       is_sha "$sha" || { rm -f "$corpus"; prune_keep_all "$d/$f is missing or not a full commit"; return 0; }
@@ -1910,28 +1931,24 @@ cmd_prune_stage() {
       kept_sha="$kept_sha$sha "
     fi
   done
-  local freed=0 kb
-  for d in "${cand[@]+"${cand[@]}"}"; do
-    m="$d/.asg-lab-rebuild"
-    [ -f "$m" ] && [ "$cutoff" -nt "$m" ] || continue
-    [ "$(stage_marker "$d" 2> /dev/null)" = "$(cat "$m")" ] || { echo "prune-stage: keeping $d: it does not match its marker" >&2; continue; }
-    kb=$(du -sk "$d" | cut -f1)
-    [ "$DRY" = 1 ] || rm -rf "$d" || { echo "prune-stage: cannot remove $d" >&2; continue; }
-    echo "prune-stage: $verb $d $((kb / 1024)) MiB"; freed=$((freed + kb))
-  done
   for d in "$src"/*; do
     [ -d "$d" ] || continue
     name=${d##*/}
     [[ $name =~ ^(mesh-llm|capsules|pay-lightning)-([0-9a-f]{40})$ ]] || continue
     sha=${BASH_REMATCH[2]}
     [[ $kept_sha == *" $sha "* ]] && continue
-    grep -qF -- "$d" "$corpus" && continue
     [ "$cutoff" -nt "$d" ] || continue
+    rc=0; prune_named "$corpus" "$d" || rc=$?
+    if [ "$rc" = 2 ]; then rm -f "$corpus"; prune_keep_all "the search of the references failed"; return 0; fi
+    [ "$rc" = 0 ] || doomed_src+=("$d")
+  done
+  rm -f "$corpus"
+  local freed=0 kb
+  for d in "${doomed[@]+"${doomed[@]}"}" "${doomed_src[@]+"${doomed_src[@]}"}"; do
     kb=$(du -sk "$d" | cut -f1)
     [ "$DRY" = 1 ] || rm -rf "$d" || { echo "prune-stage: cannot remove $d" >&2; continue; }
     echo "prune-stage: $verb $d $((kb / 1024)) MiB"; freed=$((freed + kb))
   done
-  rm -f "$corpus"
   echo "prune-stage: $verb $((freed / 1024)) MiB under $stage"
   return 0
 }

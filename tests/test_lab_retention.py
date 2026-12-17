@@ -51,7 +51,8 @@ def write_marker(d):
 
 def make_build(stage, tag, age, pay=False):
     """A complete staged dir ml-<tag>... with its stamps, marker (aged `age` seconds) and its source trees; returns (dir, shas)."""
-    mesh, cap, pl = hexed(tag, 40), hexed(tag.upper().lower() + "a", 40), hexed(tag + "b", 40)
+    digits = "0123456789abcdef"
+    mesh, cap, pl = hexed(tag, 40), hexed(digits[(int(tag, 16) + 8) % 16], 40), hexed(digits[(int(tag, 16) + 4) % 16], 40)
     name = f"ml-{mesh[:12]}-cap{cap[:12]}" + (f"-pl{pl[:12]}" if pay else "")
     d = stage / name
     d.mkdir(parents=True)
@@ -96,8 +97,10 @@ class PruneTest(unittest.TestCase):
             (self.lab / "run" / f"{n}.sh").write_text(f"exec {self.C}/mesh-llm serve\n")
             (self.lab / "nodes" / n / "config.toml").write_text(f'command = "{self.C}/capsules"\n')
 
-    def set_previous(self, d, node="lab-1"):
-        (self.kit / f"{node}.old.paths").write_text(f"{d}/mesh-llm\n{d}/native-runtimes\n{d}/capsules\n")
+    def set_previous(self, d, node=None):
+        """The kit's old.paths (three lines per node, as roll_save_files writes them): every node, or only `node`."""
+        for n in [node] if node else tlr.NODES:
+            (self.kit / f"{n}.old.paths").write_text(f"{d}/mesh-llm\n{d}/native-runtimes\n{d}/capsules\n")
 
     def prune(self, *extra, dry=False, kit=None, env=None):
         args = (["--dry-run"] if dry else []) + ["prune-stage", str(self.C), str(kit or self.kit), str(env or self.env), *extra]
@@ -133,6 +136,18 @@ class PruneTest(unittest.TestCase):
         self.kept(self.B, self.P, self.C, *self.B_src, *self.P_src)  # P is newer than the previous build B
         self.gone(self.A, *self.A_src)
 
+    def test_a_newer_unrolled_build_keeps_the_older_source_tree_it_reuses(self):
+        # X was built after P but reuses the capsules checkout of the old build A (same commit): that tree is older than the cutoff.
+        X, _ = make_build(self.stage, "e", 500)
+        cap = (self.A / "capsules.commit").read_text().strip()
+        (X / "capsules.commit").write_text(cap + "\n")
+        write_marker(X)
+        os.utime(X / ".asg-lab-rebuild", (NOW - 500, NOW - 500))
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(X, self.A_src[1])  # A's capsules tree stays for X; A's mesh-llm tree and A itself go
+        self.gone(self.A, self.A_src[0])
+
     def test_a_newer_unrolled_stage_and_its_sources_are_kept(self):
         X, X_src = make_build(self.stage, "e", 500)
         r = self.prune()
@@ -159,6 +174,36 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.kept(self.B, self.P, *self.B_src, *self.P_src)
         self.gone(self.A, *self.A_src)
+
+    def test_kept_when_the_env_file_builds_the_path_from_another_variable(self):
+        self.env.write_text(f'export STAGE={self.stage}\nexport OLD="$STAGE/{self.A.name}/capsules"\nexport MESH_LLM_BIN={self.C}/mesh-llm\n')
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(self.A, *self.A_src)
+        self.gone(self.B)
+
+    def test_an_env_file_that_does_not_source_keeps_everything(self):
+        self.env.write_text("export X=$(\nthis is not shell\n")
+        self.keeps_everything(self.prune())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a mode 000 file")
+    def test_a_node_file_that_cannot_be_read_keeps_everything(self):
+        f = self.lab / "nodes" / "lab-2" / "config.toml"
+        f.chmod(0)
+        self.addCleanup(f.chmod, 0o644)
+        self.keeps_everything(self.prune())
+
+    def test_a_node_on_the_other_host_needs_no_files_here(self):
+        # Two hosts: lab-2 runs on the second host, so this host holds no launcher, config or kit file for it (it is a mirror).
+        (self.lab / "run" / "lab-2.sh").unlink()
+        (self.lab / "nodes" / "lab-2" / "config.toml").unlink()
+        (self.lab / "nodes" / "lab-2" / ".mirror").write_text("")
+        (self.kit / "lab-2.old.paths").unlink()
+        r = lab_sh("prune-stage", str(self.C), str(self.kit), str(self.env),
+                   env={"LAB_DIR": str(self.lab), "LAB_REMOTE_NODES": "lab-2", "LAB_REMOTE_SSH": "nobody@127.0.0.1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.gone(self.A, self.B)
+        self.kept(self.P, self.C)
 
     def test_kept_when_a_node_launcher_names_it(self):
         (self.lab / "run" / "lab-2.sh").write_text(f"exec {self.A}/mesh-llm serve\n")
@@ -221,10 +266,16 @@ class PruneTest(unittest.TestCase):
         self.keeps_everything(self.prune())
 
     def test_a_kit_without_old_paths_or_a_previous_build_outside_the_stage_keeps_everything(self):
-        (self.kit / "lab-1.old.paths").unlink()
+        (self.kit / "lab-1.old.paths").unlink()  # a node without its file
         self.keeps_everything(self.prune())
         (self.kit / "lab-1.old.paths").write_text("/opt/mesh-llm\n-\n/opt/capsules\n")  # the lab's first roll: a hand-made build
         self.keeps_everything(self.prune())
+
+    def test_a_truncated_kit_keeps_everything(self):
+        for cut in (f"{self.P}/mesh-llm\n{self.P}/native-runtimes\n{self.P}/capsules",  # the last line unterminated
+                    f"{self.P}/mesh-llm\n{self.P}/native-runtimes\n", ""):
+            (self.kit / "lab-2.old.paths").write_text(cut)
+            self.keeps_everything(self.prune())
 
     def test_a_previous_build_without_a_marker_keeps_everything(self):
         (self.P / ".asg-lab-rebuild").unlink()
