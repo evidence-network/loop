@@ -126,6 +126,12 @@ had already replaced the live env file (it prints its own `rollback: mv ...` lin
 a person looks. A rollback restarts the old binaries from their old paths, so keep the previous staged dir until the new build has run; if the new build migrated
 a node's stored data in a way the old one cannot read, the old node will not start and the exit is 3. A roll on the live lab-1..4 needs a named need and the coordinator's order.
 
+A roll that exits 0 then prunes the stage dir (`lab/lab.sh prune-stage`, loop#641) so the 30 GiB floor of `stage` holds without a person: it removes the complete
+staged `ml-*` dirs and `src/<name>-<sha>` trees older than the previous build (the staged dir the roll's kit recorded), and keeps the new build, the previous
+build, anything the live env file, a node's launcher or `config.toml` or a running process names, and every source tree a kept build's stamps name. It logs each path
+with its size (`--dry-run` only says what it would remove), keeps everything when an input cannot be read, and never changes the roll's exit. It prunes this
+host's stage dir only.
+
 Tell `lab.sh` where they are:
 
 ```sh
