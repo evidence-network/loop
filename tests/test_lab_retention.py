@@ -231,12 +231,12 @@ class PruneTest(unittest.TestCase):
     @unittest.skipUnless(HAS_PROC, "SKIPPED LOUDLY: the running-process case reads /proc: Linux only")
     def test_kept_when_only_a_running_executable_names_it(self):
         # The command line says another path (a symlink); /proc/<pid>/exe resolves into the build.
-        shutil.copy(shutil.which("sleep"), self.B / "mesh-llm")
+        shutil.copy(shutil.which("bash"), self.B / "mesh-llm")  # not sleep: a multicall coreutils refuses to run under another name
         write_marker(self.B)  # the build stays complete, so only the running executable can protect it
         os.utime(self.B / ".asg-lab-rebuild", (NOW - 3000, NOW - 3000))
         link = self.tmp / "link-to-node"
         link.symlink_to(self.B / "mesh-llm")
-        p = subprocess.Popen([str(link), "60"])
+        p = subprocess.Popen([str(link), "-c", "sleep 60; :"])
         self.addCleanup(lambda: (p.kill(), p.wait()))
         r = self.prune()
         self.assertEqual(r.returncode, 0, r.stderr)
