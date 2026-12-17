@@ -1860,7 +1860,7 @@ cmd_prune_stage() {
   local D=${1:-} kit=${2:-} envfile=${3:-}
   [ -n "$D" ] && [ -n "$kit" ] && [ -n "$envfile" ] && [ $# -le 3 ] || die "usage: lab.sh [--dry-run] prune-stage <staged-dir> <roll kit> <live env file>"
   D=${D%/}
-  local stage=${D%/*} src corpus b rest name d m sha f n p kept_sha=" " cutoff="" line paths verb
+  local stage=${D%/*} src corpus rest name d m sha f n p kept_sha=" " cutoff="" line verb
   src="$stage/src"
   [ -d "$D" ] && [ -d "$kit" ] && [ -r "$envfile" ] || { prune_keep_all "$D, the kit $kit or the env file $envfile is not readable"; return 0; }
   [ "$DRY" = 1 ] && verb="would remove" || verb=removed
