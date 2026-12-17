@@ -232,6 +232,8 @@ class PruneTest(unittest.TestCase):
     def test_kept_when_only_a_running_executable_names_it(self):
         # The command line says another path (a symlink); /proc/<pid>/exe resolves into the build.
         shutil.copy(shutil.which("sleep"), self.B / "mesh-llm")
+        write_marker(self.B)  # the build stays complete, so only the running executable can protect it
+        os.utime(self.B / ".asg-lab-rebuild", (NOW - 3000, NOW - 3000))
         link = self.tmp / "link-to-node"
         link.symlink_to(self.B / "mesh-llm")
         p = subprocess.Popen([str(link), "60"])
@@ -240,6 +242,10 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.kept(self.B, *self.B_src)
         self.gone(self.A)
+        p.kill()
+        p.wait()
+        self.assertEqual(self.prune().returncode, 0)
+        self.gone(self.B)  # nothing runs from it any more
 
     def test_the_env_file_is_sourced_in_a_clean_environment(self):
         # A variable this process inherited must not change what the env file's own ${STAGE:-...} resolves to (scripts/live_env_repoint.py).
