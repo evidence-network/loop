@@ -228,6 +228,26 @@ class PruneTest(unittest.TestCase):
         self.kept(self.B, *self.B_src)
         self.gone(self.A, *self.A_src)
 
+    @unittest.skipUnless(HAS_PROC, "SKIPPED LOUDLY: the running-process case reads /proc: Linux only")
+    def test_kept_when_only_a_running_executable_names_it(self):
+        # The command line says another path (a symlink); /proc/<pid>/exe resolves into the build.
+        shutil.copy(shutil.which("sleep"), self.B / "mesh-llm")
+        link = self.tmp / "link-to-node"
+        link.symlink_to(self.B / "mesh-llm")
+        p = subprocess.Popen([str(link), "60"])
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(self.B, *self.B_src)
+        self.gone(self.A)
+
+    def test_the_env_file_is_sourced_in_a_clean_environment(self):
+        # A variable this process inherited must not change what the env file's own ${STAGE:-...} resolves to (scripts/live_env_repoint.py).
+        self.env.write_text(f'export OLD="${{STAGE:-{self.stage}}}/{self.A.name}/capsules"\nexport MESH_LLM_BIN={self.C}/mesh-llm\n')
+        r = lab_sh("prune-stage", str(self.C), str(self.kit), str(self.env), env={"LAB_DIR": str(self.lab), "STAGE": "/other"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(self.A, *self.A_src)
+
     def test_a_source_tree_named_by_a_kept_nested_pay_lightning_stamp_stays(self):
         Y, Y_src = make_build(self.stage, "f", 1500, pay=True)  # newer than P, kept by the time bound anyway
         self.set_previous(Y)
@@ -270,6 +290,15 @@ class PruneTest(unittest.TestCase):
         self.keeps_everything(self.prune())
         (self.kit / "lab-1.old.paths").write_text("/opt/mesh-llm\n-\n/opt/capsules\n")  # the lab's first roll: a hand-made build
         self.keeps_everything(self.prune())
+
+    def test_a_malformed_runtime_line_keeps_everything(self):
+        for mid in ("", "relative/runtime"):
+            (self.kit / "lab-2.old.paths").write_text(f"{self.P}/mesh-llm\n{mid}\n{self.P}/capsules\n")
+            self.keeps_everything(self.prune())
+        (self.kit / "lab-2.old.paths").write_text(f"{self.P}/mesh-llm\n-\n{self.P}/capsules\n")  # "-": no runtime dir
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.gone(self.A)
 
     def test_a_truncated_kit_keeps_everything(self):
         for cut in (f"{self.P}/mesh-llm\n{self.P}/native-runtimes\n{self.P}/capsules",  # the last line unterminated

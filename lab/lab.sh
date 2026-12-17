@@ -1850,7 +1850,7 @@ stop_nodes() {
 # parent (LAB_STAGE_DIR) that are older than the previous build, so the 30 GiB free-space floor of `stage` holds without a person. The
 # previous build is the staged dir(s) the roll's KIT records in each of this host's *.old.paths. Kept always: STAGED_DIR, the previous build,
 # anything the env file (its text and the values a fresh bash holds after sourcing it), a node's launcher or config.toml or a running
-# process's command line names, and every source tree that a retained build's stamps (mesh-llm.commit, capsules.commit,
+# process's command line or executable names, and every source tree that a retained build's stamps (mesh-llm.commit, capsules.commit,
 # pay-lightning/pay-lightning.commit) name. "Older" is the marker file's mtime (written once at build, never touched on reuse) for a staged
 # dir and the directory mtime for a source tree, both strictly older than the previous build's marker, so a build newer than the previous one
 # (a stage the roll did not use, or the target of an out-of-order reuse) stays. Only complete ml-* dirs whose marker verifies and
@@ -1879,8 +1879,12 @@ cmd_prune_stage() {
       line=$(sed -n "${nl}p" "$f")
       case "$line" in "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;; *) prune_keep_all "$n's old build ($line) is not a staged dir under $stage"; return 0 ;; esac
     done
-    line=$(sed -n 2p "$f")
-    case "$line" in "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;; esac
+    line=$(sed -n 2p "$f")  # the runtime dir: "-" (none), a path under the stage or another absolute path
+    case "$line" in
+      "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;;
+      - | /?*) ;;
+      *) prune_keep_all "$n's old runtime line in $f is empty or malformed"; return 0 ;;
+    esac
   done
   [ "${#prev[@]}" -gt 0 ] || { prune_keep_all "the previous build is not known"; return 0; }
   for p in "${prev[@]}"; do
@@ -1891,7 +1895,7 @@ cmd_prune_stage() {
   # node's launcher and config.toml, and every running process's command line (a process that exits meanwhile is no reference).
   corpus=$(mktemp) || { prune_keep_all "no temp file"; return 0; }
   cat "$envfile" > "$corpus" \
-    && env PATH="$PATH" HOME="${HOME:-/}" LOOP_LIVE_ENV="$envfile" bash -c 'set -a; . "$1" > /dev/null 2>&1 || exit 1; env' _ "$envfile" >> "$corpus" 2> /dev/null \
+    && env -i PATH="$PATH" HOME="${HOME:-/}" USER="${USER:-}" LOGNAME="${LOGNAME:-}" LOOP_LIVE_ENV="$envfile" bash -c 'set -a; . "$1" > /dev/null 2>&1 || exit 1; env' _ "$envfile" >> "$corpus" 2> /dev/null \
     || { rm -f "$corpus"; prune_keep_all "cannot read or source $envfile"; return 0; }
   for n in "${MINE[@]}"; do
     for f in "$LAB_DIR/run/$n.sh" "$(home_of "$n")/config.toml"; do
@@ -1901,6 +1905,7 @@ cmd_prune_stage() {
   for f in /proc/[0-9]*; do
     [ -d "$f" ] || continue
     tr '\0' '\n' < "$f/cmdline" >> "$corpus" 2> /dev/null || [ ! -d "$f" ] || { rm -f "$corpus"; prune_keep_all "cannot read $f/cmdline"; return 0; }
+    readlink "$f/exe" >> "$corpus" 2> /dev/null || true  # another user's process has no readable exe; its command line is read above
   done
   # Classify every staged dir before anything is removed: kept (current, previous, named), retained (kept or newer than the cutoff or failing
   # its marker), or doomed. Every retained build's stamps protect its source trees.
