@@ -1,0 +1,63 @@
+{
+  "asserts": "on a lab node, the plugin's admission decision for a peer is exactly one of GO or NO, recorded in the node's own ledger, naming its source and the operator policy it read by digest; the verdict follows from its source as the plugin decides, and each base-policy row it seals is one the plugin's rules give from the reads it seals; each such ledger record is Class 1 valid, its capsule_id recomputes and its producer signature verifies, in the AAC Go verifier, under the key the node's nodes/ entry publishes",
+  "detail": "node stevenmih-1: decisions since 2026-12-18T18:21:00Z (plugin build 9f1415be7eea); node stevenmih-1: 0 of 18752 ledger records carry an admission decision (0 GO, 0 NO), read-only; node stevenmih-2: decisions since 2026-12-18T18:22:00Z (plugin build 9f1415be7eea), 101 earlier set aside; node stevenmih-2: 102 of 10304 ledger records carry an admission decision, 1 judged (1 GO, 0 NO), read-only; node stevenmih-3: decisions since 2026-12-18T18:22:00Z (plugin build 9f1415be7eea), 125 earlier set aside; node stevenmih-3: 126 of 24224 ledger records carry an admission decision, 1 judged (1 GO, 0 NO), read-only. Did not hold: node stevenmih-2 record 10255: rows are not the five base-policy rows in order, each pass, fail or not_read, and at most the witnessed-card row after them; node stevenmih-3 record 24179: rows are not the five base-policy rows in order, each pass, fail or not_read, and at most the witnessed-card row after them. Spend: none; this step pays nothing (would spend 0 USD).",
+  "finished": "2026-12-18T18:31:17Z",
+  "name": "admit",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "1181ad27f7f972e65e277b12f6768c08e472ec48",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "capsules": {
+      "ref": "466b27a8afcdb69d008d48994495341d8bc3e794",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "mesh-llm": {
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "repository": "ethanyzhang/mesh-llm"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "nodes.json",
+      "sha256": "75549cf21e95990861e39ca0045278b638fcb71e0b09ce68550e56de9c43790f"
+    },
+    {
+      "path": "stevenmih-1/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "49801e51e49199792ddbc008c6ac7efb07720b929f99b534b96beebf7163bbfa"
+    },
+    {
+      "path": "stevenmih-1/ledger/capsules.jsonl",
+      "sha256": "bcacaecdb5b32e15c0ab041ccb4bd197a96333c91dfe3e722b3e9d0ee847a398"
+    },
+    {
+      "path": "stevenmih-2/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "e20feead87277500d17050dedcc95cce7875e1acca8621ddedd6c86cc891d1ae"
+    },
+    {
+      "path": "stevenmih-2/ledger/capsules.jsonl",
+      "sha256": "a4316761f71e632590909728c09963560fefed3b4a43dc0c951603c81cf17582"
+    },
+    {
+      "path": "stevenmih-2/decisions.jsonl",
+      "sha256": "314015116eba99b0fb0fc4d732a3f412ca2af5669c0c18b3ac8c46e634bbfb38"
+    },
+    {
+      "path": "stevenmih-3/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "7199fb97173b0a5cbecb046bae1a11c90da2775192069e881c15dc6259972044"
+    },
+    {
+      "path": "stevenmih-3/ledger/capsules.jsonl",
+      "sha256": "9791fd71ade93f9cc8caf067c42531e0ad3ac437a06bfbbe75103ee5853e59b9"
+    },
+    {
+      "path": "stevenmih-3/decisions.jsonl",
+      "sha256": "f823f6a9b8ff2ae7e74347e74c639a2efd734a84706f464bb3453bf211ff5fcf"
+    }
+  ],
+  "result": "FAIL",
+  "started": "2026-12-18T18:31:01Z",
+  "step": "04"
+}

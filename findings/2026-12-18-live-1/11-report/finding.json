@@ -1,0 +1,43 @@
+{
+  "asserts": "the report page renders only from step 08's manifest, step 10's Results and the deal and settlement records they cite, every number on it has a denominator, none of its data is a score, and its byte digest is sealed in the reporting node's book",
+  "detail": "run 2026-12-18-live-1: Deals judged: 407 of 407 deal records step 08 lists, from 1 of 1 deal steps; 396 of 407 live halves pair into deals, one per exchange held on both nodes, each citing both halves (11 of 407 halves have no pair on another node). Settlements judged: 3 of 3 settlement records step 08 lists, from 1 of 1 settlement steps. Asks judged: 9 of 9 ask records step 08 lists, from 1 of 1 ask steps. Disputes counted as found: 1 of 1 dispute records step 08 lists, from 1 of 1 dispute steps. come_through.served_as_agreed (Settlement recorded for every invoice it issued): met in 0 of 1, not met in 0 of 1, not evaluable in 1 of 1 deal Results. the pinned pack's own evaluator, over the nodes' own chains, answers this term for 149 of 296 deal sides: met 136 of 149, not_evaluable 13 of 149. come_through.served_named_model (Model it reports running matches the model requested (its own record, or a referee's ruling)): met in 0 of 1, not met in 0 of 1, not evaluable in 1 of 1 deal Results. the pinned pack's own evaluator, over the nodes' own chains, answers this term for 149 of 296 deal sides: met 135 of 149, not_evaluable 14 of 149 (adjudicated, provider_states). come_through.paid_as_agreed (Paid as agreed): met in 1 of 1, not met in 0 of 1, not evaluable in 0 of 1 settlement Results. ask-answered (an ask is answered or its absence recorded): met in 1 of 1, not met in 0 of 1, not evaluable in 0 of 1 ask Results. referee-result (the referee's sealed Result, cited and counted as found, never judged again): met in 1 of 1, not met in 0 of 1, not evaluable in 0 of 1 dispute Results. The roll-up cites 4 of 4 finer Results: met in 3 of 4, not met in 0 of 4, not evaluable in 1 of 4. The page is the pinned builder's, its digest sealed in the reporting book by book report build --seal and matched by book report check; the builder's viewer script is pinned code and was not scanned for score-like words. The records are operator-collected from the lab's own nodes; this proves the report, not how an operator gets bundles from peers. Outside this step's assertion: the pinned pack's own evaluator does not run for 06-settle, whose kind binding.json gives no evaluator inputs: step 10 applies the pack's terms there to the results 08 re-derived: evidence-network/loop#157. Outside this step's assertion: the page's text naming its two questions (did the evidence verify, is this the page the publisher issued): action-state-group/capsule-viewer#158. Outside this step's assertion: a check that both sides' deals agree: only the payer seals a deal for now: Mesh-LLM/capsules-plugin#134. On live, step 10's Results are under the live judge key: the judge key is held on the lab host by the lab operator account that also runs the nodes: same operator, not an independent judge.",
+  "finished": "2026-12-18T19:34:37Z",
+  "name": "report",
+  "not_checked": [],
+  "pinned": {
+    "capsule-viewer": {
+      "ref": "5f3d693fb5e567027f0c8f5236e492950350ac83",
+      "repository": "action-state-group/capsule-viewer"
+    },
+    "capsulectl": {
+      "ref": "51c02f23289125088eed93322590300f760e45bb",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsulectl-book": {
+      "ref": "51c02f23289125088eed93322590300f760e45bb",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "report.json",
+      "sha256": "ba29f2fe949bf029050fa751b566fa2c93a9548e33cc7e404f585560679833e6"
+    },
+    {
+      "path": "result.bundle.json",
+      "sha256": "0fa8e200d4c4db431ae0caf77595119c167ceada7a52f1afedbd2cbc5b2cbf05"
+    },
+    {
+      "path": "seal.bundle.json",
+      "sha256": "18a898a53f94582418e2b34de585e83633f4c1f108039ac67125afbc738feefa"
+    },
+    {
+      "path": "check.json",
+      "sha256": "3cfa16d45e41fa503e9d57357e199236c02547fb9c032cd73dc9b61ba6dff32f"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-18T18:41:45Z",
+  "step": "11"
+}
