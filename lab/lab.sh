@@ -2052,7 +2052,8 @@ try:
     root = (((reg.get("manifest") or {}).get("web_ui") or {}).get("asset_root"))
     ok = (all(f in files(inst) and filecmp.cmp(os.path.join(src, f), os.path.join(inst, f), shallow=False) for f in ["capsules", "plugin.toml", "plugin-manifest.json"] + bundle)
           and os.access(os.path.join(inst, "capsules"), os.X_OK)
-          and isinstance(root, str) and root and os.path.isdir(os.path.join(inst, root))
+          and root in [b.get("root_path") for b in ((want.get("web_ui") or {}).get("bundles") or []) if isinstance(b, dict)]
+          and os.path.isdir(os.path.join(inst, root))
           and [f for f in files(inst) if f.split(os.sep)[0] == "bundle"] == bundle
           and reg.get("enabled") is True and reg.get("install_path") == inst and reg.get("installed_version") == ver
           and strip(reg.get("manifest") or {}) == want

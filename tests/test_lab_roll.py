@@ -675,7 +675,9 @@ class RollTest(LabRoot):
                   lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "enabled": False})),
                   lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "pages": ["other"]}})),
                   # An asset root the registration lost (the host rejects it).
-                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "web_ui": {k: v for k, v in self.registered("lab-1")["manifest"]["web_ui"].items() if k != "asset_root"}}})))
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "web_ui": {k: v for k, v in self.registered("lab-1")["manifest"]["web_ui"].items() if k != "asset_root"}}})),
+                  # An asset root that exists but is not the bundle root the package declares.
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "web_ui": {**self.registered("lab-1")["manifest"]["web_ui"], "asset_root": "."}}})))
         for drift in drifts:
             drift()
             r = self.roll(**now)
