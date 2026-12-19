@@ -73,7 +73,11 @@ class StandardMappingTest(unittest.TestCase):
             plugin = Path(home) / ".local/lib/capsulectl/plugins/capsulectl-book"
             plugin.parent.mkdir(parents=True)
             plugin.write_bytes(b"an ambient checker")
+            os.environ.pop("CAPSULE_CLI", None)
             got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY)
+            os.environ["CAPSULE_CLI"] = str(STUB)  # a binary the run injected (the step 03 tests) is taken as it is
+            injected = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY)
+        self.assertEqual(injected["state"], "PASS")
         self.assertEqual(got["state"], "NOT_CHECKED")
         self.assertIn("capsulectl-book is not installed", got["not_checked"][0])
 

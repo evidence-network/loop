@@ -90,8 +90,7 @@ def plugin_env(required=False):
     only from its built-in roots (/usr/local/lib/capsulectl/plugins, $HOME/.local/lib/capsulectl/plugins), never from
     CAPSULECTL_PLUGIN_ROOTS, and CI has neither. So each run gets a HOME of its own whose user root holds the pinned capsulectl-book
     (steps/12-join.setup.sh builds it into $LOOP_TOOLS/bin): a hard link, else a copy, made fresh so no run shares a plugin file
-    another replaces (capsulectl refuses one whose inode changes under it) and nothing under the real HOME is read or written. `required` (the production verifier,
-    which takes the pinned capsule-cli) raises FileNotFoundError without the pinned plugin, so a checker installed on the host never
+    another replaces (capsulectl refuses one whose inode changes under it) and nothing under the real HOME is read or written. `required` (the production verifier, which takes the pinned capsule-cli: no binary_path, no CAPSULE_CLI override) raises FileNotFoundError without the pinned plugin, so a checker installed on the host never
     stands in for it; an injected test binary runs as it is. loop#650."""
     env = dict(os.environ)
     tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop"))
@@ -219,7 +218,7 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
         path = Path(tmp) / "staple.json"
         path.write_text(json.dumps(staple))
         try:
-            with plugin_env(required=binary_path is None) as env:
+            with plugin_env(required=binary_path is None and not os.environ.get("CAPSULE_CLI")) as env:
                 r = subprocess.run([str(exe), "verify", "--history", str(path), "--holder-key", holder_key_id],
                                    capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=env)
             report = json.loads(r.stdout)
