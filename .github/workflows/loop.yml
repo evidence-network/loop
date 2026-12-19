@@ -50,11 +50,23 @@ jobs:
       contents: read
       issues: write
     steps:
+      # actions/checkout has no retry input: a failed first attempt (a github.com timeout, loop#648) is retried once
+      # after a pause by the second, identical step; a second failure fails the job.
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
         with:
           persist-credentials: false
           # main's history: steps 05 and 12 read nodes/revocations/ as main held it at a run's start, and step 08
           # re-derives live 05 (and 03's carrier commit) from it.
+          fetch-depth: 0
+      - name: Pause before the checkout retry
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome == 'failure'
+        with:
+          persist-credentials: false
           fetch-depth: 0
       # capsulectl and capsulectl-book are built from source at their pin (steps/12-join.setup.sh), capsule-cli at its own (steps/capsule-cli.setup.sh).
       - uses: actions/setup-go@v5
@@ -66,12 +78,14 @@ jobs:
       - name: Resolve the floating dependencies
         run: |
           set -e
-          python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          .github/scripts/git-retry.sh python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
           echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
-      # A setup that fails fails the job: a step without its tools cannot be judged.
+      # A setup that fails fails the job: a step without its tools cannot be judged. The git shim retries each of their git
+      # network calls (ls-remote, fetch, clone, pull) on a github.com timeout (loop#648) and runs every other git command as is.
       - name: Build each step's tools at the resolved commits
         run: |
           set -e
+          export PATH="$PWD/.github/scripts/git-shim:$PATH"
           for s in steps/*.setup.sh; do
             [ -e "$s" ] || continue
             echo "::group::$s"

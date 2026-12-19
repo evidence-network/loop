@@ -29,7 +29,18 @@ jobs:
       contents: read
       issues: write
     steps:
+      # actions/checkout has no retry input: a failed first attempt (loop#648) is retried once by the second step.
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pause before the checkout retry
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome == 'failure'
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -48,6 +59,15 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: Pause before the checkout retry
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome == 'failure'
         with:
           persist-credentials: false
       - name: One issue when the newest live run is more than a day old
