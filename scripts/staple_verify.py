@@ -33,7 +33,7 @@ request_binding; a property capsule-cli reports as anything but PASS or NOT_CHEC
 failure, and so is a FAIL in one of the properties below; the properties that need the deal's entries or a policy (as_of, counts_recompute,
 window_from_policy), a key-rotation record or verification material stay outside, as the answer carries none.
 """
-import hashlib
+import contextlib
 import json
 import os
 import shutil
@@ -82,34 +82,34 @@ def binary():
     return path if path.is_file() and os.access(path, os.X_OK) else None
 
 
+@contextlib.contextmanager
 def plugin_env():
     """The environment `capsulectl verify --history` runs with. capsulectl has no built-in Standard History check since
     capsulectl v0.1.19 (capsule-evidence#962): a standard_history/1 card is checked by the checker a plugin declares, and with none
     found it is "not checked" and reports no history_properties. Because that answer decides ACCEPTED, capsulectl loads a checker
     only from its built-in roots (/usr/local/lib/capsulectl/plugins, $HOME/.local/lib/capsulectl/plugins), never from
-    CAPSULECTL_PLUGIN_ROOTS, and CI has neither. So the pinned capsulectl-book (steps/12-join.setup.sh) is copied into a user root of
-    its own under LOOP_TOOLS and that is the HOME of the run: nothing under the real HOME is read or written. loop#650."""
+    CAPSULECTL_PLUGIN_ROOTS, and CI has neither. So each run gets a HOME of its own whose user root holds the pinned capsulectl-book
+    (steps/12-join.setup.sh builds it into $LOOP_TOOLS/bin): a hard link, else a copy, made fresh so no run shares a plugin file
+    another replaces (capsulectl refuses one whose inode changes under it) and nothing under the real HOME is read or written. With
+    no pinned plugin installed the run is left as it is. loop#650."""
     env = dict(os.environ)
     tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop"))
-    book = Path(os.environ.get("CAPSULECTL_PLUGIN_ROOTS") or tools / "bin") / "capsulectl-book"
+    book = tools / "bin/capsulectl-book"
     if not book.is_file():
-        return env
-    home = tools / "checker-home"
-    root = home / ".local/lib/capsulectl/plugins"
-    dest = root / "capsulectl-book"
-    wanted = hashlib.sha256(book.read_bytes()).hexdigest()
-    if not dest.is_file() or hashlib.sha256(dest.read_bytes()).hexdigest() != wanted:
-        # capsulectl refuses a plugin that others can write; a parallel test process may be doing the same, so replace atomically.
-        root.mkdir(parents=True, exist_ok=True)
-        for d in (home, home / ".local", home / ".local/lib", home / ".local/lib/capsulectl", root):
+        yield env
+        return
+    with tempfile.TemporaryDirectory(prefix="checker-home.", dir=tools) as home:
+        root = Path(home) / ".local/lib/capsulectl/plugins"
+        root.mkdir(parents=True)
+        for d in (Path(home), *root.parents[:3], root):  # capsulectl refuses a plugin whose directories others can write
             d.chmod(0o755)
-        fd, tmp = tempfile.mkstemp(dir=root, prefix=".capsulectl-book.")
-        os.close(fd)
-        shutil.copyfile(book, tmp)
-        os.chmod(tmp, 0o755)
-        os.replace(tmp, dest)
-    env["HOME"] = str(home)
-    return env
+        try:
+            os.link(book, root / "capsulectl-book")
+        except OSError:
+            shutil.copyfile(book, root / "capsulectl-book")
+            (root / "capsulectl-book").chmod(0o755)
+        env["HOME"] = home
+        yield env
 
 
 def pinned_version():
@@ -216,8 +216,9 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
         path = Path(tmp) / "staple.json"
         path.write_text(json.dumps(staple))
         try:
-            r = subprocess.run([str(exe), "verify", "--history", str(path), "--holder-key", holder_key_id],
-                               capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=plugin_env())
+            with plugin_env() as env:
+                r = subprocess.run([str(exe), "verify", "--history", str(path), "--holder-key", holder_key_id],
+                                   capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=env)
             report = json.loads(r.stdout)
         except (OSError, subprocess.TimeoutExpired, ValueError) as e:
             return unchecked(f"standard_history/1: capsule-cli verify --history gave no report ({type(e).__name__}: {e})")

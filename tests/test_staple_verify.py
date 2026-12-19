@@ -48,20 +48,22 @@ class StandardMappingTest(unittest.TestCase):
         # capsulectl has no built-in Standard History check (capsule-evidence#962) and loads a checker only from its built-in
         # roots, never from CAPSULECTL_PLUGIN_ROOTS: without the plugin there it reports no history_properties (loop#650).
         with tempfile.TemporaryDirectory() as tools, tempfile.TemporaryDirectory() as home, \
-                unittest.mock.patch.dict(os.environ, {"STUB_NEEDS_PLUGIN": "1", "LOOP_TOOLS": tools, "HOME": home}):
-            os.environ.pop("CAPSULECTL_PLUGIN_ROOTS", None)
+                unittest.mock.patch.dict(os.environ, {"STUB_NEEDS_PLUGIN": "1", "LOOP_TOOLS": tools, "HOME": home,
+                                                      "CAPSULECTL_PLUGIN_ROOTS": "/elsewhere"}):
             before = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, STUB)  # no book installed: nothing to put
             self.assertEqual(before["state"], "FAIL")
             (Path(tools) / "bin").mkdir()
-            (Path(tools) / "bin/capsulectl-book").write_bytes(b"book v1")
+            book = Path(tools) / "bin/capsulectl-book"
+            book.write_bytes(b"book")
+            book.chmod(0o755)
             got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, STUB)
             self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
-            installed = Path(tools) / "checker-home/.local/lib/capsulectl/plugins/capsulectl-book"
-            self.assertEqual((installed.read_bytes(), installed.stat().st_mode & 0o777), (b"book v1", 0o755))
-            self.assertEqual(staple_verify.plugin_env()["HOME"], str(Path(tools) / "checker-home"))
-            (Path(tools) / "bin/capsulectl-book").write_bytes(b"book v2")  # a rebuilt plugin replaces the copy
-            staple_verify.plugin_env()
-            self.assertEqual(installed.read_bytes(), b"book v2")
+            with staple_verify.plugin_env() as env:  # a run's own HOME, the pinned plugin in its user root, mode kept, no override read
+                installed = Path(env["HOME"]) / ".local/lib/capsulectl/plugins/capsulectl-book"
+                self.assertEqual((installed.read_bytes(), installed.stat().st_mode & 0o777), (b"book", 0o755))
+                self.assertEqual(Path(env["HOME"]).stat().st_mode & 0o022, 0)
+            self.assertFalse(installed.exists())  # removed with the run
+            self.assertEqual(os.listdir(tools), ["bin"])
 
     def test_a_failing_property_is_a_failure(self):
         os.environ["STUB_MODE"] = "fail"
