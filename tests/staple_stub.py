@@ -39,7 +39,7 @@ if doc.get("history") == "standard_history/1":  # a served answer, its parts car
         env["verification_binding"] = "FAIL"
     if os.environ.get("STUB_MODE") == "nocheck":
         env["responder_trust"] = "NOT_CHECKED"
-    if os.environ.get("STUB_NEEDS_PLUGIN") and not os.environ.get("CAPSULECTL_PLUGIN_ROOTS"):  # capsulectl >= v0.1.19: no plugin root, no card check
+    if os.environ.get("STUB_NEEDS_PLUGIN") and not os.path.isfile(os.path.expanduser("~/.local/lib/capsulectl/plugins/capsulectl-book")):  # capsulectl >= v0.1.19: no checker in a built-in root, no card check
         print(json.dumps({{"spec_version": "capsule-cli-result/v1", "kind": "standard_history/1", "verdict": "NOT_ACCEPTED",
                           "envelope_properties": env, "findings": ["the standard_history/1 card was not checked"]}}))
         sys.exit(3)

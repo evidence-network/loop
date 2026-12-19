@@ -33,8 +33,10 @@ request_binding; a property capsule-cli reports as anything but PASS or NOT_CHEC
 failure, and so is a FAIL in one of the properties below; the properties that need the deal's entries or a policy (as_of, counts_recompute,
 window_from_policy), a key-rotation record or verification material stay outside, as the answer carries none.
 """
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,13 +84,31 @@ def binary():
 
 def plugin_env():
     """The environment `capsulectl verify --history` runs with. capsulectl has no built-in Standard History check since
-    capsulectl v0.1.19 (capsule-evidence#962): a standard_history/1 card is checked by the checker a plugin declares, found on
-    the plugin roots, and with none found it is "not checked" and reports no history_properties. The default roots
-    (~/.local/lib/capsulectl/plugins) are empty on CI, so name the directory of the pinned capsulectl-book (the one
-    steps/12-join.setup.sh builds beside the pinned capsulectl), as steps 10 and 12 do. loop#650."""
+    capsulectl v0.1.19 (capsule-evidence#962): a standard_history/1 card is checked by the checker a plugin declares, and with none
+    found it is "not checked" and reports no history_properties. Because that answer decides ACCEPTED, capsulectl loads a checker
+    only from its built-in roots (/usr/local/lib/capsulectl/plugins, $HOME/.local/lib/capsulectl/plugins), never from
+    CAPSULECTL_PLUGIN_ROOTS, and CI has neither. So the pinned capsulectl-book (steps/12-join.setup.sh) is copied into a user root of
+    its own under LOOP_TOOLS and that is the HOME of the run: nothing under the real HOME is read or written. loop#650."""
     env = dict(os.environ)
-    if not env.get("CAPSULECTL_PLUGIN_ROOTS"):
-        env["CAPSULECTL_PLUGIN_ROOTS"] = str(Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop")) / "bin")
+    tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop"))
+    book = Path(os.environ.get("CAPSULECTL_PLUGIN_ROOTS") or tools / "bin") / "capsulectl-book"
+    if not book.is_file():
+        return env
+    home = tools / "checker-home"
+    root = home / ".local/lib/capsulectl/plugins"
+    dest = root / "capsulectl-book"
+    wanted = hashlib.sha256(book.read_bytes()).hexdigest()
+    if not dest.is_file() or hashlib.sha256(dest.read_bytes()).hexdigest() != wanted:
+        # capsulectl refuses a plugin that others can write; a parallel test process may be doing the same, so replace atomically.
+        root.mkdir(parents=True, exist_ok=True)
+        for d in (home, home / ".local", home / ".local/lib", home / ".local/lib/capsulectl", root):
+            d.chmod(0o755)
+        fd, tmp = tempfile.mkstemp(dir=root, prefix=".capsulectl-book.")
+        os.close(fd)
+        shutil.copyfile(book, tmp)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, dest)
+    env["HOME"] = str(home)
     return env
 
 

@@ -44,19 +44,24 @@ class StandardMappingTest(unittest.TestCase):
         self.assertEqual(got["outside"], ["anchor_inclusion", "as_of", "counts_recompute", "responder_key_current",
                                           "verification_binding", "window_from_policy"])
 
-    def test_the_card_checker_plugin_root_is_named_when_none_is_set(self):
-        # capsulectl has no built-in Standard History check (capsule-evidence#962): with no plugin root it reports no
-        # history_properties. A CI runner has none in the default root, so verify_standard names the pinned tools' directory (loop#650).
-        with unittest.mock.patch.dict(os.environ, {"STUB_NEEDS_PLUGIN": "1"}):
+    def test_the_pinned_book_plugin_is_put_in_the_user_root_capsulectl_loads_card_checkers_from(self):
+        # capsulectl has no built-in Standard History check (capsule-evidence#962) and loads a checker only from its built-in
+        # roots, never from CAPSULECTL_PLUGIN_ROOTS: without the plugin there it reports no history_properties (loop#650).
+        with tempfile.TemporaryDirectory() as tools, tempfile.TemporaryDirectory() as home, \
+                unittest.mock.patch.dict(os.environ, {"STUB_NEEDS_PLUGIN": "1", "LOOP_TOOLS": tools, "HOME": home}):
             os.environ.pop("CAPSULECTL_PLUGIN_ROOTS", None)
-            self.assertEqual(staple_verify.plugin_env()["CAPSULECTL_PLUGIN_ROOTS"],
-                             str(Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop")) / "bin"))
+            before = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, STUB)  # no book installed: nothing to put
+            self.assertEqual(before["state"], "FAIL")
+            (Path(tools) / "bin").mkdir()
+            (Path(tools) / "bin/capsulectl-book").write_bytes(b"book v1")
             got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, STUB)
-        self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
-
-    def test_a_plugin_root_the_run_already_set_is_kept(self):
-        with unittest.mock.patch.dict(os.environ, {"CAPSULECTL_PLUGIN_ROOTS": "/somewhere"}):
-            self.assertEqual(staple_verify.plugin_env()["CAPSULECTL_PLUGIN_ROOTS"], "/somewhere")
+            self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
+            installed = Path(tools) / "checker-home/.local/lib/capsulectl/plugins/capsulectl-book"
+            self.assertEqual((installed.read_bytes(), installed.stat().st_mode & 0o777), (b"book v1", 0o755))
+            self.assertEqual(staple_verify.plugin_env()["HOME"], str(Path(tools) / "checker-home"))
+            (Path(tools) / "bin/capsulectl-book").write_bytes(b"book v2")  # a rebuilt plugin replaces the copy
+            staple_verify.plugin_env()
+            self.assertEqual(installed.read_bytes(), b"book v2")
 
     def test_a_failing_property_is_a_failure(self):
         os.environ["STUB_MODE"] = "fail"
