@@ -1779,7 +1779,7 @@ class StageReuseTest(unittest.TestCase):
             run("commit", "-q", "-m", "c")
             return run("rev-parse", "HEAD")
 
-        # mesh-llm is a fixed lock row, so no local commit can stand for it: a fake `git` answers its HEAD, and fetch_dep reuses the tree.
+        # mesh-llm floats on lab/asg-* (loop#652), so the run's snapshot names its commit: a fake `git` answers its HEAD, and fetch_dep reuses the tree.
         mesh = by["mesh-llm"]["sha"]
         mesh_tree = tmp / "stage" / "src" / f"mesh-llm-{mesh}"
         mesh_tree.mkdir(parents=True)

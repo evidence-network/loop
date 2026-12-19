@@ -7,7 +7,7 @@ means the same mesh), GET /api/plugin-keys, POST /api/plugins/pay-lightning/tool
 free_only at every start, as the real plugin does; {"command": "policy"} reads it, with a "value" sets it). API: GET /v1/models.
 A behave file line "<node>: <word>" changes one node: badtoken (lab-1 reports another token), nopolicy (a set is accepted and
 ignored), garbage (the policy read answers something with no policy in it), ui-invalid (the capsules web UI is reported invalid),
-ui-404 (its Evidence page answers 404).
+ui-404, ui-204, ui-302 (its Evidence page answers that status: only a plain 200 passes).
 GET /api/plugins lists the capsules plugin with the web_ui state the host derives from the node's own install registration
 (.mesh-llm/plugins/capsules/plugin-install.json): ready when the install says its web UI validated, invalid otherwise (loop#652);
 GET /plugins/capsules/evidence answers 200 only then.
@@ -69,7 +69,11 @@ class Console(BaseHTTPRequestHandler):
         elif self.path == "/api/plugins":
             self.send([{"name": "capsules", "web_ui": capsules_web_ui()}])
         elif self.path == "/plugins/capsules/evidence":
-            self.send({"page": "evidence"}, 200 if capsules_web_ui()["state"] == "ready" and "ui-404" not in behave else 404)
+            status = 200 if capsules_web_ui()["state"] == "ready" else 404
+            for word, code in (("ui-404", 404), ("ui-204", 204), ("ui-302", 302)):
+                if word in behave:
+                    status = code
+            self.send({"page": "evidence"}, status)
         elif self.path == "/api/plugin-keys":
             self.send({"peers": {f"p{i}": {"capsules": "ab" * 32} for i in range(2)}})
         else:

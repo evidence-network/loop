@@ -2049,7 +2049,10 @@ try:
     ver = re.search(r'^version *= *"([^"]*)"', open(os.path.join(src, "plugin.toml")).read(), re.M).group(1)
     want = strip(json.load(open(os.path.join(src, "plugin-manifest.json"))))
     bundle = [f for f in files(src) if f.split(os.sep)[0] == "bundle"]
+    root = (((reg.get("manifest") or {}).get("web_ui") or {}).get("asset_root"))
     ok = (all(f in files(inst) and filecmp.cmp(os.path.join(src, f), os.path.join(inst, f), shallow=False) for f in ["capsules", "plugin.toml", "plugin-manifest.json"] + bundle)
+          and os.access(os.path.join(inst, "capsules"), os.X_OK)
+          and isinstance(root, str) and root and os.path.isdir(os.path.join(inst, root))
           and [f for f in files(inst) if f.split(os.sep)[0] == "bundle"] == bundle
           and reg.get("enabled") is True and reg.get("install_path") == inst and reg.get("installed_version") == ver
           and strip(reg.get("manifest") or {}) == want
@@ -2096,6 +2099,7 @@ roll_cap_install() {
     if [ -d "$(cap_meta "$n")" ]; then cp -a "$(cap_meta "$n")" "$k/meta" || return 1; else : > "$k/meta.absent"; fi
     : > "$k/saved" || return 1
     if cap_current "$n" "$a"; then echo "roll: $n already has the staged capsules package: not reinstalled"; continue; fi
+    : > "$k/installing" || return 1  # the install may change the node from here on: a rollback that finds no whole snapshot holds it
     cap_put "$n" "$a" > "$k/install.log" 2>&1 || { cat "$k/install.log" >&2; return 1; }
     echo "roll: $n: capsules installed (the old install is kept in $k)"
   done
@@ -2106,7 +2110,12 @@ roll_cap_restore() {
   local kit=$1 n k ok rc=0
   for n in "${MINE[@]}"; do
     k="$kit/cap.$n"
-    [ -f "$k/saved" ] || continue
+    if [ ! -f "$k/saved" ]; then
+      [ -e "$k/installing" ] || continue  # the install never started: nothing of this node's was touched
+      rc=1; PAY_HELD+=("$n"); echo "pay-hold: $n"
+      echo "lab.sh: $n's capsules install began but its snapshot in $k is not whole: $n is not started" >&2
+      continue
+    fi
     ok=1
     # A snapshot says for each half whether it held a copy or none; one that says neither is not whole.
     { [ -d "$k/installed" ] || [ -e "$k/installed.absent" ]; } && { [ -d "$k/meta" ] || [ -e "$k/meta.absent" ]; } || ok=0
@@ -2328,7 +2337,7 @@ roll_proof() {
 }
 # roll_web_ui: each node's host reports the capsules plugin's web UI ready and serves its Evidence page (loop#652).
 roll_web_ui() {
-  local n body rc=0
+  local n body code rc=0
   for n in "${NODES[@]}"; do
     body=$(curl -fsS --max-time 30 "$(console "$n")/api/plugins") || { echo "lab.sh: $n: /api/plugins does not answer" >&2; rc=1; continue; }
     printf '%s' "$body" | python3 -B -c '
@@ -2346,7 +2355,8 @@ def find(v):
 w = find(json.load(sys.stdin))
 if not (w and w.get("state") == "ready" and w.get("available") is not False):
     sys.exit("lab.sh: %s: the capsules web UI is not ready: %s" % (sys.argv[1], json.dumps(w)))' "$n" || rc=1
-    curl -fsS --max-time 30 -o /dev/null "$(console "$n")/plugins/capsules/evidence" || { echo "lab.sh: $n: /plugins/capsules/evidence does not answer 200" >&2; rc=1; }
+    code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$(console "$n")/plugins/capsules/evidence") || code=""
+    [ "$code" = 200 ] || { echo "lab.sh: $n: /plugins/capsules/evidence answers ${code:-nothing}, not 200" >&2; rc=1; }
   done
   return "$rc"
 }

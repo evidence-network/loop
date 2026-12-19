@@ -108,6 +108,7 @@ case "${REPOINT_MODE:-ok}" in
   break-kit) rm -f $REPOINT_BREAK/lab-2.sh; echo "refused"; exit 3 ;;
   break-paykit) rm -rf $REPOINT_BREAK/pay.lab-2/installed; echo "refused"; exit 3 ;;
   break-capkit) rm -rf $REPOINT_BREAK/cap.lab-2/installed; echo "refused"; exit 3 ;;
+  break-capsaved) rm -f $REPOINT_BREAK/cap.lab-2/saved; echo "refused"; exit 3 ;;
 esac
 '''
 
@@ -672,7 +673,9 @@ class RollTest(LabRoot):
         reg = self.lab / "nodes" / "lab-1" / ".mesh-llm" / "plugins" / "capsules" / "plugin-install.json"
         drifts = (lambda: self.cap_file("lab-1", "bundle/register-mesh-plugin-ui.js").write_text("tampered"),
                   lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "enabled": False})),
-                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "pages": ["other"]}})))
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "pages": ["other"]}})),
+                  # An asset root the registration lost (the host rejects it).
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "web_ui": {k: v for k, v in self.registered("lab-1")["manifest"]["web_ui"].items() if k != "asset_root"}}})))
         for drift in drifts:
             drift()
             r = self.roll(**now)
@@ -682,7 +685,7 @@ class RollTest(LabRoot):
             self.assertEqual(self.api_plugins("lab-1")[0]["web_ui"]["state"], "ready")
 
     def test_a_web_ui_that_is_not_ready_or_a_page_that_does_not_answer_rolls_back(self):
-        for word in ("ui-invalid", "ui-404"):
+        for word in ("ui-invalid", "ui-404", "ui-204", "ui-302"):
             self.behave(f"lab-2: {word}")
             r = self.roll()
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -726,6 +729,13 @@ class RollTest(LabRoot):
         self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
         self.assertFalse((self.lab / "run" / "lab-2.pid").exists() and subprocess.run(
             ["kill", "-0", (self.lab / "run" / "lab-2.pid").read_text().strip()]).returncode == 0)
+        self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])
+
+    def test_a_node_whose_capsules_snapshot_is_lost_after_the_install_began_is_held_and_not_started(self):
+        r = self.roll(REPOINT_MODE="break-capsaved", REPOINT_BREAK=str(self.lab / "roll" / "*"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("lab-2's capsules install began but its snapshot", r.stderr)
+        self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
         self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])
 
     def test_a_staged_dir_without_exactly_one_matching_capsules_package_is_refused_before_anything_stops(self):
