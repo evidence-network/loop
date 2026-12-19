@@ -8,7 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 path=""
 IFS=: read -r -a dirs <<<"$PATH"
 for d in "${dirs[@]}"; do
-  [ "$d" = "$here" ] || path="${path:+$path:}$d"
+  # Skipped by file identity, not by spelling: a PATH entry written with a trailing slash or a symlink is the shim too.
+  [ "$d/git" -ef "$0" ] || path="${path:+$path:}$d"
 done
 real=$(PATH=$path command -v git) || { echo "git-shim: no real git on PATH" >&2; exit 127; }
 

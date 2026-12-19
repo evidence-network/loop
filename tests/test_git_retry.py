@@ -41,10 +41,10 @@ class Base(unittest.TestCase):
         """An executable that fails its first `fail_first` runs (after printing partial output), then prints `stdout`."""
         path = self.tmp / name
         sh(path, f'''#!/usr/bin/env bash
-echo "$0 $*" >> "{self.log}"
+{{ printf '%s' "$0"; printf ' [%s]' "$@"; echo; }} >> "{self.log}"
 echo "limits ${{GIT_HTTP_LOW_SPEED_LIMIT:-}} ${{GIT_HTTP_LOW_SPEED_TIME:-}}" >> "{self.log}"
 n=$(cat "{self.count}" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "{self.count}"
-if [ "$n" -le {fail_first} ]; then echo partial-output; echo "timeout" >&2; exit 128; fi
+if [ "$n" -le {fail_first} ]; then echo "partial-output-$n"; echo "timeout" >&2; exit $((100 + n)); fi
 echo {stdout}
 ''')
         return path
@@ -68,12 +68,12 @@ class GitRetryTest(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(len(self.calls()), 2)
         self.assertEqual(self.calls()[0].split(" ", 1)[1], self.calls()[1].split(" ", 1)[1], "same arguments each attempt")
-        self.assertIn("ls-remote url with space", self.calls()[0])
+        self.assertTrue(self.calls()[0].endswith("[ls-remote] [url with space]"), self.calls()[0])
         self.assertIn("attempt 1 of 3 failed", p.stderr)
 
     def test_always_failing_exits_with_the_last_status_after_three_attempts(self):
         p = self.run_retry([str(self.flaky("c", 99))])
-        self.assertEqual(p.returncode, 128)
+        self.assertEqual(p.returncode, 103, "the last attempt's status")
         self.assertEqual(len(self.calls()), 3)
 
     def test_low_speed_limit_reaches_the_child(self):
@@ -85,9 +85,14 @@ class GitRetryTest(Base):
         self.assertEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "ok\n")
 
+    def test_buffered_exhausted_retries_write_only_the_last_attempts_output(self):
+        p = self.run_retry([str(self.flaky("c", 99))], GIT_RETRY_BUFFER_STDOUT="1")
+        self.assertEqual(p.returncode, 103)
+        self.assertEqual(p.stdout, "partial-output-3\n")
+
     def test_unbuffered_stdout_passes_through(self):
         p = self.run_retry([str(self.flaky("c", 1))])
-        self.assertEqual(p.stdout, "partial-output\nok\n")
+        self.assertEqual(p.stdout, "partial-output-1\nok\n")
 
 
 class GitShimTest(Base):
@@ -112,7 +117,7 @@ class GitShimTest(Base):
         p = self.run_git("-C", "some dir", "-c", "advice.detachedHead=false", "fetch", "-q", "--depth", "1", "u", "ref")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(len(self.calls()), 2)
-        self.assertIn("-C some dir -c advice.detachedHead=false fetch -q --depth 1 u ref", self.calls()[1])
+        self.assertTrue(self.calls()[1].endswith("[-C] [some dir] [-c] [advice.detachedHead=false] [fetch] [-q] [--depth] [1] [u] [ref]"), self.calls()[1])
 
     def test_clone_and_pull_are_retried(self):
         for sub in ("clone", "pull"):
@@ -127,7 +132,7 @@ class GitShimTest(Base):
             self.count.unlink(missing_ok=True)
             self.log.unlink(missing_ok=True)
             p = self.run_git(*args)
-            self.assertEqual(p.returncode, 128, args)
+            self.assertEqual(p.returncode, 101, args)
             self.assertEqual(len(self.calls()), 1, args)
 
     def test_a_permanent_network_failure_still_fails_after_three_attempts(self):
@@ -136,8 +141,17 @@ class GitShimTest(Base):
         (real / "git").symlink_to(self.flaky("fakegit", 99))
         p = subprocess.run(["git", "fetch", "u"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env=self.env(PATH=f"{SHIM}:{real}:{os.environ['PATH']}"))
-        self.assertEqual(p.returncode, 128)
+        self.assertEqual(p.returncode, 103)
         self.assertEqual(len(self.calls()), 3)
+
+    def test_a_path_entry_spelled_with_a_trailing_slash_is_still_skipped(self):
+        real = self.tmp / "real"
+        real.mkdir()
+        (real / "git").symlink_to(self.flaky("fakegit", 0))
+        p = subprocess.run(["git", "fetch", "u"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=self.env(PATH=f"{SHIM}/:{real}:{os.environ['PATH']}"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(self.calls()), 1)
 
 
 class WorkflowWiringTest(unittest.TestCase):
@@ -147,6 +161,14 @@ class WorkflowWiringTest(unittest.TestCase):
         """Each step of a workflow file as its raw text (a block starting at `      - `)."""
         text = (WORKFLOWS / name).read_text()
         return re.split(r"(?m)^(?=      - )", text)
+
+    @staticmethod
+    def same_part(block):
+        """What a checkout step does, without what only makes it a first or a retry attempt (id, continue-on-error, name, comments)."""
+        keep = [ln.strip() for ln in block.splitlines()
+                if ln.strip() and not ln.strip().startswith(("#", "id:", "continue-on-error:", "- name:", "name:"))]
+        keep = [re.sub(r" && steps\.\w+\.outcome == 'failure'$", "", ln) for ln in keep]  # the retry's extra condition
+        return [ln[2:] if ln.startswith("- ") else ln for ln in keep if not ln.startswith("if: steps.")]
 
     def test_resolve_step_runs_through_git_retry(self):
         text = (WORKFLOWS / "loop.yml").read_text()
@@ -173,6 +195,7 @@ class WorkflowWiringTest(unittest.TestCase):
                 self.assertIn("uses: actions/checkout@", blocks[i + 2], name)
                 self.assertIn(cond, blocks[i + 2], name)
                 self.assertNotIn("continue-on-error", blocks[i + 2], name)
+                self.assertEqual(self.same_part(blocks[i]), self.same_part(blocks[i + 2]), f"{name}: the retry checkout differs from the first")
             # no checkout left without a retry: first attempts and their retries account for every one
             self.assertEqual(len(idx), 2 * len(firsts), name)
 
