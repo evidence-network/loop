@@ -80,6 +80,18 @@ def binary():
     return path if path.is_file() and os.access(path, os.X_OK) else None
 
 
+def plugin_env():
+    """The environment `capsulectl verify --history` runs with. capsulectl has no built-in Standard History check since
+    capsulectl v0.1.19 (capsule-evidence#962): a standard_history/1 card is checked by the checker a plugin declares, found on
+    the plugin roots, and with none found it is "not checked" and reports no history_properties. The default roots
+    (~/.local/lib/capsulectl/plugins) are empty on CI, so name the directory of the pinned capsulectl-book (the one
+    steps/12-join.setup.sh builds beside the pinned capsulectl), as steps 10 and 12 do. loop#650."""
+    env = dict(os.environ)
+    if not env.get("CAPSULECTL_PLUGIN_ROOTS"):
+        env["CAPSULECTL_PLUGIN_ROOTS"] = str(Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop")) / "bin")
+    return env
+
+
 def pinned_version():
     """The capsule-cli the run resolved (versions.lock's capsule-cli row floats on main: its commit, from the run's snapshot, LOOP_DEPS)
     or, for a fixed row, its release tag; None when the lock has no such row or the run has no snapshot."""
@@ -185,7 +197,7 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
         path.write_text(json.dumps(staple))
         try:
             r = subprocess.run([str(exe), "verify", "--history", str(path), "--holder-key", holder_key_id],
-                               capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+                               capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=plugin_env())
             report = json.loads(r.stdout)
         except (OSError, subprocess.TimeoutExpired, ValueError) as e:
             return unchecked(f"standard_history/1: capsule-cli verify --history gave no report ({type(e).__name__}: {e})")

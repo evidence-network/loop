@@ -44,6 +44,24 @@ class StandardMappingTest(unittest.TestCase):
         self.assertEqual(got["outside"], ["anchor_inclusion", "as_of", "counts_recompute", "responder_key_current",
                                           "verification_binding", "window_from_policy"])
 
+    def test_the_card_checker_plugin_root_is_named_when_none_is_set(self):
+        # capsulectl has no built-in Standard History check (capsule-evidence#962): with no plugin root it reports no
+        # history_properties. A CI runner has none in the default root, so verify_standard names the pinned tools' directory (loop#650).
+        os.environ["STUB_NEEDS_PLUGIN"] = "1"
+        self.addCleanup(os.environ.pop, "STUB_NEEDS_PLUGIN", None)
+        saved = os.environ.pop("CAPSULECTL_PLUGIN_ROOTS", None)
+        if saved is not None:
+            self.addCleanup(os.environ.__setitem__, "CAPSULECTL_PLUGIN_ROOTS", saved)
+        self.assertEqual(staple_verify.plugin_env()["CAPSULECTL_PLUGIN_ROOTS"],
+                         str(Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop")) / "bin"))
+        got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, STUB)
+        self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
+
+    def test_a_plugin_root_the_run_already_set_is_kept(self):
+        os.environ["CAPSULECTL_PLUGIN_ROOTS"] = "/somewhere"
+        self.addCleanup(os.environ.pop, "CAPSULECTL_PLUGIN_ROOTS", None)
+        self.assertEqual(staple_verify.plugin_env()["CAPSULECTL_PLUGIN_ROOTS"], "/somewhere")
+
     def test_a_failing_property_is_a_failure(self):
         os.environ["STUB_MODE"] = "fail"
         self.addCleanup(os.environ.pop, "STUB_MODE", None)
