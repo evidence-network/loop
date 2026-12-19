@@ -65,6 +65,18 @@ class StandardMappingTest(unittest.TestCase):
             self.assertFalse(installed.exists())  # removed with the run
             self.assertEqual(os.listdir(tools), ["bin"])
 
+    def test_the_production_verifier_does_not_fall_back_to_a_checker_installed_on_the_host(self):
+        # With the pinned capsule-cli but no pinned capsulectl-book, a checker in the host's own user root must not stand in (loop#650).
+        with tempfile.TemporaryDirectory() as tools, tempfile.TemporaryDirectory() as home, \
+                unittest.mock.patch.dict(os.environ, {"LOOP_TOOLS": tools, "HOME": home}), \
+                unittest.mock.patch.object(staple_verify, "binary", return_value=STUB):
+            plugin = Path(home) / ".local/lib/capsulectl/plugins/capsulectl-book"
+            plugin.parent.mkdir(parents=True)
+            plugin.write_bytes(b"an ambient checker")
+            got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY)
+        self.assertEqual(got["state"], "NOT_CHECKED")
+        self.assertIn("capsulectl-book is not installed", got["not_checked"][0])
+
     def test_a_failing_property_is_a_failure(self):
         os.environ["STUB_MODE"] = "fail"
         self.addCleanup(os.environ.pop, "STUB_MODE", None)

@@ -83,19 +83,22 @@ def binary():
 
 
 @contextlib.contextmanager
-def plugin_env():
+def plugin_env(required=False):
     """The environment `capsulectl verify --history` runs with. capsulectl has no built-in Standard History check since
     capsulectl v0.1.19 (capsule-evidence#962): a standard_history/1 card is checked by the checker a plugin declares, and with none
     found it is "not checked" and reports no history_properties. Because that answer decides ACCEPTED, capsulectl loads a checker
     only from its built-in roots (/usr/local/lib/capsulectl/plugins, $HOME/.local/lib/capsulectl/plugins), never from
     CAPSULECTL_PLUGIN_ROOTS, and CI has neither. So each run gets a HOME of its own whose user root holds the pinned capsulectl-book
     (steps/12-join.setup.sh builds it into $LOOP_TOOLS/bin): a hard link, else a copy, made fresh so no run shares a plugin file
-    another replaces (capsulectl refuses one whose inode changes under it) and nothing under the real HOME is read or written. With
-    no pinned plugin installed the run is left as it is. loop#650."""
+    another replaces (capsulectl refuses one whose inode changes under it) and nothing under the real HOME is read or written. `required` (the production verifier,
+    which takes the pinned capsule-cli) raises FileNotFoundError without the pinned plugin, so a checker installed on the host never
+    stands in for it; an injected test binary runs as it is. loop#650."""
     env = dict(os.environ)
     tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop"))
     book = tools / "bin/capsulectl-book"
     if not book.is_file():
+        if required:
+            raise FileNotFoundError(f"the pinned capsulectl-book is not installed ({book}; steps/12-join.setup.sh)")
         yield env
         return
     with tempfile.TemporaryDirectory(prefix="checker-home.", dir=tools) as home:
@@ -216,11 +219,11 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
         path = Path(tmp) / "staple.json"
         path.write_text(json.dumps(staple))
         try:
-            with plugin_env() as env:
+            with plugin_env(required=binary_path is None) as env:
                 r = subprocess.run([str(exe), "verify", "--history", str(path), "--holder-key", holder_key_id],
                                    capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=env)
             report = json.loads(r.stdout)
-        except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        except (OSError, subprocess.TimeoutExpired, ValueError) as e:  # OSError: also a missing pinned plugin
             return unchecked(f"standard_history/1: capsule-cli verify --history gave no report ({type(e).__name__}: {e})")
     # capsule-cli judged the bytes from here on. A property it reports FAIL, NOT_PRESENT or leaves out, a reply it does
     # not take as an envelope and an input it refuses are all a staple that is not a good one (a reply with its `sig`
