@@ -755,7 +755,8 @@ class RollTest(LabRoot):
                        "exit 0\n")
         ssh.chmod(0o755)
         self.behave("lab-3: ui-404")  # fails the proof after the apply: the roll rolls back
-        r = self.roll(LAB_REMOTE_NODES="lab-2", LAB_REMOTE_SSH="second-host", SSH_LOG=str(log))
+        r = self.roll(LAB_REMOTE_NODES="lab-2", LAB_REMOTE_SSH="second-host", SSH_LOG=str(log),
+                      LAB_PAYMENTS="lab-1 lab-3")  # lab-2 is NOT a paying node: it is held because it is remote, not because it pays
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("ROLLBACK: cannot restore all of lab-2's files on second-host: its nodes are not started", r.stderr)
         verbs = [line.split()[0] for line in log.read_text().splitlines()]
