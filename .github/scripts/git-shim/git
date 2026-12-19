@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# A `git` that retries only the network subcommands (ls-remote, fetch, clone, pull) through ../git-retry.sh and
+# runs every other git command unchanged (loop#648). loop.yml puts this directory first on PATH inside the setup
+# step only, so the steps/*.setup.sh scripts and the go builds' own git fetches get the retry without being
+# edited, and no setup is re-run: only the failed git call is. The real git is the next `git` on PATH.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+path=""
+IFS=: read -r -a dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  [ "$d" = "$here" ] || path="${path:+$path:}$d"
+done
+real=$(PATH=$path command -v git) || { echo "git-shim: no real git on PATH" >&2; exit 127; }
+
+# The subcommand: the first argument that is not a global option (and not the value of -C, -c, --git-dir, --work-tree, --namespace).
+sub=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -C | -c | --git-dir | --work-tree | --namespace) i=$((i + 1)) ;;
+    -*) ;;
+    *) sub=${args[i]}; break ;;
+  esac
+done
+
+case "$sub" in
+  ls-remote | fetch | clone | pull)
+    GIT_RETRY_BUFFER_STDOUT=1 exec "$here/../git-retry.sh" "$real" "$@" ;;
+  *) exec "$real" "$@" ;;
+esac

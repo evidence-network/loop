@@ -15,7 +15,15 @@ jobs:
   nodes:
     runs-on: ubuntu-latest
     steps:
+      # actions/checkout has no retry input: a failed first attempt (loop#648) is retried once by the second step.
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Pause before the checkout retry
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome == 'failure'
       - name: Checker self-test
         run: |
           python3 scripts/check_nodes.py tests/nodes/good

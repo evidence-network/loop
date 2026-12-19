@@ -31,13 +31,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Base repo: TRUSTED. Supplies the scanner and its exact-text allowlist.
+      # actions/checkout has no retry input: a failed first attempt (loop#648) is retried once by the second step.
       - name: Checkout base (trusted, provides the scanner)
+        id: base
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pause before the base checkout retry
+        if: steps.base.outcome == 'failure'
+        run: sleep 15
+      - name: Checkout base again (retry)
+        if: steps.base.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # PR head: UNTRUSTED, checked out as data only. Never executed.
       - name: Checkout pull request head into ./pr (inert data, never executed)
+        id: head
+        continue-on-error: true
         if: github.event_name == 'pull_request_target'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +59,18 @@ jobs:
           path: pr
           persist-credentials: false
           # The inert-data case: ./pr is only read as text by the base scanner.
+          allow-unsafe-pr-checkout: true
+      - name: Pause before the pull request head checkout retry
+        if: github.event_name == 'pull_request_target' && steps.head.outcome == 'failure'
+        run: sleep 15
+      - name: Checkout pull request head again (retry)
+        if: github.event_name == 'pull_request_target' && steps.head.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
           allow-unsafe-pr-checkout: true
 
       - name: Internal-leak scan (term list from secret)
