@@ -16,8 +16,9 @@
 #   roll STAGED_DIR LIVE_ENV_FILE   the lab roll (loop#535): move every node onto the staged build `stage` made, keeping each node's HOME, mesh
 #             key, plugin key and book and the mesh's invite token (no new mesh). Records the pre-roll state and a rollback kit under
 #             $LAB_DIR/roll/<UTC time>-<dir name>/, checks the staged build, stops the nodes (not the witness or the relay), points each
-#             node's saved launcher and config.toml at the staged dir's mesh-llm, native-runtimes and capsules (nothing else in them
-#             changes), starts lab-1 then the rest, restores each paying node's recorded pay-lightning policy and reads it back, runs
+#             node's saved launcher and config.toml at the staged dir's mesh-llm and native-runtimes (nothing else in them changes) and
+#             installs the staged dir's capsules package into each node (mesh-llm plugins install, loop#652; the config's capsules
+#             command is that installed copy, and every node's capsules web UI must report ready before the repoint), starts lab-1 then the rest, restores each paying node's recorded pay-lightning policy and reads it back, runs
 #             check and running, then `asg-live-env repoint LIVE_ENV_FILE` (ASG_LIVE_ENV names another path; its done check is the last
 #             proof) and check and running again. On any failure after the first change every node goes back to the kit's files and
 #             policy. Exit 0 rolled; 2 refused before anything changed; 1 failed and rolled back; 3 the rollback failed or the live env
@@ -839,7 +840,10 @@ node_config() {
   # declares 30000 since Mesh-LLM/capsules-plugin#538, and declared 2000 before it, which cut a cold deposit payment off), and then
   # gives every hook of the phase the smallest of those. pay-lightning's hook, on the same phase, waits up to 28 s for the seller;
   # at the old grant of 250 it was cut off, and a buyer and seller stayed stuck until a restart (loop#565).
-  printf 'version = 1\n\n[[plugin]]\nname = "capsules"\nenabled = true\ncommand = "%s"\nargs = []\n' "$CAPSULES_BIN"
+  # The installed copy (cap_install, mesh-llm plugins install): mesh-llm keeps a plugin's installed metadata, where its web UI asset root
+  # comes from, only for an entry with no command or whose command is the installed executable (loop#652). The path stays explicit so the
+  # plugin keeps its required startup.
+  printf 'version = 1\n\n[[plugin]]\nname = "capsules"\nenabled = true\ncommand = "%s"\nargs = []\n' "$(cap_cmd "$name")"
   printf '\n[plugin.openai_exchange_grant]\nendpoints = ["chat_completions", "completions", "responses"]\n'
   printf 'phases = ["backend_selected"]\nadmission = true\ndeadline_ms = 30000\nmax_body_bytes = 1048576\n'
   printf 'max_queue_bytes = 4194304\nmax_in_flight = 32\nfailure_policy = "required"\n'
@@ -936,6 +940,7 @@ start_node() { # NAME EXTRA_ARGS...
   for p in "$(api_port "$name")" "$(console_port "$name")" "$(bind_port "$name")"; do
     [ "$DRY" = 1 ] || port_free "$p" || die "port $p is in use: pick another LAB_PORT_BASE"
   done
+  cap_install "$name"
   write_launcher "$@"
   run rm -f "$(pidfile "$name")"
   mark_build "$name"  # before the launch: the mark's time is never later than the node's first decision
@@ -1877,6 +1882,8 @@ cmd_prune_stage() {
     [ -r "$f" ] && [ "$(wc -l < "$f" | tr -d ' ')" = 3 ] || { prune_keep_all "the kit has no complete $n.old.paths"; return 0; }
     for nl in 1 3; do
       line=$(sed -n "${nl}p" "$f")
+      # The capsules command of a node rolled since loop#652 is its installed copy: the previous staged build is line 1's.
+      [ "$nl" = 3 ] && [ "$line" = "$(cap_cmd "$n")" ] && continue
       case "$line" in "$stage"/ml-*) rest=${line#"$stage"/}; prev+=("$stage/${rest%%/*}") ;; *) prune_keep_all "$n's old build ($line) is not a staged dir under $stage"; return 0 ;; esac
     done
     line=$(sed -n 2p "$f")  # the runtime dir: "-" (none), a path under the stage or another absolute path
@@ -2001,6 +2008,123 @@ if bad:
     print(f"roll: {node} has the staged binary under another registration ({names} differ)")
 sys.exit(1 if bad else 0)' "$1" "$(pay_meta "$1")/plugin-install.json" "$2/pay-lightning/plugin-manifest.json" "$3" "$(pay_inst "$1")"
 }
+# --- the capsules plugin install (loop#652) ---
+# Each node runs its own installed copy of the capsules plugin, as it does pay-lightning: `mesh-llm plugins install --archive` writes the
+# package under .mesh-llm/plugins/installed/capsules and its registration (plugin-install.json, with the web UI asset root) beside it.
+# The archive is the one `stage` built (scripts/package.sh) and left in the staged dir, so the installed bytes are the staged ones.
+cap_inst() { echo "$(home_of "$1")/.mesh-llm/plugins/installed/capsules"; }
+cap_meta() { echo "$(home_of "$1")/.mesh-llm/plugins/capsules"; }
+cap_cmd() { echo "$(cap_inst "$1")/capsules"; }
+# cap_archive STAGED_DIR: print the one capsules-*.tar.gz in it whose executable is the staged capsules, or say why not (nothing is changed).
+cap_archive() {
+  local -a f=("$1"/capsules-*.tar.gz)
+  [ -e "${f[0]}" ] || { echo "lab.sh: no capsules-*.tar.gz in $1 (package.sh's archive): stage it again" >&2; return 1; }
+  [ "${#f[@]}" = 1 ] || { echo "lab.sh: ${#f[@]} capsules-*.tar.gz in $1, expected one" >&2; return 1; }
+  [ -x "$1/capsules" ] && [ "$(tar -xzOf "${f[0]}" capsules/capsules | sha256sum | cut -d' ' -f1)" = "$(sha256sum < "$1/capsules" | cut -d' ' -f1)" ] \
+    || { echo "lab.sh: ${f[0]} does not hold the capsules binary staged beside it" >&2; return 1; }
+  echo "${f[0]}"
+}
+# cap_current NODE ARCHIVE: NODE already has exactly this package installed: the executable and every bundle file byte for byte, and a registration
+# that is enabled, names this install path and the archive's version, holds the archive's manifest (less the fields the host adds at install:
+# web_ui.asset_root and web_ui.validation) and reports the web UI valid. Anything else is reinstalled.
+cap_current() {
+  local n=$1 a=$2 t rc
+  [ -f "$(cap_inst "$n")/capsules" ] && [ -f "$(cap_meta "$n")/plugin-install.json" ] || return 1
+  t=$(mktemp -d) && tar -xzf "$a" -C "$t" || { rm -rf "$t"; return 1; }
+  rc=0
+  python3 -B - "$t/capsules" "$(cap_inst "$n")" "$(cap_meta "$n")/plugin-install.json" << 'PY' || rc=1
+import filecmp, json, os, re, sys
+src, inst, reg_path = sys.argv[1:]
+def files(root):
+    return sorted(os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs)
+def strip(m):
+    m = json.loads(json.dumps(m))
+    w = m.get("web_ui")
+    if isinstance(w, dict):
+        w.pop("asset_root", None)
+        w.pop("validation", None)
+    return m
+try:
+    reg = json.load(open(reg_path))
+    ver = re.search(r'^version *= *"([^"]*)"', open(os.path.join(src, "plugin.toml")).read(), re.M).group(1)
+    want = strip(json.load(open(os.path.join(src, "plugin-manifest.json"))))
+    bundle = [f for f in files(src) if f.split(os.sep)[0] == "bundle"]
+    ok = (all(f in files(inst) and filecmp.cmp(os.path.join(src, f), os.path.join(inst, f), shallow=False) for f in ["capsules", "plugin.toml", "plugin-manifest.json"] + bundle)
+          and [f for f in files(inst) if f.split(os.sep)[0] == "bundle"] == bundle
+          and reg.get("enabled") is True and reg.get("install_path") == inst and reg.get("installed_version") == ver
+          and strip(reg.get("manifest") or {}) == want
+          and (((reg.get("manifest") or {}).get("web_ui") or {}).get("validation") or {}).get("status") in ("valid", "Valid"))
+except (OSError, ValueError, AttributeError, KeyError):
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+  rm -rf "$t"
+  return "$rc"
+}
+# cap_put NODE ARCHIVE: install and enable the archive on the stopped NODE (the caller checks cap_current first).
+cap_put() {
+  local n=$1 a=$2 ver
+  ver=$(tar -xzOf "$a" capsules/plugin.toml | sed -n 's/^version *= *"\(.*\)"$/\1/p' | head -n 1)
+  [ -n "$ver" ] || { echo "lab.sh: $a holds no capsules/plugin.toml version" >&2; return 1; }
+  pay_quiet "$n" || return 1
+  HOME=$(home_of "$n") MESH_LLM_NO_DEFAULT_PLUGINS=1 "$MESH_LLM_BIN" plugins install --name capsules --version "$ver" --archive "$a" \
+    && HOME=$(home_of "$n") "$MESH_LLM_BIN" plugins enable capsules \
+    || { echo "lab.sh: cannot install the capsules plugin for $n from $a" >&2; return 1; }
+  [ -x "$(cap_cmd "$n")" ] || { echo "lab.sh: mesh-llm plugins install left no executable at $(cap_cmd "$n")" >&2; return 1; }
+  echo "$n: capsules $ver installed"
+}
+# cap_install NODE: before `start` writes NODE's config (the node is not running): install the capsules package staged beside CAPSULES_BIN.
+cap_install() {
+  local n=$1 a
+  if [ "$DRY" = 1 ]; then
+    echo "  > mesh-llm plugins install --name capsules --archive <the one capsules-*.tar.gz beside $CAPSULES_BIN> for $n (HOME=$(home_of "$n")), then plugins enable capsules; skipped when that package is already installed"
+    return 0
+  fi
+  a=$(cap_archive "$(dirname "$CAPSULES_BIN")") || die "$n: the capsules plugin cannot be installed"
+  cap_current "$n" "$a" && { echo "$n: the staged capsules package is already installed"; return 0; }
+  cap_put "$n" "$a" || die "$n: the capsules plugin install failed"
+}
+# roll_cap_install KIT STAGED_DIR: on this host's stopped nodes, keep each one's installed capsules package and registration in the kit
+# (an *.absent marker for what is not there; `saved` only once the copy is whole), then install the staged archive unless it is already current.
+roll_cap_install() {
+  local kit=$1 D=$2 n k a
+  a=$(cap_archive "$D") || return 1
+  for n in "${MINE[@]}"; do
+    k="$kit/cap.$n"
+    rm -rf "$k" && mkdir -p "$k" && chmod 700 "$k" || return 1
+    if [ -d "$(cap_inst "$n")" ]; then cp -a "$(cap_inst "$n")" "$k/installed" || return 1; else : > "$k/installed.absent"; fi
+    if [ -d "$(cap_meta "$n")" ]; then cp -a "$(cap_meta "$n")" "$k/meta" || return 1; else : > "$k/meta.absent"; fi
+    : > "$k/saved" || return 1
+    if cap_current "$n" "$a"; then echo "roll: $n already has the staged capsules package: not reinstalled"; continue; fi
+    cap_put "$n" "$a" > "$k/install.log" 2>&1 || { cat "$k/install.log" >&2; return 1; }
+    echo "roll: $n: capsules installed (the old install is kept in $k)"
+  done
+}
+# roll_cap_restore KIT: put back each kept capsules install (nodes stopped). A node whose copy fails is held like a pay-lightning one: named
+# as `pay-hold: NODE` (the driver reads that from the second host's roll-restore too), not started by the rollback, and the result is non-zero.
+roll_cap_restore() {
+  local kit=$1 n k ok rc=0
+  for n in "${MINE[@]}"; do
+    k="$kit/cap.$n"
+    [ -f "$k/saved" ] || continue
+    ok=1
+    # A snapshot says for each half whether it held a copy or none; one that says neither is not whole.
+    { [ -d "$k/installed" ] || [ -e "$k/installed.absent" ]; } && { [ -d "$k/meta" ] || [ -e "$k/meta.absent" ]; } || ok=0
+    [ "$ok" = 0 ] || pay_quiet "$n" || ok=0
+    if [ "$ok" = 1 ]; then
+      rm -rf "$(cap_inst "$n")" "$(cap_meta "$n")" || ok=0
+      if [ -d "$k/installed" ]; then mkdir -p "$(dirname "$(cap_inst "$n")")" && cp -a "$k/installed" "$(cap_inst "$n")" || ok=0; fi
+      if [ -d "$k/meta" ]; then mkdir -p "$(dirname "$(cap_meta "$n")")" && cp -a "$k/meta" "$(cap_meta "$n")" || ok=0; fi
+    fi
+    if [ "$ok" = 0 ]; then
+      rc=1; PAY_HELD+=("$n"); echo "pay-hold: $n"
+      echo "lab.sh: cannot restore $n's capsules install from $k: $n is not started" >&2
+    else
+      echo "roll: $n's capsules install restored from $k"
+    fi
+  done
+  return "$rc"
+}
 # roll_pay_install KIT STAGED_DIR: on this host's stopped paying nodes, keep each one's plugin and ledger in the kit, then install the
 # staged archive. A node that already has the staged package (pay_current) is left alone.
 roll_pay_install() {
@@ -2103,6 +2227,7 @@ roll_restore_files() { # KIT: every node is tried; fails when any copy failed
     if [ -f "$kit/$n.build.json" ]; then cp -p "$kit/$n.build.json" "$LAB_DIR/run/$n.build.json" || rc=1; fi
   done
   roll_pay_restore "$kit" || rc=1
+  roll_cap_restore "$kit" || rc=1
   if [ "${#ONLY[@]}" = 0 ]; then
     if [ -f "$kit/build.json" ]; then cp -p "$kit/build.json" "$LAB_DIR/build.json" || rc=1; else rm -f "$LAB_DIR/build.json"; fi
     if [ -f "$kit/model-name" ]; then cp -p "$kit/model-name" "$LAB_DIR/run/model-name" || rc=1; fi
@@ -2113,7 +2238,7 @@ roll_apply_files() { # STAGED_DIR
   local n
   for n in "${MINE[@]}"; do
     python3 -B "$ROOT/lab/roll.py" apply --launcher "$LAB_DIR/run/$n.sh" --config "$(home_of "$n")/config.toml" \
-      --mesh "$1/mesh-llm" --runtime "$1/native-runtimes" --capsules "$1/capsules" || return 1
+      --mesh "$1/mesh-llm" --runtime "$1/native-runtimes" --capsules "$(cap_cmd "$n")" || return 1
   done
 }
 # The second host's verbs (loop-lab-remote): save its nodes' files, point them at the staged dir, put the saved files back, start one saved launcher.
@@ -2132,6 +2257,8 @@ cmd_roll_save() {
 cmd_roll_apply() {
   roll_only roll-apply; roll_kit_id "${1:-}"; [ -f "$(roll_dir)/$1/${MINE[0]}.sh" ] || die "roll-apply: no kit $1 here"
   roll_pay_install "$(roll_dir)/$1" "${2:-}" || die "roll-apply: cannot install the staged pay-lightning on ${MINE[*]}"
+  MESH_LLM_BIN="${2:-}/mesh-llm"
+  roll_cap_install "$(roll_dir)/$1" "${2:-}" || die "roll-apply: cannot install the staged capsules on ${MINE[*]}"
   CAPSULES_BIN="${2:-}/capsules"; roll_apply_files "${2:-}" || die "roll-apply: cannot point ${MINE[*]} at ${2:-}"; echo "roll-apply: ${MINE[*]} point at ${2:-}"
 }
 cmd_roll_restore() {
@@ -2197,6 +2324,31 @@ roll_proof() {
   # Subshells: cmd_check ends in `exit 1` when the build is not the pinned one.
   roll_step "lab.sh check"; (cmd_check) || die "roll: lab.sh check fails on the rolled lab"
   roll_step "lab.sh running"; (cmd_running) || die "roll: lab.sh running fails on the rolled lab"
+  roll_step "the capsules web UI on every node"; roll_web_ui || die "roll: a node's capsules web UI is not ready"
+}
+# roll_web_ui: each node's host reports the capsules plugin's web UI ready and serves its Evidence page (loop#652).
+roll_web_ui() {
+  local n body rc=0
+  for n in "${NODES[@]}"; do
+    body=$(curl -fsS --max-time 30 "$(console "$n")/api/plugins") || { echo "lab.sh: $n: /api/plugins does not answer" >&2; rc=1; continue; }
+    printf '%s' "$body" | python3 -B -c '
+import json, sys
+def find(v):
+    if isinstance(v, dict):
+        if v.get("name") == "capsules" and isinstance(v.get("web_ui"), dict):
+            return v["web_ui"]
+        v = list(v.values())
+    if isinstance(v, list):
+        for c in v:
+            r = find(c)
+            if r is not None:
+                return r
+w = find(json.load(sys.stdin))
+if not (w and w.get("state") == "ready" and w.get("available") is not False):
+    sys.exit("lab.sh: %s: the capsules web UI is not ready: %s" % (sys.argv[1], json.dumps(w)))' "$n" || rc=1
+    curl -fsS --max-time 30 -o /dev/null "$(console "$n")/plugins/capsules/evidence" || { echo "lab.sh: $n: /plugins/capsules/evidence does not answer 200" >&2; rc=1; }
+  done
+  return "$rc"
 }
 # The EXIT trap, armed before the first change: any exit with the roll not done rolls every node back.
 roll_exit() {
@@ -2223,8 +2375,8 @@ roll_exit() {
       # Fail closed: when the second host's restore did not report success (a failure, or a connection lost before its answer), none of
       # its paying nodes is started, since one of them may sit on a restored snapshot its newer plugin had moved past.
       if ! held=$(rcmd roll-restore "$(basename "$ROLL_KIT")"); then
-        echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH: its paying nodes are not started" >&2; bad=1
-        for n in "${ROLL_PAY[@]+"${ROLL_PAY[@]}"}"; do ! is_remote "$n" || PAY_HELD+=("$n"); done
+        echo "lab.sh: ROLLBACK: cannot restore all of ${REMOTE[*]}'s files on $REMOTE_SSH: its nodes are not started" >&2; bad=1
+        for n in "${REMOTE[@]}"; do PAY_HELD+=("$n"); done
       fi
       printf '%s\n' "$held" | grep -v '^pay-hold: ' || true
       for n in $(printf '%s\n' "$held" | sed -n 's/^pay-hold: //p'); do PAY_HELD+=("$n"); done
@@ -2289,7 +2441,8 @@ cmd_roll() {
     [ "${#REMOTE[@]}" = 0 ] || rcmd stop
     echo "  (the witness, the relay and the tunnel are not touched)"
     has_row pay-lightning && echo "  each stopped paying node (${PAYS[*]-}): keep its pay-lightning install and ledger in the kit, then mesh-llm plugins install --archive $D/pay-lightning.tar.gz (not when it already runs that binary)"
-    for n in "${MINE[@]}"; do echo "  rewrite $LAB_DIR/run/$n.sh and $(home_of "$n")/config.toml: build paths only"; done
+    for n in "${MINE[@]}"; do echo "  $n (stopped): keep its installed capsules package in the kit, then mesh-llm plugins install --name capsules --archive $D/capsules-*.tar.gz (not when that package is already installed)"; done
+    for n in "${MINE[@]}"; do echo "  rewrite $LAB_DIR/run/$n.sh and $(home_of "$n")/config.toml: build paths only (the capsules command is the node's installed copy, $(cap_cmd "$n"))"; done
     [ "${#REMOTE[@]}" = 0 ] || rcmd roll-apply "$kitid" "$D"
     for n in "${NODES[@]}"; do
       if is_remote "$n"; then rcmd node-launch "$n"; else launch_saved "$n"; fi
@@ -2307,6 +2460,7 @@ cmd_roll() {
   [ -f "$D/.asg-lab-rebuild" ] || die "roll: $D has no marker: it is not a staged build (lab.sh stage)"
   [ "$(stage_marker "$D")" = "$(cat "$D/.asg-lab-rebuild")" ] || die "roll: $D does not match its marker"
   [ -x "$D/mesh-llm" ] && [ -x "$D/capsules" ] && [ -d "$D/native-runtimes" ] || die "roll: $D lacks mesh-llm, capsules or native-runtimes"
+  cap_archive "$D" > /dev/null || die "roll: $D holds no usable capsules package: stage it again"
   mesh_sha=$(tr -d '[:space:]' < "$D/mesh-llm.commit" 2> /dev/null) cap_sha=$(tr -d '[:space:]' < "$D/capsules.commit" 2> /dev/null)
   is_sha "$mesh_sha" && is_sha "$cap_sha" || die "roll: $D has no mesh-llm.commit and capsules.commit stamps"
   # The lab as it runs now, before this roll points anything at D: the pre-roll `running` below and the rollback's proof read these.
@@ -2363,6 +2517,8 @@ cmd_roll() {
   [ "${#REMOTE[@]}" = 0 ] || rcmd stop || die "roll: cannot stop ${REMOTE[*]} on $REMOTE_SSH"
   roll_step "install the staged pay-lightning on this host's paying nodes"
   roll_pay_install "$ROLL_KIT" "$D" || die "roll: cannot install the staged pay-lightning"
+  roll_step "install the staged capsules package on this host's nodes"
+  roll_cap_install "$ROLL_KIT" "$D" || die "roll: cannot install the staged capsules package"
   roll_step "point the nodes at $D"
   roll_apply_files "$D" || die "roll: cannot rewrite the nodes' launchers and configs"
   [ "${#REMOTE[@]}" = 0 ] || rcmd roll-apply "$kitid" "$D" || die "roll: cannot point ${REMOTE[*]} at $D"

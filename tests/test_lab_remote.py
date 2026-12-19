@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -33,6 +34,8 @@ if not os.environ.get("LOOP_TEST_TMUX_TMPDIR"):
 os.environ.pop("TMUX", None)
 os.environ.pop("TMUX_PANE", None)
 os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
+sys.path.insert(0, str(ROOT / "tests"))
+from test_lab_bringup import PLUGIN_STUB, make_capsules_archive  # noqa: E402
 WRAPPER = ROOT / "lab" / "remote" / "loop-lab-remote"
 TRUE = shutil.which("true")
 
@@ -178,8 +181,12 @@ class RollVerbsTest(RemoteBase):
         for name in ("mesh-llm", "capsules"):
             shutil.copy(TRUE, d / name)
             (d / name).write_bytes((d / name).read_bytes() + tail.encode())
+        # `mesh-llm plugins install` for the capsules archive (loop#652): a stand-in that unpacks it into the node's HOME.
+        (d / "mesh-llm").write_text("#!/bin/sh\n" + PLUGIN_STUB + "exit 0\n" + tail)
+        (d / "mesh-llm").chmod(0o755)
         (d / "native-runtimes").mkdir(exist_ok=True)
-        lines = [f"{hashlib.sha256((d / p).read_bytes()).hexdigest()}  {p}" for p in ("./capsules", "./mesh-llm")]
+        arc = make_capsules_archive(d)
+        lines = [f"{hashlib.sha256((d / p).read_bytes()).hexdigest()}  {p}" for p in sorted(("./capsules", "./mesh-llm", f"./{arc.name}"))]
         (d / ".asg-lab-rebuild").write_text("\n".join(lines) + "\n")
         return d, hashlib.sha256((d / ".asg-lab-rebuild").read_bytes()).hexdigest()
 
@@ -207,7 +214,7 @@ class RollVerbsTest(RemoteBase):
         for n in ("lab-2", "lab-4"):
             self.assertIn(f"{self.d}/mesh-llm serve", (self.rlab / "run" / f"{n}.sh").read_text())
             self.assertIn(f"MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR={self.d}/native-runtimes", (self.rlab / "run" / f"{n}.sh").read_text())
-            self.assertIn(f'command = "{self.d}/capsules"', (self.rlab / "nodes" / n / "config.toml").read_text())
+            self.assertIn(f'command = "{self.rlab}/nodes/{n}/.mesh-llm/plugins/installed/capsules/capsules"', (self.rlab / "nodes" / n / "config.toml").read_text())
         env = self.env_file.read_text()
         self.assertIn(f"MESH_LLM_BIN={self.d}/mesh-llm", env)
         self.assertIn(f"CAPSULES_BIN={self.d}/capsules", env)
