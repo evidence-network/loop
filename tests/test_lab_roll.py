@@ -740,6 +740,30 @@ class RollTest(LabRoot):
         self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
         self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])
 
+    def test_a_second_host_whose_restore_fails_keeps_every_remote_node_stopped_and_the_local_nodes_come_back(self):
+        # lab-2 stands for the second host's node: a stub `ssh` answers every verb (put-src ... roll-apply, stop, running) with success and
+        # logs it, except roll-restore, which fails with no output (a lost connection). The tunnel check passes, so lab-2's ports are the
+        # ones its process already serves here (the reporter lab-3 cannot be remote, so the proof fails on it).
+        log = self.tmp / "ssh.log"
+        ssh = self.tmp / "bin" / "ssh"
+        ssh.write_text("#!/bin/sh\n"
+                       'for a in "$@"; do last=$a; done\n'
+                       'case " $* " in *" -O "*) exit 0 ;; esac\n'
+                       '[ "$1" = -n ] || cat > /dev/null\n'
+                       'echo "$last" >> "$SSH_LOG"\n'
+                       'case "$last" in roll-restore*) exit 1 ;; esac\n'
+                       "exit 0\n")
+        ssh.chmod(0o755)
+        self.behave("lab-3: ui-404")  # fails the proof after the apply: the roll rolls back
+        r = self.roll(LAB_REMOTE_NODES="lab-2", LAB_REMOTE_SSH="second-host", SSH_LOG=str(log))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("ROLLBACK: cannot restore all of lab-2's files on second-host: its nodes are not started", r.stderr)
+        verbs = [line.split()[0] for line in log.read_text().splitlines()]
+        self.assertIn("roll-restore", verbs)
+        self.assertNotIn("node-launch", verbs[verbs.index("roll-restore"):])  # the held remote node is never started again by the rollback
+        self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])  # the local nodes are back on the old build
+        self.assertEqual(self.exe_sha("lab-3"), self.before["sha"]["lab-3"])
+
     def test_a_staged_dir_without_exactly_one_matching_capsules_package_is_refused_before_anything_stops(self):
         archive, = self.new.glob("capsules-*.tar.gz")
         for label, setup in (("none", lambda: archive.unlink()),
