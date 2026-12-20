@@ -825,7 +825,88 @@ class Rows(unittest.TestCase):
         b = self.with_witness_row("all-pass", result="pass", label="witnessed")
         b["rows"].append(dict(b["rows"][-1]))
         _, f = self.run_blocks(b)
-        self.assertIn("at most the witnessed-card row after them", f["detail"])
+        self.assertIn("at most the witnessed-card row, then the two verdict rows", f["detail"])
+
+    @staticmethod
+    def with_verdict_rows(name, witness=("fail", "unwitnessed"), verdicts=("not_read", "not_read"), **extra):
+        """A #116 case with the rows capsules-plugin 87410fb4 (#289, in the 2026-12-17 run's build) seals after the five:
+        the witnessed-card row, then verdicts_corroborated and verdicts_contradicted, shaped like the five."""
+        b = case(name)
+        eff = {"effect": "none"} if "effect" in b["rows"][0] else {}
+        w = {"row": "witnessed_card", "result": witness[0], **eff}
+        if witness[0] != "not_read":
+            w["label"] = witness[1]
+        b["rows"] += [w, {"row": "verdicts_corroborated", "result": verdicts[0], **eff, **extra},
+                      {"row": "verdicts_contradicted", "result": verdicts[1], **eff}]
+        return b
+
+    def test_the_two_verdict_rows_are_accepted_and_checked(self):
+        # The 2026-12-17, 12-18 and 12-20 live decisions: eight rows, a cited card, the witnessed-card row failing
+        # `unwitnessed`, both verdict rows not_read (findings/*/04-admit failed on exactly these).
+        observed = self.with_verdict_rows("all-pass")
+        self.assertEqual([x["row"] for x in observed["rows"]][5:],
+                         ["witnessed_card", "verdicts_corroborated", "verdicts_contradicted"])
+        # Backward compatibility: the five rows, and the six of v0.1.24, still pass.
+        for b in (case("all-pass"), self.with_witness_row("all-pass", result="pass", label="witnessed")):
+            self.assertEqual(self.run_blocks(b)[1]["result"], "PASS")
+        cases = (observed,
+                 self.with_verdict_rows("all-pass", ("pass", "witnessed"), ("pass", "fail")),
+                 self.with_verdict_rows("all-pass", ("pass", "witnessed"), ("fail", "pass")),
+                 self.with_verdict_rows("no-card-yet", ("not_read", ""), ("not_read", "not_read")))
+        for b in cases:
+            with self.subTest(rows=[(x["row"], x["result"]) for x in b["rows"][5:]]):
+                out, f = self.run_blocks(b)
+                self.assertEqual(f["result"], "PASS", f["detail"])
+                checks = {c["row"]: c for c in list(load(out / "lab-a" / "rows.json").values())[0]}
+                cited = "commitment" in b["reads"][1]
+                for name in ("verdicts_corroborated", "verdicts_contradicted"):
+                    self.assertIn(name, checks)  # both rows are in the proof, not skipped
+                    self.assertEqual(checks[name]["check"], "NOT_CHECKED" if cited else "PASS")
+        # The rows decide nothing: a failing verdict row leaves the verdict (GO) and the finding unchanged.
+        self.assertEqual(self.run_blocks(self.with_verdict_rows("all-pass", ("pass", "witnessed"), ("fail", "fail")))[1]["result"],
+                         "PASS")
+
+    def test_verdict_rows_the_plugin_cannot_seal_fail(self):
+        def drop(b, i):
+            b["rows"].pop(i)
+            return b
+
+        def swap(b):
+            b["rows"][6], b["rows"][7] = b["rows"][7], b["rows"][6]
+            return b
+
+        def edit(b, i, **kw):
+            b["rows"][i].update(kw)
+            return b
+
+        cases = (
+            # Seven rows: one verdict row alone; and the verdict rows without the witnessed-card row before them.
+            (drop(self.with_verdict_rows("all-pass"), 7), "then the two verdict rows"),
+            (drop(self.with_verdict_rows("all-pass"), 5), "then the two verdict rows"),
+            # A ninth row, and the verdict rows in the wrong order.
+            (self.with_verdict_rows("all-pass") | {"rows": self.with_verdict_rows("all-pass")["rows"]
+                                                   + [{"row": "verdicts_contradicted", "result": "pass", "effect": "none"}]},
+             "then the two verdict rows"),
+            (swap(self.with_verdict_rows("all-pass")), "not the verdict row verdicts_corroborated"),
+            # Malformed: a count, a label, an unknown result, a wrong name, an effect other than none, a non-object.
+            (edit(self.with_verdict_rows("all-pass"), 6, count=1), "not the verdict row verdicts_corroborated"),
+            (edit(self.with_verdict_rows("all-pass"), 7, label="x"), "not the verdict row verdicts_contradicted"),
+            (edit(self.with_verdict_rows("all-pass"), 6, result="maybe"), "not the verdict row verdicts_corroborated"),
+            (edit(self.with_verdict_rows("all-pass"), 7, row="verdicts_other"), "not the verdict row verdicts_contradicted"),
+            (edit(self.with_verdict_rows("all-pass"), 6, effect="block"), "effect 'block'"),
+            (self.with_verdict_rows("all-pass") | {"rows": self.with_verdict_rows("all-pass")["rows"][:7] + [None]},
+             "not the verdict row verdicts_contradicted"),
+            # With no card cited both rows are not_read; anything else is a value the rules cannot give.
+            (self.with_verdict_rows("no-card-yet", ("not_read", ""), ("pass", "not_read")),
+             "row verdicts_corroborated is pass"),
+            (self.with_verdict_rows("no-card-yet", ("not_read", ""), ("not_read", "fail")),
+             "row verdicts_contradicted is fail"),
+        )
+        for b, why in cases:
+            with self.subTest(why=why, rows=[x if not isinstance(x, dict) else (x["row"], x.get("result")) for x in b["rows"][5:]]):
+                _, f = self.run_blocks(b)
+                self.assertEqual(f["result"], "FAIL", f["detail"])
+                self.assertIn(why, f["detail"])
 
     def test_a_bad_second_read_fails(self):
         for card in ({"kind": "history_card", "state": "read"}, {"kind": "operator_policy", "state": "not_read"},
