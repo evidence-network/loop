@@ -98,9 +98,9 @@ dir, `start` and the roll install it into each stopped node (`mesh-llm plugins i
 has the same executable, bundle files and an enabled registration that reports the web UI valid is left alone), and each node's `config.toml` names the
 installed copy, `$LAB_DIR/nodes/<node>/.mesh-llm/plugins/installed/capsules/capsules`, as its `command`. mesh-llm keeps a plugin's installed metadata, the only
 source of its web UI asset root, only for an entry whose command is the installed executable; with the staged dir's path as the command the host reports the
-capsules web UI `invalid` and `/plugins/capsules/evidence` answers 404. The roll keeps each node's old capsules install and registration in the kit beside the pay-lightning one
+capsules web UI `invalid` and the Evidence page cannot render. The roll keeps each node's old capsules install and registration in the kit beside the pay-lightning one
 (`cap.<node>/`), refuses a staged dir without exactly one such archive whose executable is the staged `capsules`, requires every node's `/api/plugins` to show the
-capsules web UI `ready` and its Evidence page to answer 200 before the repoint, and rolls everything back otherwise. A node whose capsules install cannot be restored is held like a pay-lightning one.
+capsules web UI `ready` and its bundle entry script (`/api/plugins/capsules/web-ui/assets/register-mesh-plugin-ui.js`, served from the installed asset root) to answer 200 (the lab nodes run `--headless`, so their `/plugins/capsules/evidence` page route answers 404 by design: viewing the page needs a node started without it) before the repoint, and rolls everything back otherwise. A node whose capsules install cannot be restored is held like a pay-lightning one.
 
 It verifies the staged dir against its marker and `check`s it, refuses unless every node is up and each paying node's pay-lightning policy reads, and records
 the pre-roll state and a rollback kit under `$LAB_DIR/roll/<UTC time>-<dir name>/` (each node's launcher, config, build mark, `build.json`, the policy, the

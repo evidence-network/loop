@@ -7,10 +7,10 @@ means the same mesh), GET /api/plugin-keys, POST /api/plugins/pay-lightning/tool
 free_only at every start, as the real plugin does; {"command": "policy"} reads it, with a "value" sets it). API: GET /v1/models.
 A behave file line "<node>: <word>" changes one node: badtoken (lab-1 reports another token), nopolicy (a set is accepted and
 ignored), garbage (the policy read answers something with no policy in it), ui-invalid (the capsules web UI is reported invalid),
-ui-404, ui-204, ui-302 (its Evidence page answers that status: only a plain 200 passes).
+ui-404, ui-204, ui-302 (the capsules web UI entry script answers that status: only a plain 200 passes).
 GET /api/plugins lists the capsules plugin with the web_ui state the host derives from the node's own install registration
 (.mesh-llm/plugins/capsules/plugin-install.json): ready when the install says its web UI validated, invalid otherwise (loop#652);
-GET /plugins/capsules/evidence answers 200 only then.
+GET /api/plugins/capsules/web-ui/assets/register-mesh-plugin-ui.js answers 200 only then (the lab nodes are headless: their UI routes answer 404).
 """
 import hashlib
 import json
@@ -68,7 +68,7 @@ class Console(BaseHTTPRequestHandler):
             self.send(doc)
         elif self.path == "/api/plugins":
             self.send([{"name": "capsules", "web_ui": capsules_web_ui()}])
-        elif self.path == "/plugins/capsules/evidence":
+        elif self.path == "/api/plugins/capsules/web-ui/assets/register-mesh-plugin-ui.js":
             status = 200 if capsules_web_ui()["state"] == "ready" else 404
             for word, code in (("ui-404", 404), ("ui-204", 204), ("ui-302", 302)):
                 if word in behave:

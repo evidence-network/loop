@@ -2336,7 +2336,9 @@ roll_proof() {
   roll_step "lab.sh running"; (cmd_running) || die "roll: lab.sh running fails on the rolled lab"
   roll_step "the capsules web UI on every node"; roll_web_ui || die "roll: a node's capsules web UI is not ready"
 }
-# roll_web_ui: each node's host reports the capsules plugin's web UI ready and serves its Evidence page (loop#652).
+# roll_web_ui: each node's host reports the capsules plugin's web UI ready and serves its bundle entry script from the installed asset root (loop#652).
+# The lab nodes run --headless, which answers every UI route (/plugins/capsules/evidence included) 404 by design, so the proof reads the plugin asset
+# route /api/plugins/capsules/web-ui/assets/<entry_script>, which a node without a valid installed asset root cannot serve.
 roll_web_ui() {
   local n body code rc=0
   for n in "${NODES[@]}"; do
@@ -2356,8 +2358,8 @@ def find(v):
 w = find(json.load(sys.stdin))
 if not (w and w.get("state") == "ready" and w.get("available") is not False):
     sys.exit("lab.sh: %s: the capsules web UI is not ready: %s" % (sys.argv[1], json.dumps(w)))' "$n" || rc=1
-    code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$(console "$n")/plugins/capsules/evidence") || code=""
-    [ "$code" = 200 ] || { echo "lab.sh: $n: /plugins/capsules/evidence answers ${code:-nothing}, not 200" >&2; rc=1; }
+    code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$(console "$n")/api/plugins/capsules/web-ui/assets/register-mesh-plugin-ui.js") || code=""
+    [ "$code" = 200 ] || { echo "lab.sh: $n: the capsules web UI entry script answers ${code:-nothing}, not 200" >&2; rc=1; }
   done
   return "$rc"
 }
