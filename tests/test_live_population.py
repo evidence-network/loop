@@ -328,7 +328,7 @@ class JoinedLab(LiveCase):
         plugin = self.join_env.get("CAPSULECTL_PLUGIN_ROOTS")
         if plugin is not None:
             need(Path(plugin or "/nonexistent") / "capsulectl-book", "LOOP_JSONL_PLUGIN_ROOTS=<dir with a capsulectl-book built "
-                 "before evidencebook#805, e.g. evidencebook d4515d78~1: go build ./cmd/capsulectl-book in capsulectl/ (report/go/ since evidencebook#2131)>",
+                 "before evidencebook#805, e.g. evidencebook d4515d78~1: go build ./cmd/capsulectl-book in capsulectl/>",
                  optional=True)
         self.pop, self.lab_dir, self.env = self.lab()
         for name in NODE_KEYS:

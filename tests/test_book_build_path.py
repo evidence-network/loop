@@ -68,10 +68,14 @@ class SetupUsesChosenDirTest(unittest.TestCase):
         code = (ROOT / "steps" / "12-join.setup.sh").read_text()
         self.assertIn('cd "$src/repo/$mod_dir"', code)
         self.assertIn("./cmd/capsulectl-book", code)
+        self.assertIn('-o "$bin/capsulectl-book" ./cmd/capsulectl-book', code)
+        self.assertIn('-o "$bin/capsulectl" "$CORE/cmd/capsulectl"', code)
+        self.assertIn('-modfile="$src/go.mod"', code)
 
     def test_goose_builds_the_deal_plugin_from_the_chosen_directory(self):
         code = (ROOT / "steps" / "goose.setup.sh").read_text()
-        self.assertIn('cd "$MOD" && GOFLAGS=-mod=mod go build', code)
+        self.assertIn('cd "$MOD" && GOFLAGS=-mod=mod go build -modfile="$MODFILE"', code)
+        self.assertIn('-o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal', code)
 
 
 if __name__ == "__main__":
