@@ -30,7 +30,7 @@ jobs:
   live:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 345 # under the runner's 6 h limit; the host kills a run at 5.5 h (ops/live-ci/entry.sh)
     environment: live-lab
     permissions:
       contents: read # the App token, not this one, pushes the findings branch and creates the release
