@@ -75,7 +75,8 @@ not_read when it had none. A row that disagrees is a FAIL naming it. What the
 record does not give (the card itself, the snapshot, and the clear peer behind
 its salted commitment) leaves that row's value NOT_CHECKED, row by row, in
 <node>/rows.json. The witnessed-card row (v0.1.24) and the two verdict rows (capsules-plugin 87410fb4, #289)
-after the five are checked the same way: not_read with no card cited, any result with one (NOT_CHECKED). The rows decide nothing: the verdict follows from its source
+after the five are checked the same way: with no card cited all three are not_read; with one the witnessed-card
+row is pass or fail and a verdict row is any of the three results, each NOT_CHECKED. The rows decide nothing: the verdict follows from its source
 alone (allow list GO, deny list NO, an unreadable policy or target NO, the
 default the policy's), and on one node every decision about one peer under one
 policy digest has the same verdict and source.
@@ -429,7 +430,8 @@ def main_rehearsal(pop_dir, out, started, plant=None):
 # The step reads those blocks, read-only, and checks their shape and the rules the plugin decides by (the verdict
 # its source gives, the five rows, one verdict per peer under one policy digest); it evaluates no Terms Pack.
 ROWS_OPEN = ("each base-policy row's value where the sealed decision does not fix it: identity's fail or not_read "
-             "on no card, key age on a cited card, and the three local rows")
+             "on no card, key age on a cited card, the three local rows, and on a cited card the witnessed-card row's "
+             "label and the two verdict rows")
 ROWS_OPEN_WHY = ("the decision cites the history card and names the peer only by commitments salted from the node's "
                  "signing key, and the plugin keeps neither the card nor its snapshot of its own chain; the step "
                  "reads neither the key nor the host config")

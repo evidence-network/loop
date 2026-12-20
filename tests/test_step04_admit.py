@@ -866,6 +866,30 @@ class Rows(unittest.TestCase):
         self.assertEqual(self.run_blocks(self.with_verdict_rows("all-pass", ("pass", "witnessed"), ("fail", "fail")))[1]["result"],
                          "PASS")
 
+    def test_the_live_shape_with_the_verdict_rows_passes_and_is_summarised(self):
+        # The evaluator's own shape (an effect on every row, the base pack read), eight rows as the 2026-12-20
+        # decisions sealed them; the finding names the rows it could not fix, and rows.json agrees.
+        for price in (None, "not_checked", "allow", "deny"):
+            with self.subTest(price=price):
+                b = self.current(price)
+                b["rows"] += [{"row": "witnessed_card", "result": "fail", "label": "unwitnessed", "effect": "none"},
+                              {"row": "verdicts_corroborated", "result": "not_read", "effect": "none"},
+                              {"row": "verdicts_contradicted", "result": "not_read", "effect": "none"}]
+                out, f = self.run_blocks(b)
+                self.assertEqual(f["result"], "PASS", f["detail"])
+                checks = {c["row"]: c["check"] for c in list(load(out / "lab-a" / "rows.json").values())[0]}
+                self.assertEqual(checks["verdicts_corroborated"], "NOT_CHECKED")
+                self.assertEqual(checks["verdicts_contradicted"], "NOT_CHECKED")
+                self.assertIn("the two verdict rows", f["detail"])  # LIVE_GAPS names them beside rows.json
+        # One verdict row without the effect the others carry is the plugin's shape broken.
+        b = self.current("not_checked")
+        b["rows"] += [{"row": "witnessed_card", "result": "fail", "label": "unwitnessed", "effect": "none"},
+                      {"row": "verdicts_corroborated", "result": "not_read"},
+                      {"row": "verdicts_contradicted", "result": "not_read", "effect": "none"}]
+        _, f = self.run_blocks(b)
+        self.assertEqual(f["result"], "FAIL")
+        self.assertIn("some rows carry the evaluator's effect and some do not", f["detail"])
+
     def test_verdict_rows_the_plugin_cannot_seal_fail(self):
         def drop(b, i):
             b["rows"].pop(i)
