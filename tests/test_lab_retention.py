@@ -128,6 +128,22 @@ class PruneTest(unittest.TestCase):
             self.assertRegex(r.stdout, rf"prune-stage: removed {d} \d+ MiB")
         self.assertRegex(r.stdout, r"prune-stage: removed \d+ MiB under ")
 
+    def test_a_node_whose_capsules_runs_from_its_installed_copy_names_its_previous_build_by_the_mesh_llm_line(self):
+        # loop#652: after the install, line 3 of old.paths is the node's installed plugin, outside the stage: it is recognised, not a reason to keep all.
+        for n in tlr.NODES:
+            inst = self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "installed" / "capsules" / "capsules"
+            (self.kit / f"{n}.old.paths").write_text(f"{self.P}/mesh-llm\n{self.P}/native-runtimes\n{inst}\n")
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(self.P, self.C, *self.P_src)
+        self.gone(self.A, self.B, *self.A_src, *self.B_src)
+
+    def test_another_nodes_installed_copy_or_any_other_path_in_line_3_keeps_everything(self):
+        for other in (self.lab / "nodes" / "lab-9" / ".mesh-llm" / "plugins" / "installed" / "capsules" / "capsules", Path("/opt/capsules")):
+            for n in tlr.NODES:
+                (self.kit / f"{n}.old.paths").write_text(f"{self.P}/mesh-llm\n{self.P}/native-runtimes\n{other}\n")
+            self.keeps_everything(self.prune())
+
     def test_the_rollback_target_is_kept_even_when_the_daily_roll_made_a_newer_one(self):
         # The previous build is the one the kit names, whatever its age order: a build newer than it stays too.
         self.set_previous(self.B)

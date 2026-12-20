@@ -31,8 +31,8 @@ class StaleTest(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, env, clear=True))
 
     def snapshot(self):
-        """A run snapshot with every floating row of versions.lock at NEW."""
-        rows = [{"name": name, "repository": repo, "ref": ref, "branch": "main", "sha": NEW if ref == "main" else ref}
+        """A run snapshot with every floating row of versions.lock (`main` or a `prefix*` branch glob) at NEW."""
+        rows = [{"name": name, "repository": repo, "ref": ref, "branch": "main", "sha": NEW if ref == "main" or ref.endswith("*") else ref}
                 for name, (repo, ref) in finding.pins().items()]
         path = self.tmp / "deps.json"
         path.write_text(json.dumps({"schema": 1, "dependencies": rows}))

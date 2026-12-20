@@ -40,7 +40,7 @@ os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "lab"))
 import roll  # noqa: E402
-from test_lab_bringup import BUILD, LabRoot, new_tree  # noqa: E402
+from test_lab_bringup import BUILD, LabRoot, make_capsules_archive, new_tree  # noqa: E402
 
 HAS_PROC = Path("/proc/self/exe").exists()
 NODES = ("lab-1", "lab-2", "lab-3")
@@ -73,14 +73,26 @@ PLUGINS = r'''# the fake `mesh-llm plugins install --name N --version V --archiv
 verb=$1; shift
 case $verb in enable) exit 0 ;; install) ;; *) exit 2 ;; esac
 while [ $# -gt 0 ]; do case $1 in --name) name=$2; shift 2 ;; --version) ver=$2; shift 2 ;; --archive) a=$2; shift 2 ;; *) shift ;; esac; done
-case " ${PLUGINS_FAIL:-} " in *" $(basename "$HOME") "*) echo "planted install failure" >&2; exit 1 ;; esac
+fail=0
+case " ${PLUGINS_FAIL:-} " in *" $(basename "$HOME") "*) fail=1 ;; esac
+[ -z "${PLUGINS_FAIL_PLUGIN:-}" ] || [ "$PLUGINS_FAIL_PLUGIN" = "$name" ] || fail=0
+if [ $fail = 1 ]; then
+  [ -z "${PLUGINS_PARTIAL:-}" ] || rm -rf "$HOME/.mesh-llm/plugins/installed/$name"  # a half-done install: the old package already gone
+  echo "planted install failure" >&2; exit 1
+fi
 t=$(mktemp -d) && tar -xzf "$a" -C "$t" || exit 1
 rm -rf "$HOME/.mesh-llm/plugins/installed/$name" && mkdir -p "$HOME/.mesh-llm/plugins/installed" "$HOME/.mesh-llm/plugins/$name" || exit 1
 mv "$t/$name" "$HOME/.mesh-llm/plugins/installed/$name" && rm -rf "$t"
 inst="$HOME/.mesh-llm/plugins/installed/$name"
-python3 -c 'import json, sys
+python3 -c 'import json, sys, os
 n, v, path, out = sys.argv[1:]
-json.dump({"name": n, "installed_version": v, "install_path": path, "enabled": True, "manifest": json.load(open(path + "/plugin-manifest.json"))}, open(out, "w"))' \
+m = json.load(open(path + "/plugin-manifest.json"))
+w = m.get("web_ui")
+if isinstance(w, dict):  # what the host adds at install (archive.rs validate_web_ui_assets)
+    ok = os.path.isdir(path + "/bundle")
+    w["asset_root"] = "bundle" if ok else None
+    w["validation"] = {"status": "valid" if ok else "invalid"}
+json.dump({"name": n, "installed_version": v, "install_path": path, "enabled": True, "manifest": m}, open(out, "w"))' \
   "$name" "$ver" "$inst" "$HOME/.mesh-llm/plugins/$name/plugin-install.json"
 '''
 
@@ -95,6 +107,8 @@ case "${REPOINT_MODE:-ok}" in
   replace-old) printf x >> "$REPOINT_BREAK"; echo "refused"; exit 3 ;;
   break-kit) rm -f $REPOINT_BREAK/lab-2.sh; echo "refused"; exit 3 ;;
   break-paykit) rm -rf $REPOINT_BREAK/pay.lab-2/installed; echo "refused"; exit 3 ;;
+  break-capkit) rm -rf $REPOINT_BREAK/cap.lab-2/installed; echo "refused"; exit 3 ;;
+  break-capsaved) rm -f $REPOINT_BREAK/cap.lab-2/saved; echo "refused"; exit 3 ;;
 esac
 '''
 
@@ -155,6 +169,14 @@ class RollUnitTest(unittest.TestCase):
         self.assertEqual(launcher.read_text().replace("/s/ml-1/mesh-llm", "/old\\ dir/mesh-llm").replace("/s/ml-1/native-runtimes", "/old\\ dir/native-runtimes"), before_l)
         self.assertEqual(config.read_text().replace("/s/ml-1/capsules", "/old dir/capsules"), before_c)
         self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
+
+    def test_apply_keeps_a_node_on_its_installed_capsules_command(self):
+        # loop#652: the caller names the installed copy as the command; the staged dir's capsules never enters the config.
+        launcher, config = self.files()
+        inst = "/l/nodes/lab-1/.mesh-llm/plugins/installed/capsules/capsules"
+        roll.apply(str(launcher), str(config), "/s/ml-1/mesh-llm", "/s/ml-1/native-runtimes", inst)
+        self.assertEqual(roll.paths(launcher, config)[2], inst)
+        self.assertNotIn("/s/ml-1/capsules", config.read_text())
 
     def test_apply_adds_the_runtime_a_launcher_lacked_and_refuses_an_unsafe_path(self):
         launcher, config = self.files()
@@ -222,6 +244,7 @@ class RollTest(LabRoot):
         (d / "native-runtimes" / "libfake.so").write_text("x")
         (d / "mesh-llm.commit").write_text(self.mesh[1] + "\n")
         (d / "capsules.commit").write_text(self.cap[0] + "\n")
+        make_capsules_archive(d)
         self.mark(d)
         return d
 
@@ -333,7 +356,8 @@ class RollTest(LabRoot):
         self.assertEqual((s["token"], s["keys"]), (self.before["token"], self.before["keys"]))  # no new mesh, token or key
         self.assertNotIn("--join-file", (self.lab / "run" / "lab-1.sh").read_text())
         for n in NODES:
-            self.assertIn(f'command = "{self.new}/capsules"', (self.lab / "nodes" / n / "config.toml").read_text())
+            self.assertIn(f'command = "{self.lab}/nodes/{n}/.mesh-llm/plugins/installed/capsules/capsules"', (self.lab / "nodes" / n / "config.toml").read_text())
+            self.assertEqual(sha(self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "installed" / "capsules" / "capsules"), sha(self.new / "capsules"))
         self.assertIn("rolled onto", r.stdout)
         self.assertEqual(self.repoint_log.read_text().split("\n").count("repoint labenv-test.sh"), 1)
         kit, = (self.lab / "roll").iterdir()
@@ -435,10 +459,12 @@ class RollTest(LabRoot):
         self.assertIn("ROLL ROLLBACK INCOMPLETE: a person must look", r.stderr)
         self.assertIsNone(self.witness.poll())
 
-    def test_a_rollback_whose_old_capsules_plugin_is_gone_is_not_called_a_success(self):
+    def test_the_old_staged_capsules_is_not_what_the_rolled_back_nodes_run(self):
+        # loop#652: a node runs its installed copy, so losing the old staged binary mid-roll does not touch the rollback.
         r = self.roll(REPOINT_MODE="break-old", REPOINT_BREAK=str(self.old / "capsules"))
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("not every node runs its recorded build", r.stderr)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("rolled back", r.stderr)
+        self.assertEqual({n: self.exe_sha(n) for n in NODES}, self.before["sha"])
 
     def test_a_replaced_old_binary_is_not_certified_as_the_recorded_build(self):
         r = self.roll(REPOINT_MODE="replace-old", REPOINT_BREAK=str(self.old / "mesh-llm"))
@@ -605,6 +631,155 @@ class RollTest(LabRoot):
             ["kill", "-0", (self.lab / "run" / "lab-2.pid").read_text().strip()]).returncode == 0)
         s1 = self.exe_sha("lab-1")
         self.assertEqual(s1, self.before["sha"]["lab-1"])
+
+
+    # --- the capsules plugin install (loop#652) ---
+    def cap_file(self, n, f="capsules"):
+        return self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "installed" / "capsules" / f
+
+    def registered(self, n):
+        return json.loads((self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "capsules" / "plugin-install.json").read_text())
+
+    def api_plugins(self, n):
+        return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.console(n)}/api/plugins", timeout=10).read())
+
+    def test_start_installs_capsules_per_node_and_the_web_ui_is_ready(self):
+        for n in NODES:
+            self.assertEqual(sha(self.cap_file(n)), sha(self.old / "capsules"))
+            self.assertEqual(self.api_plugins(n)[0]["web_ui"]["state"], "ready")
+            self.assertEqual(self.registered(n)["manifest"]["web_ui"]["validation"]["status"], "valid")
+            self.assertIn(f'command = "{self.cap_file(n)}"', (self.lab / "nodes" / n / "config.toml").read_text())
+        r = self.run_lab("start")  # a second start: every node already runs
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_roll_keeps_the_old_install_in_the_kit_and_installs_the_staged_package(self):
+        r = self.roll()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kit, = (self.lab / "roll").iterdir()
+        for n in NODES:
+            self.assertEqual(sha(self.cap_file(n)), sha(self.new / "capsules"))
+            self.assertEqual(sha(kit / f"cap.{n}" / "installed" / "capsules"), sha(self.old / "capsules"))
+            self.assertTrue((kit / f"cap.{n}" / "saved").exists())
+            self.assertEqual(self.api_plugins(n)[0]["web_ui"]["state"], "ready")
+
+    def test_a_node_that_already_has_the_staged_package_is_not_reinstalled_but_drift_is_repaired(self):
+        self.assertEqual(self.roll().returncode, 0)
+        now = {"MESH_LLM_BIN": str(self.new / "mesh-llm"), "CAPSULES_BIN": str(self.new / "capsules"), "MESH_LLM_RUNTIME": str(self.new / "native-runtimes")}
+        r = self.roll(**now)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for n in NODES:
+            self.assertIn(f"roll: {n} already has the staged capsules package: not reinstalled", r.stdout)
+        # Same executable bytes, but a changed bundle file, a disabled registration or a registered manifest that drifted: each is reinstalled.
+        reg = self.lab / "nodes" / "lab-1" / ".mesh-llm" / "plugins" / "capsules" / "plugin-install.json"
+        drifts = (lambda: self.cap_file("lab-1", "bundle/register-mesh-plugin-ui.js").write_text("tampered"),
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "enabled": False})),
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "pages": ["other"]}})),
+                  # An asset root the registration lost (the host rejects it).
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "web_ui": {k: v for k, v in self.registered("lab-1")["manifest"]["web_ui"].items() if k != "asset_root"}}})),
+                  # An asset root that exists but is not the bundle root the package declares.
+                  lambda: reg.write_text(json.dumps({**self.registered("lab-1"), "manifest": {**self.registered("lab-1")["manifest"], "web_ui": {**self.registered("lab-1")["manifest"]["web_ui"], "asset_root": "."}}})))
+        for drift in drifts:
+            drift()
+            r = self.roll(**now)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("roll: lab-1: capsules installed", r.stdout)
+            self.assertIn("roll: lab-2 already has the staged capsules package", r.stdout)
+            self.assertEqual(self.api_plugins("lab-1")[0]["web_ui"]["state"], "ready")
+
+    def test_a_web_ui_that_is_not_ready_or_a_page_that_does_not_answer_rolls_back(self):
+        for word in ("ui-invalid", "ui-404", "ui-204", "ui-302"):
+            self.behave(f"lab-2: {word}")
+            r = self.roll()
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("roll: a node's capsules web UI is not ready", r.stderr)
+            self.assertIn("rolled back", r.stderr)
+            self.assert_old_build_with_old_policy(r)
+            for n in NODES:
+                self.assertEqual(sha(self.cap_file(n)), sha(self.old / "capsules"))
+
+    def test_a_capsules_install_that_fails_half_way_puts_the_old_install_back_on_every_node(self):
+        r = self.roll(PLUGINS_FAIL="lab-3", PLUGINS_FAIL_PLUGIN="capsules", PLUGINS_PARTIAL="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("cannot install the capsules plugin for lab-3", r.stderr)
+        self.assert_old_build_with_old_policy(r)
+        for n in NODES:
+            self.assertEqual(sha(self.cap_file(n)), sha(self.old / "capsules"))
+            self.assertEqual(self.registered(n)["installed_version"], "0.1.5")
+
+    def test_a_node_without_an_install_rolls_back_to_none_and_to_its_old_staged_command(self):
+        # A lab started before loop#652: the plugin runs from the old staged dir and nothing is installed.
+        for n in NODES:
+            shutil.rmtree(self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "installed" / "capsules")
+            shutil.rmtree(self.lab / "nodes" / n / ".mesh-llm" / "plugins" / "capsules")
+            cfg = self.lab / "nodes" / n / "config.toml"
+            cfg.write_text(cfg.read_text().replace(f'command = "{self.cap_file(n)}"', f'command = "{self.old}/capsules"'))
+        r = self.roll(PLUGINS_FAIL="lab-3", PLUGINS_FAIL_PLUGIN="capsules")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        for n in NODES:
+            self.assertFalse(self.cap_file(n).parent.exists())
+            self.assertIn(f'command = "{self.old}/capsules"', (self.lab / "nodes" / n / "config.toml").read_text())
+        r = self.roll()  # the first successful roll installs and points at the installed copy
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for n in NODES:
+            self.assertIn(f'command = "{self.cap_file(n)}"', (self.lab / "nodes" / n / "config.toml").read_text())
+
+    def test_a_node_whose_capsules_install_cannot_be_restored_is_held_and_not_started(self):
+        r = self.roll(REPOINT_MODE="break-capkit", REPOINT_BREAK=str(self.lab / "roll" / "*"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("cannot restore lab-2's capsules install", r.stderr)
+        self.assertIn("lab-2 is not started", r.stderr)
+        self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
+        self.assertFalse((self.lab / "run" / "lab-2.pid").exists() and subprocess.run(
+            ["kill", "-0", (self.lab / "run" / "lab-2.pid").read_text().strip()]).returncode == 0)
+        self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])
+
+    def test_a_node_whose_capsules_snapshot_is_lost_after_the_install_began_is_held_and_not_started(self):
+        r = self.roll(REPOINT_MODE="break-capsaved", REPOINT_BREAK=str(self.lab / "roll" / "*"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("lab-2's capsules install began but its snapshot", r.stderr)
+        self.assertIn("pay-hold: lab-2", r.stdout.splitlines())
+        self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])
+
+    def test_a_second_host_whose_restore_fails_keeps_every_remote_node_stopped_and_the_local_nodes_come_back(self):
+        # lab-2 stands for the second host's node: a stub `ssh` answers every verb (put-src ... roll-apply, stop, running) with success and
+        # logs it, except roll-restore, which fails with no output (a lost connection). The tunnel check passes, so lab-2's ports are the
+        # ones its process already serves here (the reporter lab-3 cannot be remote, so the proof fails on it).
+        log = self.tmp / "ssh.log"
+        ssh = self.tmp / "bin" / "ssh"
+        ssh.write_text("#!/bin/sh\n"
+                       'for a in "$@"; do last=$a; done\n'
+                       'case " $* " in *" -O "*) exit 0 ;; esac\n'
+                       '[ "$1" = -n ] || cat > /dev/null\n'
+                       'echo "$last" >> "$SSH_LOG"\n'
+                       'case "$last" in roll-restore*) exit 1 ;; esac\n'
+                       "exit 0\n")
+        ssh.chmod(0o755)
+        self.behave("lab-3: ui-404")  # fails the proof after the apply: the roll rolls back
+        r = self.roll(LAB_REMOTE_NODES="lab-2", LAB_REMOTE_SSH="second-host", SSH_LOG=str(log),
+                      LAB_PAYMENTS="lab-1 lab-3")  # lab-2 is NOT a paying node: it is held because it is remote, not because it pays
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("ROLLBACK: cannot restore all of lab-2's files on second-host: its nodes are not started", r.stderr)
+        verbs = [line.split()[0] for line in log.read_text().splitlines()]
+        self.assertIn("roll-restore", verbs)
+        self.assertNotIn("node-launch", verbs[verbs.index("roll-restore"):])  # the held remote node is never started again by the rollback
+        self.assertEqual(self.exe_sha("lab-1"), self.before["sha"]["lab-1"])  # the local nodes are back on the old build
+        self.assertEqual(self.exe_sha("lab-3"), self.before["sha"]["lab-3"])
+
+    def test_a_staged_dir_without_exactly_one_matching_capsules_package_is_refused_before_anything_stops(self):
+        archive, = self.new.glob("capsules-*.tar.gz")
+        for label, setup in (("none", lambda: archive.unlink()),
+                             ("two", lambda: shutil.copy(archive, self.new / "capsules-9.9.9-x86_64-unknown-linux-gnu.tar.gz")),
+                             ("another binary", lambda: make_capsules_archive(self.new, version="0.1.6", bundle=b"x") and (self.new / "capsules").write_bytes(b"other"))):
+            with self.subTest(label):
+                shutil.rmtree(self.new)
+                self.new = self.stage_dir(self.new.name, b"new")
+                archive, = self.new.glob("capsules-*.tar.gz")
+                setup()
+                self.mark(self.new)
+                r = self.roll()
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("capsules", r.stderr)
+                self.assert_old_build_with_old_policy(r)
 
 
 if __name__ == "__main__":

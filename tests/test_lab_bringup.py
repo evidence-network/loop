@@ -74,6 +74,34 @@ def git(tree, *args):
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
+PLUGIN_STUB = r'''if [ "$1" = plugins ]; then  # `mesh-llm plugins install --archive A` as far as lab.sh reads it back (loop#652)
+  if [ "$2" = install ]; then
+    while [ $# -gt 0 ]; do [ "$1" = --archive ] && a=$2; shift; done
+    d=$HOME/.mesh-llm/plugins/installed; mkdir -p "$d" "$HOME/.mesh-llm/plugins/capsules" && tar -xzf "$a" -C "$d" \
+      && echo '{}' > "$HOME/.mesh-llm/plugins/capsules/plugin-install.json" || exit 1
+  fi
+  exit 0
+fi
+'''
+
+
+def make_capsules_archive(d, version="0.1.5", bundle=b"console.log('evidence page')\n", manifest=None):
+    """The package scripts/package.sh leaves in a staged dir: capsules-<version>-x86_64-unknown-linux-gnu.tar.gz holding capsules/{capsules,
+    plugin.toml, plugin-manifest.json, bundle/register-mesh-plugin-ui.js}, the executable being the staged d/capsules byte for byte."""
+    d = Path(d)
+    for old in d.glob("capsules-*.tar.gz"):
+        old.unlink()
+    manifest = manifest if manifest is not None else {"name": "capsules", "web_ui": {"bundles": [{"id": "evidence", "root_path": "bundle"}], "pages": [{"id": "evidence", "route": "evidence"}]}}
+    out = d / f"capsules-{version}-x86_64-unknown-linux-gnu.tar.gz"
+    with tarfile.open(out, "w:gz") as tf:
+        for name, data in (("capsules", (d / "capsules").read_bytes()), ("plugin.toml", f'name = "capsules"\nversion = "{version}"\n'.encode()),
+                           ("plugin-manifest.json", json.dumps(manifest).encode()), ("bundle/register-mesh-plugin-ui.js", bundle)):
+            ti = tarfile.TarInfo(f"capsules/{name}")
+            ti.size, ti.mode = len(data), 0o755 if name == "capsules" else 0o644
+            tf.addfile(ti, io.BytesIO(data))
+    return out
+
+
 def new_tree(path, commits=1):
     """A git tree with `commits` empty commits; returns their SHAs, oldest first."""
     path.mkdir(parents=True)
@@ -129,6 +157,15 @@ class DryRunTest(unittest.TestCase):
             self.assertIn(f"merge-base --is-ancestor {pins[name]} HEAD", self.out)
         self.assertIn("git -C /src/capsules rev-parse HEAD", self.out)
         self.assertIn("sha256sum /opt/mesh-llm /opt/capsules", self.out)
+
+    def test_each_node_installs_capsules_and_runs_its_installed_copy(self):
+        # loop#652: a bare `command = <stage dir>/capsules` leaves mesh-llm no installed metadata, so the plugin's web UI is invalid.
+        for name in ("lab-1", "lab-2", "lab-3"):
+            inst = f"{self.lab}/nodes/{name}/.mesh-llm/plugins/installed/capsules/capsules"
+            self.assertIn(f'command = "{inst}"', self.out)
+            self.assertIn(f"mesh-llm plugins install --name capsules --archive <the one capsules-*.tar.gz beside /opt/capsules> for {name} (HOME={self.lab}/nodes/{name})", self.out)
+            self.assertLess(self.out.index(f"for {name} (HOME="), self.out.index(f"-n {name} "))  # installed before the node launches
+        self.assertNotIn('command = "/opt/capsules"', self.out)
 
     def test_each_node_gets_its_build_mark_before_its_launch(self):
         # loop#103: the mark's time must not be later than the node's first decision.
@@ -676,11 +713,12 @@ class LabRoot(unittest.TestCase):
         self.mesh = new_tree(self.tmp / "mesh-llm", 2)
         self.cap = new_tree(self.tmp / "capsules", 1)
         git(self.tmp / "capsules", "tag", "v0.1.5")
-        for name, body in (("mesh-llm", "#!/bin/sh\necho mesh-llm 0.0.0-test\n"), ("capsules", "plugin\n")):
+        for name, body in (("mesh-llm", "#!/bin/sh\n" + PLUGIN_STUB + "echo mesh-llm 0.0.0-test\n"), ("capsules", "plugin\n")):
             f = self.tmp / "bin" / name
             f.parent.mkdir(exist_ok=True)
             f.write_text(body)
             f.chmod(0o755)
+        make_capsules_archive(self.tmp / "bin")  # start installs it into each node (loop#652)
         self.env = {"LAB_DIR": str(self.lab), "MESH_LLM_SRC": str(self.tmp / "mesh-llm"),
                     "MESH_LLM_BIN": str(self.tmp / "bin/mesh-llm"), "CAPSULES_SRC": str(self.tmp / "capsules"),
                     "CAPSULES_BIN": str(self.tmp / "bin/capsules")}
@@ -1037,7 +1075,7 @@ class StartTest(LabRoot):
 
     def start(self, body, **env):
         mesh = self.tmp / "bin" / "mesh-llm"
-        mesh.write_text("#!/bin/sh\n" + body + "\n")
+        mesh.write_text("#!/bin/sh\n" + PLUGIN_STUB + body + "\n")
         mesh.chmod(0o755)
         return self.run_lab("start", LAB_MODEL=str(self.tmp / "model.gguf"), LAB_TMUX_SESSION=self.session,
                             LAB_PORT_BASE=str(20000 + os.getpid() % 20000), **env)
@@ -1741,7 +1779,7 @@ class StageReuseTest(unittest.TestCase):
             run("commit", "-q", "-m", "c")
             return run("rev-parse", "HEAD")
 
-        # mesh-llm is a fixed lock row, so no local commit can stand for it: a fake `git` answers its HEAD, and fetch_dep reuses the tree.
+        # mesh-llm floats on lab/asg-* (loop#652), so the run's snapshot names its commit: a fake `git` answers its HEAD, and fetch_dep reuses the tree.
         mesh = by["mesh-llm"]["sha"]
         mesh_tree = tmp / "stage" / "src" / f"mesh-llm-{mesh}"
         mesh_tree.mkdir(parents=True)

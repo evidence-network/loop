@@ -6,7 +6,11 @@ Console: GET /api/status (llama_ready, publication_state, lab-1's invite token =
 means the same mesh), GET /api/plugin-keys, POST /api/plugins/pay-lightning/tools/control (the buyer policy: it resets to
 free_only at every start, as the real plugin does; {"command": "policy"} reads it, with a "value" sets it). API: GET /v1/models.
 A behave file line "<node>: <word>" changes one node: badtoken (lab-1 reports another token), nopolicy (a set is accepted and
-ignored), garbage (the policy read answers something with no policy in it).
+ignored), garbage (the policy read answers something with no policy in it), ui-invalid (the capsules web UI is reported invalid),
+ui-404, ui-204, ui-302 (its Evidence page answers that status: only a plain 200 passes).
+GET /api/plugins lists the capsules plugin with the web_ui state the host derives from the node's own install registration
+(.mesh-llm/plugins/capsules/plugin-install.json): ready when the install says its web UI validated, invalid otherwise (loop#652);
+GET /plugins/capsules/evidence answers 200 only then.
 """
 import hashlib
 import json
@@ -32,6 +36,18 @@ if "badtoken" in behave:
     token = "tok-another-mesh"
 
 
+def capsules_web_ui():
+    """The state mesh-llm reports for the capsules web UI: from the installed registration, never from a bare `command =` entry."""
+    try:
+        reg = json.load(open(os.path.join(home, ".mesh-llm", "plugins", "capsules", "plugin-install.json")))
+        ok = reg["manifest"]["web_ui"]["validation"]["status"] == "valid" and "ui-invalid" not in behave
+    except (OSError, ValueError, KeyError, TypeError):
+        ok = False
+    if ok:
+        return {"state": "ready", "available": True}
+    return {"state": "invalid", "available": False, "unavailable_reason": "web UI bundle metadata is unavailable"}
+
+
 class Console(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -50,6 +66,14 @@ class Console(BaseHTTPRequestHandler):
             if name == "lab-1":
                 doc["token"] = token
             self.send(doc)
+        elif self.path == "/api/plugins":
+            self.send([{"name": "capsules", "web_ui": capsules_web_ui()}])
+        elif self.path == "/plugins/capsules/evidence":
+            status = 200 if capsules_web_ui()["state"] == "ready" else 404
+            for word, code in (("ui-404", 404), ("ui-204", 204), ("ui-302", 302)):
+                if word in behave:
+                    status = code
+            self.send({"page": "evidence"}, status)
         elif self.path == "/api/plugin-keys":
             self.send({"peers": {f"p{i}": {"capsules": "ab" * 32} for i in range(2)}})
         else:

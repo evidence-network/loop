@@ -93,10 +93,19 @@ Rolling the nodes onto the staged build is one command, the lab roll, run on the
 lab/lab.sh roll "$LAB_STAGE_DIR/ml-<mesh 12 hex>-cap<capsules 12 hex>" <live env file>   # --dry-run prints the plan and changes nothing
 ```
 
+The capsules plugin is installed per node the same way (loop#652): `stage` leaves package.sh's `capsules-<version>-x86_64-unknown-linux-gnu.tar.gz` in the staged
+dir, `start` and the roll install it into each stopped node (`mesh-llm plugins install --name capsules --archive`, then `plugins enable`; a node that already
+has the same executable, bundle files and an enabled registration that reports the web UI valid is left alone), and each node's `config.toml` names the
+installed copy, `$LAB_DIR/nodes/<node>/.mesh-llm/plugins/installed/capsules/capsules`, as its `command`. mesh-llm keeps a plugin's installed metadata, the only
+source of its web UI asset root, only for an entry whose command is the installed executable; with the staged dir's path as the command the host reports the
+capsules web UI `invalid` and `/plugins/capsules/evidence` answers 404. The roll keeps each node's old capsules install and registration in the kit beside the pay-lightning one
+(`cap.<node>/`), refuses a staged dir without exactly one such archive whose executable is the staged `capsules`, requires every node's `/api/plugins` to show the
+capsules web UI `ready` and its Evidence page to answer 200 before the repoint, and rolls everything back otherwise. A node whose capsules install cannot be restored is held like a pay-lightning one.
+
 It verifies the staged dir against its marker and `check`s it, refuses unless every node is up and each paying node's pay-lightning policy reads, and records
 the pre-roll state and a rollback kit under `$LAB_DIR/roll/<UTC time>-<dir name>/` (each node's launcher, config, build mark, `build.json`, the policy, the
 invite token's sha256 and the old binaries' sha256; mode 700). It stops the nodes (never the witness or the relay), points each node's saved launcher and
-`config.toml` at the staged dir's `mesh-llm`, `native-runtimes/` and `capsules` and nothing else, and starts them again from those files. Before that, with
+`config.toml` at the staged dir's `mesh-llm` and `native-runtimes/` and at each node's installed capsules copy (below) and nothing else, and starts them again from those files. Before that, with
 the lab's current build proved by `running` on both hosts, and with each paying node stopped and no plugin process of it left, a staged dir that holds
 pay-lightning is installed into each paying node that does not already have that package, meaning the same binary and a registration naming its
 version, its manifest and its install path, enabled (`mesh-llm plugins install --archive` then `plugins enable`, as the wallet setup does),
@@ -138,7 +147,7 @@ Tell `lab.sh` where they are:
 export MESH_LLM_BIN=/path/to/mesh-llm          # the lab host build's binary
 export MESH_LLM_SRC=/path/to/mesh-llm/source   # the git tree it was built from
 export MESH_LLM_RUNTIME=/path/to/native-runtimes   # if the build keeps its runtimes beside it
-export CAPSULES_BIN=/path/to/capsules          # the plugin binary
+export CAPSULES_BIN=/path/to/capsules          # the plugin binary; its package (capsules-<version>-x86_64-unknown-linux-gnu.tar.gz, scripts/package.sh) must sit beside it, as `stage` leaves it: `start` installs that into each node
 export CAPSULES_SRC=/path/to/capsules/source   # the git tree it was built from
 export LAB_PAY_PLUGIN=pay-lightning            # with a host build that has no node payments (see above)
 export PAY_LIGHTNING_SRC=/path/to/ln-payments-plugin   # its tree (the resolved main), BIN the built pay-lightning,

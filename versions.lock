@@ -11,14 +11,10 @@
 # ethanyzhang/mesh-llm. The row is meant to FLOAT on the newest such branch (`lab/asg-*`: scripts/resolve_deps.py resolves it at run start and
 # lab/lab.sh check requires the lab source and a BIN.commit stamp at that head), like the demo nodes' build (Steven, 2026-11-26: the loop is our
 # system CI and the demo nodes run the latest too).
-#
-# EXCEPTION, not the policy (loop#518): both rows are FIXED at lab/asg-2026-11-26's head 3f8da458 because the newest branch no longer carries
-# Mesh-LLM/mesh-llm#3066 ("join paid exchange events with a node-internal exchange id"), which step 06's counterparty_count needs: the payer's
-# pay-lightning events and the openai.exchange.v1 envelopes must share one id (run 2026-11-29-live-4: 06-settle NOT_CHECKED on lab/asg-2026-11-28,
-# b458054b). #3066 is open and conflicts with main, so the daily rebuild drops it; lane mesh-3066-fix is rebasing it and waits on a Skippy release
-# after Mesh-LLM/skippy#245; loop#517 (lab/roll.sh) must keep it on the branch. When a lab branch carries #3066 again these two rows change to
-# `lab/asg-*` in a one-line PR. The 11-26 branch carries #3066 and #3218 (the squashed request inspector, merged upstream since).
-mesh-llm ethanyzhang/mesh-llm 3f8da458b0228bb70df136cf424803ce59747e3f
+# The row floated again on 2026-12-19 (loop#652): it was FIXED at lab/asg-2026-11-26's head 3f8da458 for a while (loop#518) because the newer
+# branches dropped Mesh-LLM/mesh-llm#3066, which step 06's counterparty_count needs; #3066 was merged on 2026-11-30 and reached main on 2026-12-01, so the
+# daily lab build carries it. `demo-mesh-llm` below stays fixed: it records what Brattain and Shockley run.
+mesh-llm ethanyzhang/mesh-llm lab/asg-*
 # The payment plugin: Mesh-LLM/ln-payments-plugin main, resolved each run. Since 2026-12-02 main carries every fix the lab once merged on its
 # own tree (loop#565): #11 (a settled payment's preimage on payment.lifecycle.v1, which the capsules plugin's settlement check reads) as
 # 2d82ca6, #18 (a payer pays only for the models it asks a seller for) as 67f7fcf, #19 (payer lifecycle events survive a restart) as 9e8c126
