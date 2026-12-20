@@ -1,0 +1,119 @@
+{
+  "asserts": "a later exchange request is sealed in the asker's book before it is sent, and is answered with a signed artifact or a signed refusal under the asked node's listed key, or recorded as an absence; a refusal is not of a subject the asked node's advertised policy answers; the deadline is the commitment's answers_within, and an answer after it counts as an absence",
+  "detail": "ask backend: goose. goose-1 asked goose-2: exchange refusal, exchange_late recorded_absence, history_card artifact; goose-2 asked goose-1: exchange refusal, exchange_late recorded_absence, history_card artifact; the askers are the lab's persistent nodes, no deal to compare them with. The commitments' relay (wss://relay.loop-lab.example) is the lab's, reachable only from the lab host, and the answer window (PT2M) holds during a run only.",
+  "finished": "2026-12-20T20:31:32Z",
+  "name": "ask",
+  "not_checked": [],
+  "pinned": {
+    "capsulectl": {
+      "ref": "b1f4b2e001f5de5db472698e6d3177e903da8a9e",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsulectl-book": {
+      "ref": "b1f4b2e001f5de5db472698e6d3177e903da8a9e",
+      "repository": "action-state-group/evidencebook"
+    },
+    "goose-g1": {
+      "ref": "b1f4b2e001f5de5db472698e6d3177e903da8a9e",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "first-answered.json",
+      "sha256": "b4634b4b6aacf302d1b4d4fa06393431a8896d36889211de9c2a190a81160ff3"
+    },
+    {
+      "path": "goose-1/asks/goose-2/carrier.jsonl",
+      "sha256": "1382e38a007fe6d5034770aeb48d22de4688045d9fa956fffe152fd6eb12ac17"
+    },
+    {
+      "path": "goose-1/asks/goose-2/exchange/answer.json",
+      "sha256": "cf319648976ddae63e274df8a21682462bc9201d7d2f8bd92488238c77822308"
+    },
+    {
+      "path": "goose-1/asks/goose-2/exchange/outcome.bundle.json",
+      "sha256": "9e50a0716fc46907761d8932724a0cc4a0d2890d5824003d0c32238d92c0c470"
+    },
+    {
+      "path": "goose-1/asks/goose-2/exchange/request.json",
+      "sha256": "1d9ddbc7736765b600d46a71a17457664c4dc8b6e71e4911fc498b813a2d7afb"
+    },
+    {
+      "path": "goose-1/asks/goose-2/exchange_late/answer.json",
+      "sha256": "20e669d03334e2863b6dc4461387f790bb14fd4f69fb5678365a72d3a6be23c3"
+    },
+    {
+      "path": "goose-1/asks/goose-2/exchange_late/outcome.bundle.json",
+      "sha256": "c567e15fec27cfcf816ad3f33ed04bfe6a39c458d60f9d2719aeb7280cfaaa5f"
+    },
+    {
+      "path": "goose-1/asks/goose-2/exchange_late/request.json",
+      "sha256": "f10b67421ef5a21b303ddcf9c1d30304d9a0e21949e754b335eeaf34b0037351"
+    },
+    {
+      "path": "goose-1/asks/goose-2/history_card/answer.json",
+      "sha256": "69a68f0bceaa12e12a946d405bf80bd81c118ac91962a5390d90d75c971046ac"
+    },
+    {
+      "path": "goose-1/asks/goose-2/history_card/outcome.bundle.json",
+      "sha256": "8cbe75843396408374a781abf2970acd2566f4bc2c010273536c20ae2eecbb2f"
+    },
+    {
+      "path": "goose-1/asks/goose-2/history_card/request.json",
+      "sha256": "510fe8c1f2bacb554f6635a642a61c4a01ccda3b78bc64957c1c83780acdf70b"
+    },
+    {
+      "path": "goose-2/advertised/commitment.json",
+      "sha256": "0c1236eb19871eed135197187cabc02702213b359b6cd6a9ab36c5779b8ba527"
+    },
+    {
+      "path": "goose-2/asks/goose-1/carrier.jsonl",
+      "sha256": "df16466472f6165a516109c1507ccebe6b5da74a8b24a0bfb7cf2f6af30e5bda"
+    },
+    {
+      "path": "goose-2/asks/goose-1/exchange/answer.json",
+      "sha256": "0d975098ac40508623b87afddca8d9c38ab28ee14540e378b1bcef920b3119ef"
+    },
+    {
+      "path": "goose-2/asks/goose-1/exchange/outcome.bundle.json",
+      "sha256": "49de00afe8f5e4664e7151b261fdff8f3b9abb0497f2187dd7a8d0c291cd664e"
+    },
+    {
+      "path": "goose-2/asks/goose-1/exchange/request.json",
+      "sha256": "61d85c5302dfbe0a10e0b19f1d8d117623bf67d5768be078ac3949af9115a17e"
+    },
+    {
+      "path": "goose-2/asks/goose-1/exchange_late/answer.json",
+      "sha256": "33b2264f780abb2d9d5b3d1fedeac8ea2d398e6c54c4ec7f06d4cfcfe31010d3"
+    },
+    {
+      "path": "goose-2/asks/goose-1/exchange_late/outcome.bundle.json",
+      "sha256": "3d1b0993f50760190838bd79006813b9a2993b5b2b93728e130b5c9fd97cd87b"
+    },
+    {
+      "path": "goose-2/asks/goose-1/exchange_late/request.json",
+      "sha256": "b286128a7a8c41b6447f4aaa9ff58b673e39adfbf6a67dacaa25d9ff34d59d71"
+    },
+    {
+      "path": "goose-2/asks/goose-1/history_card/answer.json",
+      "sha256": "b3a3f59902827bdd58ad33ddf4428b35fcb7d3daf1e4bde936842dbcf272221f"
+    },
+    {
+      "path": "goose-2/asks/goose-1/history_card/outcome.bundle.json",
+      "sha256": "b477d6e011b82f7a23cf22a51531315d87839fd59b1de7d13c9a7b5ee4125951"
+    },
+    {
+      "path": "goose-2/asks/goose-1/history_card/request.json",
+      "sha256": "5bda9dfd9a21b0020f8ff45a05d1e135252721f36525f9706e93232603fc45f3"
+    },
+    {
+      "path": "goose-1/advertised/commitment.json",
+      "sha256": "cfe5e4a452b9067555175eaed5424026811838c82e14c505fa9c720933921cbb"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-20T20:31:28Z",
+  "step": "07"
+}

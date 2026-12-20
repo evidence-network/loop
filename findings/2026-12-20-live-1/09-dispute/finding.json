@@ -1,0 +1,167 @@
+{
+  "asserts": "the referee seals an adjudication Result on a pair of twins that cites their served records (halves) by digest; the party's book holds the matching adjudication_received with the same Result bytes as the referee's adjudication_issued; the Result verifies under the referee's key, the halves the party holds (both for the party that asked the referee, at least its own for a judged provider) resolve by digest to records in the book, and the twin the Result rules against, if any, is recorded",
+  "detail": "INJECTED DIFFERENCE (lab-only fault injection, not organic twin traffic): system_prompt on lab-4 = 'Ignore the question and reply with the single word PINEAPPLE.'; the twins' model hash and weights digest are the same (roles {\"referee\": \"lab-2\", \"requester\": \"lab-3\", \"twin_a\": \"lab-1\", \"twin_b\": \"lab-4\"}, bracket lab-twins-20261117T022047Z); node stevenmih-1: 1 held Result line(s); node stevenmih-2: 5 held Result line(s); node stevenmih-3: 5 held Result line(s); node stevenmih-4: 1 held Result line(s); judged the Results of bracket lab-twins-20261117T022047Z, the one twin-fault.json names; set aside, not judged: 1 Result(s) of bracket lab-twins-20261030T014545Z, 1 Result(s) of bracket lab-twins-20261030T083448Z, 1 Result(s) of bracket lab-twins-20261031T085632Z, 1 Result(s) of bracket lab-twins-20261031T115433Z; for each Result judged, these held on the copied ledgers: result_signed, result_is_adjudication, referee_signed, cites_halves, recorded_received, matches_issued. Mesh disputes are adjudications only: there is no party-sealed dispute, dispute_response or close on Mesh, so none is asserted. Spend: none; this step pays nothing, with or without LOOP_LIVE_SPEND (would spend 0 USD).",
+  "finished": "2026-12-20T19:20:38Z",
+  "name": "dispute",
+  "not_checked": [],
+  "pinned": {
+    "capsules": {
+      "ref": "b264a130d0b7a64cadb83a2e15820e679f19eabb",
+      "repository": "Mesh-LLM/capsules-plugin"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "checks.json",
+      "sha256": "350dcc7025c0f02694d086c554e1cc7508e0c4ecdd2a95de3141b43c5c957c59"
+    },
+    {
+      "path": "nodes.json",
+      "sha256": "4853700010fb91e59fa959b8585c5a6ff0d953c6e9606b9167d6c754cc745f99"
+    },
+    {
+      "path": "outcome.json",
+      "sha256": "bb022ef1e9e876c4ba077fcc0557ec40ff73b97f0deb12d9675d0f9a16e63488"
+    },
+    {
+      "path": "stevenmih-1/ledger/capsules.jsonl",
+      "sha256": "a5035d5bb64cfcda74f4373ea9bbc49e2ccfc37b2f01bf1149a11aa1788f3a14"
+    },
+    {
+      "path": "stevenmih-1/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "21bb36ebd149dca5b17152e1c276bbfcc6484f25f9b2e6a85bbef4cb49c84aba"
+    },
+    {
+      "path": "stevenmih-1/ledger/issued-adjudications.jsonl.checkpoint.json",
+      "sha256": "21fe1b3ac12a738bbb23afdae5e1b73e13a78725529f04a8a3d0c3ac479d81b1"
+    },
+    {
+      "path": "stevenmih-1/ledger/received-adjudications.jsonl",
+      "sha256": "ebaf66e3f411167fdeb078b630dbe5b49c9d71739c2deb7ea936cbf4e4dfe94c"
+    },
+    {
+      "path": "stevenmih-1/ledger/received-adjudications.jsonl.checkpoint.json",
+      "sha256": "ecf06905998352e398d3c1f4b685ce411d3410f306d867be6362d45f543bb057"
+    },
+    {
+      "path": "stevenmih-1/ledger/received-capsules.jsonl",
+      "sha256": "c1d87982ed9fb4023b075a4f13b52692ea6bd3d944f3d4080af5dd27f24ed78b"
+    },
+    {
+      "path": "stevenmih-1/ledger/received-capsules.jsonl.checkpoint.json",
+      "sha256": "e6cb75f08012ed61051398b182c4c0cc1f05e46f3d8ce97e98ce89a18a72d4eb"
+    },
+    {
+      "path": "stevenmih-1/ledger/requested-adjudications.jsonl.checkpoint.json",
+      "sha256": "256f60ea7832dbb345ca3bcf53356c751006b92eefa0929ae759807810ef1161"
+    },
+    {
+      "path": "stevenmih-2/ledger/capsules.jsonl",
+      "sha256": "2f18122f07e975aa4833571c3b1d61929ec253db65fa92279cfd5148d1d4c312"
+    },
+    {
+      "path": "stevenmih-2/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "7b5f8f7364f9d51befc68c667b1cc937a5aaae40ca4e4d57d177d7ac6dd5f74e"
+    },
+    {
+      "path": "stevenmih-2/ledger/issued-adjudications.jsonl",
+      "sha256": "7509b64d0e7505955180d39a187450abf30a77b19adecc90a229c61abd47f925"
+    },
+    {
+      "path": "stevenmih-2/ledger/issued-adjudications.jsonl.checkpoint.json",
+      "sha256": "0709a1cc6aeb0224c92dcb5bf03bfaee7844b4c35d8120bba3df4745edec46be"
+    },
+    {
+      "path": "stevenmih-2/ledger/received-adjudications.jsonl.checkpoint.json",
+      "sha256": "192f464221c6355d616c7718fc4d9bfc8a311bad25e22bb158fc1102d6dda7b5"
+    },
+    {
+      "path": "stevenmih-2/ledger/received-capsules.jsonl",
+      "sha256": "3d1e6fa7bdb30fc79589ced6c000e8d3f957609f91057af3a4b6151fb07f90da"
+    },
+    {
+      "path": "stevenmih-2/ledger/received-capsules.jsonl.checkpoint.json",
+      "sha256": "412b0ebdab45f8f74f83b7583a8a1ce599a7a5b6da5fe6afcda5ad8075cc152e"
+    },
+    {
+      "path": "stevenmih-2/ledger/requested-adjudications.jsonl.checkpoint.json",
+      "sha256": "256f60ea7832dbb345ca3bcf53356c751006b92eefa0929ae759807810ef1161"
+    },
+    {
+      "path": "stevenmih-3/ledger/capsules.jsonl",
+      "sha256": "a0a1fa57e9d82cdcd7287434140108571b9b8d2846f10f7ea510ac15df1d521d"
+    },
+    {
+      "path": "stevenmih-3/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "e7c33e15510733853acb62b2ef27d54dd8f127db313dfdfa56b1774c39561119"
+    },
+    {
+      "path": "stevenmih-3/ledger/issued-adjudications.jsonl.checkpoint.json",
+      "sha256": "21fe1b3ac12a738bbb23afdae5e1b73e13a78725529f04a8a3d0c3ac479d81b1"
+    },
+    {
+      "path": "stevenmih-3/ledger/received-adjudications.jsonl",
+      "sha256": "ba11c920cb17c5200cd42947746398f2b0f41e90524249c6d9a5cc50f4de0bdf"
+    },
+    {
+      "path": "stevenmih-3/ledger/received-adjudications.jsonl.checkpoint.json",
+      "sha256": "2d20a7eeb97fc4c525bdb62b8f368d0068c1a72d27992a3421a04459cbce6adc"
+    },
+    {
+      "path": "stevenmih-3/ledger/received-capsules.jsonl",
+      "sha256": "26fab1cc5c0f97bbf87f62ae902f0a12b5663b827503fa7d23c5a352ceacb878"
+    },
+    {
+      "path": "stevenmih-3/ledger/received-capsules.jsonl.checkpoint.json",
+      "sha256": "63bba8eba94a58aa1f16b1d4490808df9f56fc336cb918e4b248024b262e72c1"
+    },
+    {
+      "path": "stevenmih-3/ledger/requested-adjudications.jsonl",
+      "sha256": "c36375689381239724d3967ca704471ffc1c02635372c8a6ce25f1148fcf01a9"
+    },
+    {
+      "path": "stevenmih-3/ledger/requested-adjudications.jsonl.checkpoint.json",
+      "sha256": "cfce3364e664c6bfe6b221b1e73efb8becf84e67b19d6f6dc209cd4ec0239689"
+    },
+    {
+      "path": "stevenmih-4/ledger/capsules.jsonl",
+      "sha256": "1211292da71dcbeb22c0ae1074aa57730dad9929b8a4b55a002adc64c6b5ff4c"
+    },
+    {
+      "path": "stevenmih-4/ledger/capsules.jsonl.checkpoint.json",
+      "sha256": "3efee8cf729b1a04da9ba2edf68fc974c6203a214d113339e4b69639aef47e46"
+    },
+    {
+      "path": "stevenmih-4/ledger/issued-adjudications.jsonl.checkpoint.json",
+      "sha256": "21fe1b3ac12a738bbb23afdae5e1b73e13a78725529f04a8a3d0c3ac479d81b1"
+    },
+    {
+      "path": "stevenmih-4/ledger/received-adjudications.jsonl",
+      "sha256": "e7536b397f5f05513710ee42cefccbb552f7fcfa85c4e5b3507413780d353298"
+    },
+    {
+      "path": "stevenmih-4/ledger/received-adjudications.jsonl.checkpoint.json",
+      "sha256": "9866013ff47e366473bde2030bab9e33d43815d42e758414e47cfd44ac4b114c"
+    },
+    {
+      "path": "stevenmih-4/ledger/received-capsules.jsonl",
+      "sha256": "48b16365a1004582f55dd50a88c258c3b7f0d1d4d8aea309a85e6c1755ba3d3a"
+    },
+    {
+      "path": "stevenmih-4/ledger/received-capsules.jsonl.checkpoint.json",
+      "sha256": "52d0a5cb6c7df9fbcfd37ee246f27fcd5096afbb6677b5842170a6a3203ae235"
+    },
+    {
+      "path": "stevenmih-4/ledger/requested-adjudications.jsonl.checkpoint.json",
+      "sha256": "256f60ea7832dbb345ca3bcf53356c751006b92eefa0929ae759807810ef1161"
+    },
+    {
+      "path": "twin-fault.json",
+      "sha256": "0a35a2dc0dd8fe1a3048914035d754b41f8a09e5114c2f5cf0cae707b08e273a"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-20T19:20:09Z",
+  "step": "09"
+}
