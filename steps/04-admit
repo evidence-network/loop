@@ -74,7 +74,9 @@ and the three local rows come from one snapshot of the node's chain, all
 not_read when it had none. A row that disagrees is a FAIL naming it. What the
 record does not give (the card itself, the snapshot, and the clear peer behind
 its salted commitment) leaves that row's value NOT_CHECKED, row by row, in
-<node>/rows.json. The rows decide nothing: the verdict follows from its source
+<node>/rows.json. The witnessed-card row (v0.1.24) and the two verdict rows (capsules-plugin 87410fb4, #289)
+after the five are checked the same way: with no card cited all three are not_read; with one the witnessed-card
+row is pass or fail and a verdict row is any of the three results, each NOT_CHECKED. The rows decide nothing: the verdict follows from its source
 alone (allow list GO, deny list NO, an unreadable policy or target NO, the
 default the policy's), and on one node every decision about one peer under one
 policy digest has the same verdict and source.
@@ -428,7 +430,8 @@ def main_rehearsal(pop_dir, out, started, plant=None):
 # The step reads those blocks, read-only, and checks their shape and the rules the plugin decides by (the verdict
 # its source gives, the five rows, one verdict per peer under one policy digest); it evaluates no Terms Pack.
 ROWS_OPEN = ("each base-policy row's value where the sealed decision does not fix it: identity's fail or not_read "
-             "on no card, key age on a cited card, and the three local rows")
+             "on no card, key age on a cited card, the three local rows, and on a cited card the witnessed-card row's "
+             "label and the two verdict rows")
 ROWS_OPEN_WHY = ("the decision cites the history card and names the peer only by commitments salted from the node's "
                  "signing key, and the plugin keeps neither the card nor its snapshot of its own chain; the step "
                  "reads neither the key nor the host config")
@@ -456,6 +459,13 @@ ROW_RESULTS = ("pass", "fail", "not_read")
 # `witnessed` passes, and with no card read the row is not_read and has no label (admission/base.rs). A plugin before
 # v0.1.24 seals the five rows alone, so the sixth is optional.
 WITNESS_ROW = "witnessed_card"
+# capsules-plugin#289 (87410fb4, in the 2026-12-17 run's build) adds two more after it: the verdicts a peer publishes
+# about itself in its Service History over the last 4 closed weeks, corroborated and contradicted (admission/base.rs,
+# policies/admission/mesh-base/README.md "The verdict rows"). Both record only (effect none, GO/NO unchanged); with no
+# card cited both are not_read, and with one the value follows from counts the record does not carry. The plugin
+# seals both together and only after the witnessed-card row, so the rows after the five are none, the witnessed-card
+# row, or the witnessed-card row and both verdict rows.
+VERDICT_ROWS = ("verdicts_corroborated", "verdicts_contradicted")
 WITNESS_LABELS = {"witnessed": "pass", "unknown_witness": "fail", "unwitnessed": "fail"}
 # The card read's derivations: history_card/1, and history_card/2, which the plugin reads first from v0.1.24 (#350).
 CARD_DERIVATIONS = ("history_card/1", "history_card/2")
@@ -524,11 +534,13 @@ def block_problems(blk):
         if not (base is not None and len(base) == len(ROWS)
                 and all(isinstance(x, dict) and ROW_KEYS[0] <= set(x) <= ROW_KEYS[1] and x["row"] == name
                         and x["result"] in ROW_RESULTS for x, name in zip(base, ROWS))
-                and len(extra) <= 1):
+                and len(extra) in (0, 1, 1 + len(VERDICT_ROWS))):
             errs.append("rows are not the five base-policy rows in order, each pass, fail or not_read, "
-                        "and at most the witnessed-card row after them")
+                        "and after them at most the witnessed-card row, then the two verdict rows")
         else:
             witness = witness_row_problems(extra[0]) if extra else []
+            for x, name in zip(extra[1:], VERDICT_ROWS):
+                witness += verdict_row_problems(x, name)
             errs += witness
             if not witness:
                 errs += row_member_problems(rows, bool(packs))
@@ -563,6 +575,15 @@ def witness_row_problems(x):
     if WITNESS_LABELS[label] != x["result"]:
         return [f"the witnessed-card row is {x['result']} with label {label}, which gives {WITNESS_LABELS[label]}"]
     return []
+def verdict_row_problems(x, name):
+    """Why a row after the witnessed-card row is not the plugin's verdict row `name`; [] when it is. The row is its
+    name, a result and the evaluator's effect, and carries no count or label."""
+    if not (isinstance(x, dict) and x.get("row") == name and {"row", "result"} <= set(x)
+            <= {"row", "result", "effect"} and x["result"] in ROW_RESULTS):
+        return [f"the row after the witnessed-card row is not the verdict row {name}"]
+    return []
+
+
 PACK_KEYS = {"base": {"kind", "role", "pack", "definition_digest"},
              "price": {"kind", "role", "pack", "definition_digest", "profile"}}
 PRICE_OUTCOMES = ("allow", "deny", "escalate")
@@ -730,6 +751,21 @@ def row_checks(blk):
                                "a salted commitment"})
         else:
             out.append({"row": WITNESS_ROW, "sealed": got[WITNESS_ROW], "want": want, "check": "PASS", "why": ""})
+    for row in VERDICT_ROWS:
+        if row in got:
+            # With no card cited both rows are not_read; with one, the value follows from the counts the card
+            # publishes, which the record cites only by a salted commitment.
+            want = list(ROW_RESULTS) if cited else ["not_read"]
+            want = sorted(want)
+            if got[row] not in want:
+                out.append({"row": row, "sealed": got[row], "want": want, "check": "FAIL",
+                            "why": f"{row} is {got[row]}; the rules give {' or '.join(want)} with no card cited"})
+            elif cited:
+                out.append({"row": row, "sealed": got[row], "want": want, "check": "NOT_CHECKED",
+                            "why": "the value follows from the verdict counts the card publishes, which the record "
+                                   "cites only by a salted commitment"})
+            else:
+                out.append({"row": row, "sealed": got[row], "want": want, "check": "PASS", "why": ""})
     return out
 
 
