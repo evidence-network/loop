@@ -92,7 +92,7 @@ class ReportFailureTest(unittest.TestCase):
         self.assertNotIn("/srv/lab", create)
 
     def test_failure_paths_without_a_host_answer_still_leave_a_note(self):
-        for fn, text in [("out_of_time", "no result after four waits of 50 minutes: exit 22"),
+        for fn, text in [("out_of_time", "no result after seven waits of 45 minutes: exit 22"),
                          ('GH_TOKEN= ; harvest', "no App token minted")]:
             self.log.write_text("")
             c = self.report(notes=fn + " || true")

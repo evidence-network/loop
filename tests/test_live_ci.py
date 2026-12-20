@@ -59,7 +59,7 @@ class CiSh(unittest.TestCase):
                 self.assertEqual(state, f"LIVE_STATE={want}")
                 self.assertEqual(code, 1 if want == "failed" else 0)
         self.assertEqual(self.run_ci("wait_run 1", 21, "the run ended without a result")[1], "LIVE_STATE=failed")
-        self.assertEqual(self.run_ci("wait_run 1", 22, "timed out at 5.5 h")[1], "LIVE_STATE=timeout")
+        self.assertEqual(self.run_ci("wait_run 1", 22, "timed out at 5 h")[1], "LIVE_STATE=timeout")
 
     def test_unreachable_reason_prints_keywords_only(self):
         hostile = "ERROR: code 4033\n::add-mask::X\nPERMISSION_DENIED secret-project-name iap.tunnelSecretProject.internal"
@@ -233,19 +233,25 @@ class EntrySh(unittest.TestCase):
 
 
 class LimitsFit(unittest.TestCase):
-    """loop#659: the stage a source runtime build needs must fit the run's own limit, which must fit the host's kill and the workflow's."""
+    """loop#659: the stage a source runtime build needs must fit the run's own limit, which must fit the host's kill; the workflow's waits must
+    outlast the host's kill (the host enforces it only when `status` is called) and its job limit must hold the waits plus overhead."""
 
     def test_the_default_stage_roll_and_run_limits_nest(self):
         import re
         live = (ROOT / "scripts" / "live_daily.sh").read_text()
         d = {k: int(re.search(rf"^{k}=\$\{{LIVE_\w+:-(\d+)\}}", live, re.M).group(1))
-             for k in ("STAGE_TIMEOUT", "PUT_TIMEOUT", "ROLL_TIMEOUT", "ROLL_GRACE", "HARD_S")}
+             for k in ("STAGE_TIMEOUT", "PUT_TIMEOUT", "ROLL_TIMEOUT", "ROLL_GRACE", "HARD_S", "DEADLINE_S")}
         self.assertGreaterEqual(d["HARD_S"], d["STAGE_TIMEOUT"] + d["PUT_TIMEOUT"] + d["ROLL_TIMEOUT"] + d["ROLL_GRACE"])
+        self.assertLess(d["DEADLINE_S"], d["HARD_S"])
         entry = (ROOT / "ops" / "live-ci" / "entry.sh").read_text()
-        m = re.search(r"^MAX_SECONDS=\$\(\((\d+) \* 3600 \+ (\d+)\)\)", entry, re.M)
-        self.assertGreater(int(m.group(1)) * 3600 + int(m.group(2)), d["HARD_S"])
-        wf = int(re.search(r"timeout-minutes: (\d+)", (ROOT / ".github" / "workflows" / "live-daily.yml").read_text()).group(1))
-        self.assertGreater(wf * 60, int(m.group(1)) * 3600 + int(m.group(2)))
+        m = re.search(r"^MAX_SECONDS=\$\(\((\d+) \* 3600( \+ (\d+))?\)\)", entry, re.M)
+        host = int(m.group(1)) * 3600 + int(m.group(3) or 0)
+        self.assertGreater(host, d["HARD_S"])
+        wf_text = (ROOT / ".github" / "workflows" / "live-daily.yml").read_text()
+        waits = [int(x) for x in re.findall(r"wait_run (\d+)", wf_text)]
+        self.assertGreater(sum(waits) * 60, host + 600)  # a status call after the host's kill, with ten minutes to spare
+        wf = int(re.search(r"timeout-minutes: (\d+)", wf_text).group(1))
+        self.assertGreaterEqual(wf, sum(waits) + 20)  # checkout, authentications, start, final status and harvest
         self.assertLess(wf, 360)  # the runner's own limit
 
 

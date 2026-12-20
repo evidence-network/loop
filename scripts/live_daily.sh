@@ -66,7 +66,7 @@
 #                         rolled away; without it, drift stops the run as before
 #   LIVE_ROLL             0: never roll, drift stops the run (default 1)
 #   LIVE_STAGE_TIMEOUT    seconds lab.sh stage may take (default 10800: a mesh-llm whose pinned Skippy commit is no release builds its runtime from source, loop#659); LIVE_PUT_TIMEOUT put-staged (default 1200), LIVE_ROLL_TIMEOUT the roll (default 2400), then LIVE_ROLL_GRACE (default 1800)
-#                         for the roll's own rollback after its TERM; LIVE_HARD_LIMIT (default 19200, under entry.sh's 5.5 h kill) is what each
+#                         for the roll's own rollback after its TERM; LIVE_HARD_LIMIT (default 17400, under entry.sh's 5 h kill) is what each
 #                         of these must still fit in when it starts, or the run stops before touching the lab
 #   LIVE_CHECKPOINT_WAIT  seconds to wait after the exchange (default 360: a node cuts a checkpoint 300 s after activity)
 #   LIVE_OUT_DIR          where the tgz and the run record go, and unpacked/ (mode 700) for findings of a run that
@@ -77,7 +77,7 @@
 #   LIVE_STEPS_DIR        where steps 10 and 11 are (default steps/ here; tests use stand-ins)
 #   LIVE_GOOSE_SH         the goose.sh step 8c runs (default lab/goose.sh here; tests use a stand-in)
 #   LIVE_GOOSE_TIMEOUT    seconds step 8c's goose.sh pay may take (default 1800); it also gets at most the time left before
-#                         LIVE_DEADLINE (default 18000 s after the start, under entry.sh's 5.5 h kill) minus a margin, and is
+#                         LIVE_DEADLINE (default 16800 s after the start, under entry.sh's 5 h kill) minus a margin, and is
 #                         skipped when that is under 600 s, so a slow Goose pass cannot cost the Mesh pack
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -116,9 +116,9 @@ STAGE_TIMEOUT=${LIVE_STAGE_TIMEOUT:-10800}
 PUT_TIMEOUT=${LIVE_PUT_TIMEOUT:-1200}
 ROLL_TIMEOUT=${LIVE_ROLL_TIMEOUT:-2400}
 ROLL_GRACE=${LIVE_ROLL_GRACE:-1800}
-HARD_S=${LIVE_HARD_LIMIT:-19200}
+HARD_S=${LIVE_HARD_LIMIT:-17400}
 ROLL_ON=${LIVE_ROLL:-1}
-DEADLINE_S=${LIVE_DEADLINE:-18000}
+DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
 export LOOP_TOOLS=${LIVE_TOOLS:-$HOME/.cache/evidence-network-loop-live}
 OUT_DIR=${LIVE_OUT_DIR:-$LAB_DIR/out/live}
