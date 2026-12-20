@@ -28,7 +28,7 @@ CONF=/etc/loop-live-ci/conf
 . "$CONF"
 : "${LIVE_HOME:?}" "${LIVE_ENV:?}" "${LAB_DIR:?}" "${LIVE_CI_USER:?}"
 DEMO_HOME=${DEMO_HOME:-$LIVE_HOME}
-MAX_SECONDS=$((3 * 3600))
+MAX_SECONDS=$((5 * 3600))  # live_daily.sh's LIVE_HARD_LIMIT (17400 s) plus margin; a stage may take 3 h (loop#659)
 CLONE=$LIVE_HOME/loop-live
 STATE=$LIVE_HOME/.loop-live-ci
 umask 022
@@ -113,7 +113,7 @@ status() {
     kill -TERM -- "-$pid" 2> /dev/null # the whole group, so the script's own handler removes LIVE_RUN
     for _ in $(seq 12); do pgrep -g "$pid" > /dev/null || break; sleep 5; done
     pgrep -g "$pid" > /dev/null && { kill -KILL -- "-$pid" 2> /dev/null; sleep 2; }
-    echo "timed out at 3 h; group gone: $(pgrep -g "$pid" > /dev/null && echo no || echo yes); LIVE_RUN gone: $([ -e "$LAB_DIR/run/LIVE_RUN" ] && echo no || echo yes)"
+    echo "timed out at 5 h; group gone: $(pgrep -g "$pid" > /dev/null && echo no || echo yes); LIVE_RUN gone: $([ -e "$LAB_DIR/run/LIVE_RUN" ] && echo no || echo yes)"
     reasons "$STATE/log"
     exit 22
   fi

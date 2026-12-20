@@ -30,7 +30,7 @@ jobs:
   live:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 350 # under the runner's 6 h limit; seven 45-minute waits cover the host's 5 h kill (ops/live-ci/entry.sh) with a final status check
     environment: live-lab
     permissions:
       contents: read # the App token, not this one, pushes the findings branch and creates the release
@@ -60,7 +60,7 @@ jobs:
           service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
       - name: Skip rule and start
         run: source ops/live-ci/ci.sh && start_run
-      # The access token lives an hour and a run up to three: authenticate again before each wait.
+      # The access token lives an hour and a run up to five hours: authenticate again before each wait.
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         if: env.LIVE_STATE == 'waiting'
         with:
@@ -68,7 +68,7 @@ jobs:
           service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
       - name: Wait (1)
         if: env.LIVE_STATE == 'waiting'
-        run: source ops/live-ci/ci.sh && wait_run 50
+        run: source ops/live-ci/ci.sh && wait_run 45
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         if: env.LIVE_STATE == 'waiting'
         with:
@@ -76,7 +76,7 @@ jobs:
           service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
       - name: Wait (2)
         if: env.LIVE_STATE == 'waiting'
-        run: source ops/live-ci/ci.sh && wait_run 50
+        run: source ops/live-ci/ci.sh && wait_run 45
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         if: env.LIVE_STATE == 'waiting'
         with:
@@ -84,7 +84,7 @@ jobs:
           service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
       - name: Wait (3)
         if: env.LIVE_STATE == 'waiting'
-        run: source ops/live-ci/ci.sh && wait_run 50
+        run: source ops/live-ci/ci.sh && wait_run 45
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         if: env.LIVE_STATE == 'waiting'
         with:
@@ -92,7 +92,31 @@ jobs:
           service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
       - name: Wait (4)
         if: env.LIVE_STATE == 'waiting'
-        run: source ops/live-ci/ci.sh && wait_run 50
+        run: source ops/live-ci/ci.sh && wait_run 45
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: env.LIVE_STATE == 'waiting'
+        with:
+          workload_identity_provider: ${{ secrets.LIVE_WIF_PROVIDER }}
+          service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
+      - name: Wait (5)
+        if: env.LIVE_STATE == 'waiting'
+        run: source ops/live-ci/ci.sh && wait_run 45
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: env.LIVE_STATE == 'waiting'
+        with:
+          workload_identity_provider: ${{ secrets.LIVE_WIF_PROVIDER }}
+          service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
+      - name: Wait (6)
+        if: env.LIVE_STATE == 'waiting'
+        run: source ops/live-ci/ci.sh && wait_run 45
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: env.LIVE_STATE == 'waiting'
+        with:
+          workload_identity_provider: ${{ secrets.LIVE_WIF_PROVIDER }}
+          service_account: ${{ secrets.LIVE_SERVICE_ACCOUNT }}
+      - name: Wait (7)
+        if: env.LIVE_STATE == 'waiting'
+        run: source ops/live-ci/ci.sh && wait_run 45
       - name: Out of time
         if: env.LIVE_STATE == 'waiting'
         run: source ops/live-ci/ci.sh && out_of_time

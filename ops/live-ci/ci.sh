@@ -85,7 +85,7 @@ wait_run() {
          esac
          return 0 ;;
       21) echo "$out"; setstate failed; note_host "the run died without a result" 21 "$out"; return 1 ;;
-      22) echo "$out"; setstate timeout; note_host "the run passed 3 hours and was killed" 22 "$out"; return 1 ;;
+      22) echo "$out"; setstate timeout; note_host "the run passed 5 hours and was killed" 22 "$out"; return 1 ;;
       *) bad=$((bad + 1)); echo "::warning::status unreachable (rc=$rc, try $bad): $(unreachable_reason "$out")"
          [ "$bad" -eq 1 ] && probe_access
          [ "$bad" -ge 5 ] && { setstate failed; note_call "status unreachable five times" "$rc" "$out"; echo "::error::status unreachable"; return 1; } ;;
@@ -142,7 +142,7 @@ harvest() {
 PICKUP_LABEL="live-failure-pickup"
 
 # The wait steps ran out of time: no step failed, so the state itself is the note.
-out_of_time() { setstate timeout; echo "wait: no result after four waits of 50 minutes: exit 22" >> "$LIVE_NOTES"; }
+out_of_time() { setstate timeout; echo "wait: no result after seven waits of 45 minutes: exit 22" >> "$LIVE_NOTES"; }
 
 FAILURE_TITLE="loop-live-failed"
 
