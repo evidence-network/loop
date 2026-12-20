@@ -2,7 +2,7 @@
 # Install the Goose node: evidencebook's python/examples/goose at the goose-g1 pin in versions.lock, a thin MCP client
 # of the capsulectl-deal plugin (x-deal-v1), under ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/goose:
 #   src/                     the evidencebook checkout at the pin
-#   bin/capsulectl-deal      built from that checkout's capsulectl/ module (./cmd/capsulectl-deal)
+#   bin/capsulectl-deal      built from that checkout's deal/go module (capsulectl/ in an older commit), ./cmd/capsulectl-deal
 #   bin/capsule-engine       built from capsule-engine at its own pin (the admission a deal's agreement cites)
 #   venv/                    the interpreter, with cryptography, mcp and websockets (the Nostr mailbox)
 # scripts/goose_rehearsal.py and scripts/goose_live.py run it, naming the two binaries to the node processes
@@ -43,10 +43,15 @@ mkdir -p "$DEST/bin"
 # As evidencebook's own CI builds them for the Goose node (.github/workflows/ci.yml, the goose job), with capsule-cli at the
 # run's commit in place of the release evidencebook's go.mod names: a run-local go.mod copy, the checkout's own untouched.
 CORE=github.com/action-state-group/capsule-cli
+# The plugin's module: deal/go on evidencebook main (moved from capsulectl/ by evidencebook#2131), capsulectl/ at an older commit.
+# module-dir:begin
+module_dir() { local d; for d in "$2" capsulectl; do [ -d "$1/$d/cmd/$3" ] && { echo "$d"; return 0; }; done; return 1; }
+# module-dir:end
+MOD="$DEST/src/$(module_dir "$DEST/src" deal/go capsulectl-deal)" || { echo "goose.setup: $REPO@$REF has neither deal/go/cmd/capsulectl-deal nor capsulectl/cmd/capsulectl-deal" >&2; exit 1; }
 MODFILE="$DEST/capsulectl-deal.go.mod"
-cp "$DEST/src/capsulectl/go.mod" "$MODFILE"; cp "$DEST/src/capsulectl/go.sum" "${MODFILE%.mod}.sum"
-(cd "$DEST/src/capsulectl" && go mod edit -modfile="$MODFILE" -replace "$CORE=$DEST/capsule-cli")
-(cd "$DEST/src/capsulectl" && GOFLAGS=-mod=mod go build -modfile="$MODFILE" -o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal)
+cp "$MOD/go.mod" "$MODFILE"; cp "$MOD/go.sum" "${MODFILE%.mod}.sum"
+(cd "$MOD" && go mod edit -modfile="$MODFILE" -replace "$CORE=$DEST/capsule-cli")
+(cd "$MOD" && GOFLAGS=-mod=mod go build -modfile="$MODFILE" -o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal)
 GOWORK=off go -C "$DEST/capsule-engine/go" build -o "$DEST/bin/capsule-engine" ./cmd/capsule-engine
 echo "$REPO $REF capsule-engine $CE_REPO $CE_REF capsule-cli $CLI_REPO $CLI_SHA" >"$DEST/bin/built-from"
 python3 -m venv "$DEST/venv"
