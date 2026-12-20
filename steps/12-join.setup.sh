@@ -2,7 +2,7 @@
 # Install what step 12 (Join) needs, exactly at its versions.lock pins:
 # capsulectl (the core) and capsulectl-book (the book plugin), both built from
 # source at the evidencebook tag they pin, with the release's own flags, so a
-# host needs no release asset for its platform: capsulectl-book from ./cmd/capsulectl-book,
+# host needs no release asset for its platform: capsulectl-book from ./cmd/capsulectl-book of the module at report/go (capsulectl/ in an older commit),
 # and the core from the capsule-cli version that module's go.mod and go.sum
 # lock. The binaries go to $LOOP_TOOLS/bin (default
 # ~/.cache/evidence-network-loop/bin), where join.sh and steps/02-book and
@@ -14,7 +14,7 @@
 # steps/11-report runs only binaries that match it.
 # The step also runs aac-go's cross_language binding on each binding record, which
 # steps/01-seal.setup.sh installs; the step stops, and says so, when it is missing.
-# Needs git and go (the version capsulectl/go.mod names, or a newer one); openssl 3
+# Needs git and go (the version that module's go.mod names, or a newer one); openssl 3
 # and python3 come from the host.
 # `--preflight` (scripts/goose_tools.sh runs it before building anything) does only the cache test and, when a rebuild is needed, the
 # node and npm check, so a machine without them is told so up front instead of after the other tools are built.
@@ -124,7 +124,13 @@ CORE=github.com/action-state-group/capsule-cli
 # capsulectl and capsulectl-book report their version and commit from the capsule-evidence core (capsule-cli#869), not from $CORE/cli.
 CORE_CLI=github.com/action-state-group/capsule-evidence/capsulectl/cli
 VIEWER=github.com/action-state-group/capsule-viewer/go
-cd "$src/repo/capsulectl"
+# The plugin's module: report/go on evidencebook main (moved from capsulectl/ by evidencebook#2131), capsulectl/ at an older commit.
+# module-dir:begin
+module_dir() { local d; for d in "$2" capsulectl; do [ -d "$1/$d/cmd/$3" ] && { echo "$d"; return 0; }; done; return 1; }
+# module-dir:end
+mod_dir="$(module_dir "$src/repo" report/go capsulectl-book)" || {
+  echo "12-join.setup: $book_repo $commit has neither report/go/cmd/capsulectl-book nor capsulectl/cmd/capsulectl-book" >&2; exit 1; }
+cd "$src/repo/$mod_dir"
 cp go.mod "$src/go.mod"; cp go.sum "$src/go.sum"
 go mod edit -modfile="$src/go.mod" -replace "$CORE=$src/cli" -replace "$VIEWER=$src/viewer/go"
 # Build with the run-local modfile; -mod=mod lets go.sum grow for the replaced module's own dependencies.
@@ -156,4 +162,4 @@ STAMP
 
 "$bin/capsulectl" --version >&2
 "$bin/capsulectl-book" --version >&2
-echo "12-join.setup: capsulectl ($CORE $cli_sha) and capsulectl-book, built from $book_repo $book_tag with $viewer_repo $viewer_sha (runtime $runtime_sha) in $bin" >&2
+echo "12-join.setup: capsulectl ($CORE $cli_sha) and capsulectl-book, built from $book_repo $book_tag ($commit, $mod_dir) with $viewer_repo $viewer_sha (runtime $runtime_sha) in $bin" >&2
