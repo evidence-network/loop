@@ -295,7 +295,7 @@ def tool_result(stdout):
     return None
 
 
-def run_probe(agent_cmd, command, workdir, env, timeout=120):
+def run_probe(agent_cmd, command, workdir, env, timeout=300):  # a loaded machine took over 120 s; the wait is free, a stop is not
     """Run the agent argv, unchanged, against a stand-in whose Bash call is `command(port)`; returns (is_error, tool text).
     `env` is the agent's environment as the sandbox gives it (a whitelist); this adds only a canary key and the scrub switch."""
     import subprocess
