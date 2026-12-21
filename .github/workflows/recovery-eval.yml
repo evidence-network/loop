@@ -53,7 +53,8 @@ jobs:
           claude --version
           # Ubuntu 24.04 blocks the unprivileged user namespaces bubblewrap needs; the agent refuses to start without its
           # sandbox (failIfUnavailable), so a runner that cannot confine it fails here, not in the paid run.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 kernel.apparmor_restrict_unprivileged_unconfined=0
+          unshare -Ur sh -c 'unshare -Ur true' && echo nested-userns-ok || echo nested-userns-blocked
       - name: Runner, gate, agent-env and confinement tests
         env:
           RECOVERY_EVAL_REQUIRE_CLAUDE: "1"
