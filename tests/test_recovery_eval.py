@@ -225,6 +225,15 @@ class Runner(Base):
         with self.assertRaises(SystemExit):
             self.run_eval("--only", "nope")
 
+    def test_an_agent_that_cannot_be_confined_stops_the_batch_before_anything_is_reserved(self):
+        # {settings} marks a confined agent (loop#666); this fake one never reports its Bash call, so the preflight fails.
+        with self.assertRaises(SystemExit) as cm:
+            ev.main(["run", "--evidencebook", str(self.eb), "--out", str(self.out), "--release", "HEAD", "--model", "m1",
+                     "--max-usd", "10", "--agent-cmd", f"bash {self.agent_sh} {{settings}}"])
+        self.assertIn("nothing was reserved", str(cm.exception))
+        self.assertEqual(list((self.out / "seeds").iterdir()), [])
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+
     def test_cap_counts_the_per_seed_budget_before_each_call(self):
         self.set_agent(["echo fixed > $FIX/state"], cost=0.4)
         r = self.run_eval("--per-seed-usd", "0.4", max_usd=1.0)

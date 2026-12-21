@@ -82,7 +82,7 @@ class AgentEnvProbe(unittest.TestCase):
                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{srv.server_port}"}
         if scrub:
             env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
-        argv = [t.format(model="claude-sonnet-5-5", budget=1.0) for t in shlex.split(ev.DEFAULT_AGENT)]
+        argv = ev.confine.agent_argv(ev.DEFAULT_AGENT, "claude-sonnet-5-5", 1.0, tmp / "work", tmp / "home")
         p = subprocess.run(argv, cwd=tmp / "work", env=env, input="go", capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr[-300:])
         for line in p.stdout.splitlines():

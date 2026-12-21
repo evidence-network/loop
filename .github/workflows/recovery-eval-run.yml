@@ -47,8 +47,11 @@ jobs:
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
           python3 -m venv "$HOME/.cache/eb-recovery-eval-venv"
           "$HOME/.cache/eb-recovery-eval-venv/bin/pip" install -q pyyaml rfc8785
-      - name: The agent CLI
-        run: npm install -g @anthropic-ai/claude-code
+      - name: The agent CLI and its sandbox (the runner's preflight refuses to start a paid call without it)
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          sudo apt-get install -y -qq bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Score the seeds
         env:
           RELEASE: ${{ inputs.release }}

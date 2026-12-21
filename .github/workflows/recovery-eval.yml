@@ -9,6 +9,8 @@ on:
     paths:
       - "scripts/recovery_eval.py"
       - "scripts/recovery_gate.py"
+      - "scripts/recovery_confine.py"
+      - "tests/test_recovery_confinement.py"
       - "tests/test_recovery_eval.py"
       - "tests/test_recovery_env_probe.py"
       - "baseline/recovery.json"
@@ -19,6 +21,8 @@ on:
     paths:
       - "scripts/recovery_eval.py"
       - "scripts/recovery_gate.py"
+      - "scripts/recovery_confine.py"
+      - "tests/test_recovery_confinement.py"
       - "tests/test_recovery_eval.py"
       - "tests/test_recovery_env_probe.py"
       - "baseline/recovery.json"
@@ -41,16 +45,19 @@ jobs:
           git clone --depth 1 https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
           echo "sha=$(git -C "$RUNNER_TEMP/evidencebook" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "EVIDENCEBOOK_DIR=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
-      - name: The agent CLI and the sandbox tools its Bash tool needs on Linux (the free dry run of its env needs them)
+      - name: The agent CLI and its sandbox tools (the free dry runs of its env and confinement need them)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq socat bubblewrap
           npm install -g @anthropic-ai/claude-code
           claude --version
-      - name: Runner, gate and agent-env tests
+          # Ubuntu 24.04 blocks the unprivileged user namespaces bubblewrap needs; the agent refuses to start without its
+          # sandbox (failIfUnavailable), so a runner that cannot confine it fails here, not in the paid run.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Runner, gate, agent-env and confinement tests
         env:
           RECOVERY_EVAL_REQUIRE_CLAUDE: "1"
-        run: python3 -B -m unittest tests.test_recovery_eval tests.test_recovery_env_probe -v
+        run: python3 -B -m unittest tests.test_recovery_eval tests.test_recovery_env_probe tests.test_recovery_confinement -v
       - name: The baseline follows from its committed findings and does not lower the base branch's
         env:
           BASE: ${{ github.base_ref || 'main' }}

@@ -29,21 +29,22 @@ import hashlib
 import json
 import math
 import os
-import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+import recovery_confine as confine  # the agent's sandbox settings and the free preflight that proves them (loop#666)
 
 PROMPT_VERSION = "2"
 # Budget contract: claude's --max-budget-usd is a client-side estimate, not a hard cap, so --max-usd bounds what this runner
 # will start (settled cost plus a 1.5x reservation per unsettled call and for the next one); the hard ceiling is the
 # provider-side spend limit of the dedicated key. The Bash tool is allowed by --allowedTools, not by a bypass mode: with
 # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 the bypass flags were ignored in a free dry run (tests/test_recovery_env_probe.py) and the
-# tool call was refused for approval. {model} and {budget} are filled in; `claude -p` takes its key from ANTHROPIC_API_KEY (the repository's dedicated,
+# tool call was refused for approval. {model}, {budget} and {settings} (the Bash tool's sandbox, scripts/recovery_confine.py, loop#666) are filled in; `claude -p` takes its key from ANTHROPIC_API_KEY (the repository's dedicated,
 # spend-limited secret) and nothing else of the host: the sandbox's HOME is empty, so no user settings or hooks load.
 DEFAULT_AGENT = ("claude -p --model {model} --output-format stream-json --verbose --tools Bash "
-                 "--allowedTools Bash --strict-mcp-config --no-session-persistence --max-budget-usd {budget}")
+                 "--allowedTools Bash --strict-mcp-config --no-session-persistence --max-budget-usd {budget} --settings {settings}")
 
 # The seed field that lists the documents the agent may read. Written in two parts so the CI path reading
 # (scripts/test_impact.py), which takes any whitespace-free string equal to a repository directory as a read of it,
@@ -130,8 +131,8 @@ def run_seed(seed, product, n, a, eb, begin):
         docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD]
                            if ":" not in d and (Path(eb) / d).is_file())
         begin()
-        argv = [t.format(model=a.model, budget=a.per_seed_usd) for t in shlex.split(a.agent_cmd)]
         env = dict(s.env)
+        argv = confine.agent_argv(a.agent_cmd, a.model, a.per_seed_usd, s.repo, env.get("HOME", s.repo))
         if os.environ.get("ANTHROPIC_API_KEY"):
             env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
             env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # claude's documented switch to keep credentials out of its Bash tool
@@ -210,6 +211,7 @@ def cmd_run(a):
         plan = plan[:a.limit]
     if not plan:
         sys.exit("recovery_eval: nothing to run (is --only a product?)")
+    confine.preflight(a.agent_cmd)  # before the first reservation: an agent that cannot be confined stops the batch free
     frozen = {"seed_digest": digest, "evidencebook_sha": head, "model": a.model, "agent_cmd": a.agent_cmd,
               "per_seed_usd": a.per_seed_usd, "prompt_version": PROMPT_VERSION, "release": a.release,
               "seeds": [s["id"] for _, _, s in plan], "r1": {s["id"]: s["r1"] for _, _, s in plan}}
