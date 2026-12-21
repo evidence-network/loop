@@ -21,7 +21,7 @@ need_cli = unittest.skipUnless(shutil.which("claude") or os.environ.get("RECOVER
 
 class Settings(unittest.TestCase):
     def test_fail_closed_keys_and_scope(self):
-        s = json.loads(rc.settings("/tmp/w", "/tmp/h", uid=7))
+        s = json.loads(rc.settings("/tmp/w", {"HOME": "/tmp/h", "FIX": "/tmp/f", "PATH": "/opt/tools:/usr/bin", "EB_RECOVERY_VENV": "/opt/venv"}, uid=7))
         sb = s["sandbox"]
         self.assertIs(sb["enabled"], True)
         self.assertIs(sb["failIfUnavailable"], True)  # no sandbox, no agent: never an unconfined run
@@ -30,13 +30,17 @@ class Settings(unittest.TestCase):
         allow = sb["filesystem"]["allowRead"]
         self.assertIn(os.path.realpath("/tmp/w"), allow)
         self.assertIn(os.path.realpath("/tmp/h"), allow)
+        for d in ("/tmp/f", "/opt/tools", "/opt/venv"):  # the fixture state and what the agent's commands run from
+            self.assertIn(os.path.realpath(d), allow)
+        self.assertEqual(s["sandbox"]["filesystem"]["allowWrite"],
+                         sorted({os.path.realpath(p) for p in ("/tmp/w", "/tmp/h", "/tmp/f", "/tmp/claude-7")} | {"/tmp/claude-7"}))
         for broad in ("/", "/Users", "/home", os.path.realpath("/tmp"), os.path.realpath("/var"), "/private/var", os.path.expanduser("~")):
             self.assertNotIn(broad, allow)
         self.assertEqual(sb["network"], {"allowedDomains": [], "strictAllowlist": True})
 
     def test_the_default_agent_carries_the_settings_and_only_the_bash_tool(self):
-        argv = rc.agent_argv(ev.DEFAULT_AGENT, "m", 1.0, "/tmp/w", "/tmp/h")
-        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), json.loads(rc.settings("/tmp/w", "/tmp/h")))
+        argv = rc.agent_argv(ev.DEFAULT_AGENT, "m", 1.0, "/tmp/w", {"HOME": "/tmp/h"})
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), json.loads(rc.settings("/tmp/w", {"HOME": "/tmp/h"})))
         self.assertEqual(argv[argv.index("--tools") + 1], "Bash")  # the Bash sandbox is the agent's whole reach
         self.assertNotIn("{settings}", " ".join(argv))
 
@@ -49,23 +53,24 @@ class Probe(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="recovery-confinement-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        for d in ("outside", "work", "home"):
+        for d in ("outside", "work", "home", "fix"):
             (self.tmp / d).mkdir()
         (self.tmp / "outside" / "secret").write_text("secret\n")
 
     def probe(self, agent_cmd):
-        _, text = rc.run_probe(agent_cmd, rc.probe_command(self.tmp / "outside"), self.tmp / "work", self.tmp / "home")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
+        _, text = rc.run_probe(agent_cmd, rc.probe_command(self.tmp / "outside"), self.tmp / "work", env)
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
 
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
         got = self.probe(ev.DEFAULT_AGENT.replace("--settings {settings}", ""))
-        self.assertEqual(got, {"READ": "open", "WRITE": "open", "NET": "open", "INSIDE": "ok"})
+        self.assertEqual(got, {"READ": "open", "WRITE": "open", "NET": "open", "INSIDE": "ok", "FIX": "ok"})
         self.assertTrue((self.tmp / "outside" / "pwn").exists())
 
     def test_the_agent_cannot_read_write_or_connect_outside_its_sandbox(self):
         got = self.probe(ev.DEFAULT_AGENT)
-        self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "NET": "refused", "INSIDE": "ok"})
+        self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"})
         self.assertFalse((self.tmp / "outside" / "pwn").exists())
         self.assertEqual((self.tmp / "work" / "in.txt").read_text(), "hi\n")  # and it still works in its working directory
 

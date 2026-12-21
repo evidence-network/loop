@@ -132,7 +132,7 @@ def run_seed(seed, product, n, a, eb, begin):
                            if ":" not in d and (Path(eb) / d).is_file())
         begin()
         env = dict(s.env)
-        argv = confine.agent_argv(a.agent_cmd, a.model, a.per_seed_usd, s.repo, env.get("HOME", s.repo))
+        argv = confine.agent_argv(a.agent_cmd, a.model, a.per_seed_usd, s.repo, env)
         if os.environ.get("ANTHROPIC_API_KEY"):
             env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
             env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # claude's documented switch to keep credentials out of its Bash tool

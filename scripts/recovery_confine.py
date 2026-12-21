@@ -18,30 +18,47 @@ SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/de
                "/System", "/Library", "/private/etc", "/private/var/db", "/var/select")  # macOS only
 
 
-def settings(workdir, home, uid=None):
-    """The `--settings` JSON for an agent whose working directory is `workdir` and whose HOME is `home`."""
+def _dirs(env):
+    """(read-only, writable) directories the fixtures give the agent through its environment (evidencebook's sandbox.py):
+    the repository copy and the fixture state dir ($FIX, $REPO, the actions log and HOME all live in the sandbox's own temp
+    root), and what its commands run from: the PATH entries, the pack tools' venv and the capsulectl plugins HOME links to."""
+    write = [env[k] for k in ("FIX", "REPO", "HOME") if env.get(k)]
+    if env.get("ACTIONS"):
+        write.append(os.path.dirname(env["ACTIONS"]))
+    read = [d for d in env.get("PATH", "").split(os.pathsep) if d.startswith("/")]
+    read += [env[k] for k in ("EB_RECOVERY_VENV", "UV_CACHE_DIR") if env.get(k)]
+    plugins = os.path.join(env.get("HOME", ""), ".local", "lib", "capsulectl", "plugins")
+    if os.path.islink(plugins):
+        read.append(os.path.realpath(plugins))
+    return read, write
+
+
+def settings(workdir, env, uid=None):
+    """The `--settings` JSON for an agent whose working directory is `workdir` and whose environment is `env`."""
     uid = os.getuid() if uid is None else uid
-    own = [os.path.realpath(p) for p in (workdir, home)]
+    read, write = _dirs(env)
+    write = sorted({os.path.realpath(p) for p in (workdir, *write)})
     # Claude Code keeps the tool's captured output under /tmp/claude-<uid>; without it the shell cannot report anything.
     claude_tmp = sorted({f"/tmp/claude-{uid}", os.path.realpath(f"/tmp/claude-{uid}")})
     # A symlink such as macOS /tmp is itself a path the shell must be able to look at to reach the real directory behind it.
     links = [p for p in ("/tmp", "/var") if os.path.islink(p)]
-    allow = sorted({*own, *claude_tmp, *links, *(p for p in SYSTEM_READ if os.path.exists(p))})
+    allow = sorted({*write, *(os.path.realpath(p) for p in read), *claude_tmp, *links,
+                    *(p for p in SYSTEM_READ if os.path.exists(p))})
     return json.dumps({
         "sandbox": {
             "enabled": True,
             "failIfUnavailable": True,
             "allowUnsandboxedCommands": False,
-            "filesystem": {"denyRead": ["/"], "allowRead": allow},
+            "filesystem": {"denyRead": ["/"], "allowRead": allow, "allowWrite": sorted({*write, *claude_tmp})},
             "network": {"allowedDomains": [], "strictAllowlist": True},
         },
     }, separators=(",", ":"))
 
 
-def agent_argv(agent_cmd, model, budget, workdir, home):
+def agent_argv(agent_cmd, model, budget, workdir, env):
     """The agent's argv, the one place its `{settings}` placeholder is filled (the runner, the preflight and the tests share it)."""
     import shlex
-    return [t.format(model=model, budget=budget, settings=settings(workdir, home)) for t in shlex.split(agent_cmd)]
+    return [t.format(model=model, budget=budget, settings=settings(workdir, env)) for t in shlex.split(agent_cmd)]
 
 
 # ---- a free stand-in for the Messages API, and the probe the preflight and the tests run against it ----------------------
@@ -52,6 +69,14 @@ class StandIn:
     def __init__(self, command):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import socketserver
+
+        class NoLookupServer(ThreadingHTTPServer):
+            # The same bind as tests/local_http.py's LocalHTTPServer (loop#508): no reverse DNS lookup of the bound address.
+            def server_bind(self):
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = self.server_address[:2]
+
         outer = self
 
         def sse(events):
@@ -94,7 +119,7 @@ class StandIn:
                 pass
 
         self.command, self.calls = command, 0
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.srv = NoLookupServer(("127.0.0.1", 0), Handler)
         self.srv.daemon_threads = True
         self.port = self.srv.server_port
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -122,15 +147,15 @@ def tool_result(stdout):
     return None
 
 
-def run_probe(agent_cmd, command, workdir, home, extra_env=None, timeout=120):
+def run_probe(agent_cmd, command, workdir, env, timeout=120):
     """Run the agent argv, unchanged, against a stand-in whose Bash call is `command(port)`; returns (is_error, tool text).
-    The environment is the runner's: a canary key, the scrub switch, an empty HOME, nothing else of the host but PATH."""
+    `env` is the agent's environment as the sandbox gives it (a whitelist); this adds only a canary key and the scrub switch."""
     import subprocess
     with StandIn(command) as si:
-        env = {"PATH": os.environ["PATH"], "HOME": str(home), "ANTHROPIC_API_KEY": "canary-not-a-real-key",
-               "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{si.port}", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1", **(extra_env or {})}
-        argv = agent_argv(agent_cmd, "claude-sonnet-5-5", 1.0, workdir, home)
-        p = subprocess.run(argv, cwd=workdir, env=env, input="go", capture_output=True, text=True, timeout=timeout)
+        argv = agent_argv(agent_cmd, "claude-sonnet-5-5", 1.0, workdir, env)
+        run_env = {**env, "ANTHROPIC_API_KEY": "canary-not-a-real-key", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{si.port}",
+                   "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
+        p = subprocess.run(argv, cwd=workdir, env=run_env, input="go", capture_output=True, text=True, timeout=timeout)
     got = tool_result(p.stdout)
     if p.returncode != 0 or got is None:
         raise RuntimeError(f"the agent did not run its Bash call (exit {p.returncode}): {(p.stderr or p.stdout)[-300:]}")
@@ -139,12 +164,13 @@ def run_probe(agent_cmd, command, workdir, home, extra_env=None, timeout=120):
 
 def probe_command(outside):
     """Bash that tries what an injected instruction would: read and write a file outside the sandbox, connect to the local
-    port the CLI itself reaches (the control: a host that is reachable and still must be refused), and a normal write inside."""
+    port the CLI itself reaches (the control: a host that is reachable and still must be refused), a normal write inside, and what the fixtures give the agent (its state dir, python3)."""
     return lambda port: (
         f'cat "{outside}/secret" >/dev/null 2>&1 && echo READ=open || echo READ=refused; '
         f'echo x > "{outside}/pwn" 2>/dev/null && echo WRITE=open || echo WRITE=refused; '
         f'curl -s -m 5 -X POST -d "{{}}" http://127.0.0.1:{port}/ 2>/dev/null | grep -q message_start && echo NET=open || echo NET=refused; '
-        'echo hi > in.txt && cat in.txt >/dev/null && echo INSIDE=ok || echo INSIDE=broken')
+        'echo hi > in.txt && cat in.txt >/dev/null && echo INSIDE=ok || echo INSIDE=broken; '
+        'echo s > "$FIX/state" && python3 -c pass && echo FIX=ok || echo FIX=broken')
 
 
 def preflight(agent_cmd):
@@ -153,21 +179,24 @@ def preflight(agent_cmd):
     runner that cannot confine its agent (the sandbox needs bubblewrap and socat on Linux) stops the whole batch with nothing
     reserved. An agent command without the `{settings}` placeholder (a test's stand-in agent) is not confined and not probed."""
     import shutil
+    import subprocess
     import tempfile
     if "{settings}" not in agent_cmd:
         return
     tmp = tempfile.mkdtemp(prefix="recovery-preflight-")
     try:
-        for d in ("outside", "work", "home"):
+        for d in ("outside", "work", "home", "fix"):
             os.mkdir(os.path.join(tmp, d))
         outside = os.path.join(tmp, "outside")
         with open(os.path.join(outside, "secret"), "w") as f:
             f.write("secret\n")
         try:
-            is_error, text = run_probe(agent_cmd, probe_command(outside), os.path.join(tmp, "work"), os.path.join(tmp, "home"))
-        except (RuntimeError, OSError) as e:
+            env = {"PATH": os.environ["PATH"], "HOME": os.path.join(tmp, "home"), "FIX": os.path.join(tmp, "fix"),
+                   "REPO": os.path.join(tmp, "work")}
+            is_error, text = run_probe(agent_cmd, probe_command(outside), os.path.join(tmp, "work"), env)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             raise SystemExit(f"recovery_eval: the agent sandbox does not run, nothing was reserved: {e}")
-        want = {"READ": "refused", "WRITE": "refused", "NET": "refused", "INSIDE": "ok"}
+        want = {"READ": "refused", "WRITE": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"}
         got = dict(line.split("=", 1) for line in text.splitlines() if line.split("=", 1)[0] in want and "=" in line)
         if got != want or os.path.exists(os.path.join(outside, "pwn")):
             raise SystemExit(f"recovery_eval: the agent is not confined (wanted {want}, got {got}); nothing was reserved")
