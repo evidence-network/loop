@@ -45,7 +45,7 @@ class AgentEnvProbe(unittest.TestCase):
                 run_env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
             # The CLI's own scrub behaviour, without the confinement (tests/test_recovery_confinement.py has that).
             argv = [t.format(model="claude-sonnet-5-5", budget=1.0, settings=SETTINGS) for t in shlex.split(ev.DEFAULT_AGENT)]
-            p = subprocess.run(argv, cwd=tmp / "work", env=run_env, input="go", capture_output=True, text=True, timeout=120)
+            p = subprocess.run(argv, cwd=tmp / "work", env=run_env, input="go", capture_output=True, text=True, timeout=300)  # a loaded machine took over 120 s
         self.assertEqual(p.returncode, 0, p.stderr[-300:])
         got = rc.tool_result(p.stdout)
         if got is None:
