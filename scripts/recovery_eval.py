@@ -17,11 +17,12 @@ uncertain call leaves the run incomplete, and the gate refuses an incomplete run
 
 Paid-run controls (paid-batch-runs): one checkpoint file per seed under OUT/seeds, written atomically before the paid
 call (`started`) and after it (`done`); a finished seed is never run again; a seed left `started`, or whose call timed
-out or ended without a result, is `uncertain` (its cost is unknown, counted at --per-seed-usd against the cap) and is
+out or ended without a result, is `uncertain` (its cost is unknown, a reservation of 1.5x --per-seed-usd stays against the cap) and is
 replayed only by naming it in --replay after its usage is reconciled; every call's cost is appended to OUT/ledger.jsonl
 and never removed; the seed list, model, agent argv and release are frozen in OUT/frozen.json and a resume with
-different ones is refused; the run stops before a call that could pass --max-usd, and the agent is itself capped at
---per-seed-usd (claude --max-budget-usd). Standard library only.
+different ones is refused; the run starts no call whose 1.5x --per-seed-usd reservation could pass --max-usd on top of settled spend and
+unsettled reservations, and the agent is passed --per-seed-usd as claude --max-budget-usd, which is a client-side
+estimate (a call can end above it): the hard ceiling is the dedicated key's provider-side spend limit. Standard library only.
 """
 import argparse
 import hashlib
