@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: evidencebook main, resolved now
         id: eb
         run: |
@@ -40,5 +41,12 @@ jobs:
           echo "EVIDENCEBOOK_DIR=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
       - name: Runner and gate tests
         run: python3 -B -m unittest tests.test_recovery_eval -v
-      - name: The baseline matches its committed findings
-        run: python3 -B scripts/recovery_gate.py verify --evidencebook "$EVIDENCEBOOK_DIR"
+      - name: The baseline follows from its committed findings and does not lower the base branch's
+        env:
+          BASE: ${{ github.base_ref || 'main' }}
+        run: |
+          against=()
+          if git show "origin/$BASE:baseline/recovery.json" > "$RUNNER_TEMP/base-baseline.json" 2>/dev/null; then
+            against=(--against "$RUNNER_TEMP/base-baseline.json")
+          fi
+          python3 -B scripts/recovery_gate.py verify --evidencebook "$EVIDENCEBOOK_DIR" ${against[@]+"${against[@]}"}
