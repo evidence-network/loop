@@ -5,9 +5,7 @@ It shows two things the paid run depends on: CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 
 tool's environment (documented at https://code.claude.com/docs/en/env-vars, checked here against the installed CLI), and the
 default agent argv still lets the tool write and edit files in the sandbox (a bypass flag does not survive the scrub switch).
 Skips when the `claude` CLI is not installed."""
-import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys

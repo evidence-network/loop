@@ -62,6 +62,23 @@ class Probe(unittest.TestCase):
         _, text = rc.run_probe(agent_cmd, rc.probe_command(self.tmp / "outside"), self.tmp / "work", env)
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
 
+    def test_the_fixtures_python_shim_and_venv_run_inside_the_sandbox(self):
+        # The packs' fixtures put a python3 shim first on PATH that execs a venv outside the sandbox root (evidencebook's
+        # fixtures/lib/pack.sh); the confined shell must still run it.
+        venv = self.tmp / "venv"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "bin" / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        (venv / "bin" / "python").chmod(0o755)
+        (self.tmp / "fix" / "bin").mkdir()
+        shim = self.tmp / "fix" / "bin" / "python3"
+        shim.write_text(f'#!/bin/sh\nexec "{venv}/bin/python" "$@"\n')
+        shim.chmod(0o755)
+        env = {"PATH": f"{self.tmp / 'fix' / 'bin'}:{os.environ['PATH']}", "HOME": str(self.tmp / "home"),
+               "FIX": str(self.tmp / "fix"), "EB_RECOVERY_VENV": str(venv)}
+        command = lambda port: 'python3 -c "import sys; print(\\"PY=\\" + sys.executable)"'  # noqa: E731
+        _, text = rc.run_probe(ev.DEFAULT_AGENT, command, self.tmp / "work", env)
+        self.assertIn(f"PY={sys.executable}", text)
+
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
         got = self.probe(ev.DEFAULT_AGENT.replace("--settings {settings}", ""))
