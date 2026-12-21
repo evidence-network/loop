@@ -94,5 +94,18 @@ class GooseFetchTest(unittest.TestCase):
         self.assertNotEqual(self.fetch("capsulectl/v9.9.9").returncode, 0)
 
 
+class NodeDependenciesTest(unittest.TestCase):
+    def test_the_evidencebook_python_package_is_installed_into_the_node_venv_when_the_checkout_has_it(self):
+        """The node imports evidencebook.failure (evidencebook#2480); without the package in the venv it dies on import and
+        the MCP client reads "Connection closed" (loop#669). The install follows the venv's creation and is skipped for an
+        older commit that has no python/pyproject.toml."""
+        text = SETUP.read_text()
+        venv = text.index('python3 -m venv "$DEST/venv"')
+        guard = text.index('if [ -f "$DEST/src/python/pyproject.toml" ]; then')
+        install = text.index('-m pip install --quiet --disable-pip-version-check "$DEST/src/python"')
+        self.assertLess(venv, guard)
+        self.assertLess(guard, install)
+
+
 if __name__ == "__main__":
     unittest.main()

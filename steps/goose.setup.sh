@@ -56,4 +56,10 @@ GOWORK=off go -C "$DEST/capsule-engine/go" build -o "$DEST/bin/capsule-engine" .
 echo "$REPO $REF capsule-engine $CE_REPO $CE_REF capsule-cli $CLI_REPO $CLI_SHA" >"$DEST/bin/built-from"
 python3 -m venv "$DEST/venv"
 "$DEST/venv/bin/python" -m pip install --quiet --disable-pip-version-check cryptography "mcp==2.3.0" "websockets==17.4"
+# The node imports evidencebook.failure (evidencebook#2480), which lives in the checkout's python/ package and pulls the store
+# (capsule-evidence-store) in through its package import: install that package, or the node dies on import and the MCP client
+# reads "Connection closed" (loop#669). An older commit without python/pyproject.toml has no such import.
+if [ -f "$DEST/src/python/pyproject.toml" ]; then
+  "$DEST/venv/bin/python" -m pip install --quiet --disable-pip-version-check "$DEST/src/python"
+fi
 echo "goose: $REPO@$REF and $CE_REPO@$CE_REF in $DEST"
