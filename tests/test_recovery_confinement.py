@@ -84,26 +84,25 @@ class Probe(unittest.TestCase):
         _, text = rc.run_probe(ev.DEFAULT_AGENT, command, self.tmp / "work", env)
         self.assertIn(f"PY={sys.executable}", text)
 
-    def test_zz_diagnostic_linux(self):  # TEMPORARY: what the confined shell sees on the Linux runner
-        (self.tmp / "tmpsecret").write_text("s\n")
-        script = self.tmp / "work" / "diag.sh"
-        script.write_text("""
-echo TMPREAD=$(cat "$T/tmpsecret" 2>&1); echo HOMEREAD=$(cat "$O/secret" 2>&1)
-echo TMPW=$(echo x > "$T/tmpw" 2>&1 && echo open); echo HOMEW=$(echo x > "$O/w" 2>&1 && echo open)
-for f in "$T/tmpsecret" "$O/secret"; do
-  echo "COVER $f"
-  awk -v f="$f" 'index(f, $5)==1 && (substr(f, length($5)+1, 1)=="/" || $5=="/" || f==$5) {print length($5), $0}' /proc/self/mountinfo | sort -n | tail -3 | cut -c1-230
-done
-""")
-        (self.tmp / "t").mkdir()
-        cmd = lambda port: f'T="{self.tmp}" O="{self.outside}" sh diag.sh'  # noqa: E731
-        short = "/usr/bin:/bin:" + os.path.dirname(shutil.which("claude"))
-        base = {"HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
-        for name, extra in (("V1 tmpdir", {"PATH": os.environ["PATH"], "TMPDIR": str(self.tmp / "t")}),
-                            ("V2 shortpath", {"PATH": short}),
-                            ("V3 both", {"PATH": short, "TMPDIR": str(self.tmp / "t")})):
-            _, text = rc.run_probe(ev.DEFAULT_AGENT, cmd, self.tmp / "work", {**base, **extra})
-            print(f"DIAG {name}>>>\n" + text + "\n<<<DIAG", file=sys.stderr)
+    def test_zz_diagnostic_linux(self):  # TEMPORARY: the bwrap argv the CLI builds on the Linux runner
+        import subprocess
+        import threading
+        import time
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
+        print("SETTINGS " + rc.settings(self.tmp / "work", env), file=sys.stderr)
+        t = threading.Thread(target=lambda: rc.run_probe(ev.DEFAULT_AGENT, lambda port: "sleep 8", self.tmp / "work", env), daemon=True)
+        t.start()
+        seen = set()
+        for _ in range(60):
+            time.sleep(0.25)
+            out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+            for line in out.splitlines():
+                if "bwrap" in line and line not in seen and "ps -eo" not in line:
+                    seen.add(line)
+                    print("BWRAP " + line.replace(" --", "\n  --")[:6000], file=sys.stderr)
+            if seen:
+                break
+        t.join(30)
 
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
