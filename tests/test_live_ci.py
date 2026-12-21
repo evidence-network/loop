@@ -217,7 +217,20 @@ class EntrySh(unittest.TestCase):
         for line, reason in (("lab.sh tools exited 1: a step's pinned tool did not install in /x", "pinned tool did not install"),
                              ("lab.sh running failed: a node is down (see its stderr)", "lab.sh running failed"),
                              ("lab.sh check exited 2", "lab.sh check itself failed"),
-                             ("LOOP_LIVE_ENV /x/env is not readable", "env file could not be read")):
+                             ("LOOP_LIVE_ENV /x/env is not readable", "env file could not be read"),
+                             ("lab roll: lab.sh stage exited 1 (see /x/logs/live-stage.log); nothing was touched", "lab.sh stage failed before touching the lab"),
+                             ("lab roll: lab.sh stage printed no staged build (see /x/out)", "printed no staged build"),
+                             ("lab roll: lab.sh put-staged exited 1 (see /x/log)", "put-staged failed"),
+                             ("lab roll not started: 100s are left of the run's limit", "lab roll not started"),
+                             ("lab roll failed and rolled back: every node is on its previous build (see /x/log)", "rolled back"),
+                             ("lab roll refused before it changed anything: (see /x/log)", "refused before it changed anything"),
+                             ("lab roll failed and its rollback did not finish: /x/lock stays", "rollback did not finish"),
+                             ("lab roll timed out (exit 124): /x/lock stays", "lab roll timed out"),
+                             ("lab roll exited 9: the lab's state is unknown", "unexpected code"),
+                             ("lab roll done (the roll's own check passed), but lab.sh check then exited 1 (see /x/build.json)", "check or env file afterwards failed"),
+                             ("lab roll done, but sourcing LOOP_LIVE_ENV afterwards failed", "check or env file afterwards failed"),
+                             ("lab.sh put-src exited 1: this commit's lab/ did not reach /x", "put-src failed"),
+                             ("lab.sh running exited 3", "lab.sh running itself failed")):
             (state / "log").write_text(f"live_daily: {line}\n")
             out = self.call("status")[1]
             self.assertIn(reason, out)
