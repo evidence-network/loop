@@ -85,11 +85,13 @@ BRIDGE_PORT = 38080  # inside the container: socat's TCP side of the bridge to t
 class ApiProxy:
     """The container's only way out: a unix socket (in the sandbox root, which the container mounts) served by this process,
     forwarding every request to the model API with the runner's real key. The container holds a placeholder key and no
-    network, so what its shell can reach is this one endpoint, and nothing it runs sees the key."""
+    network, so what its shell can reach is this one endpoint, and nothing it runs sees the key. `key` is given only for the real
+    API: a stand-in's proxy (the preflight, the tests) never holds the runner's key."""
 
-    def __init__(self, sock_path, upstream):
+    def __init__(self, sock_path, upstream, key=None):
         u = urllib.parse.urlsplit(upstream)
         self.scheme, self.netloc = u.scheme, u.netloc
+        self.sock_path = sock_path
 
         outer = self
 
@@ -100,9 +102,9 @@ class ApiProxy:
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 headers = {k: v for k, v in self.headers.items()
                            if k.lower() not in ("host", "connection", "content-length", "accept-encoding")}
-                if os.environ.get("ANTHROPIC_API_KEY"):
+                if key:
                     headers = {k: v for k, v in headers.items() if k.lower() not in ("x-api-key", "authorization")}
-                    headers["x-api-key"] = os.environ["ANTHROPIC_API_KEY"]
+                    headers["x-api-key"] = key
                 conn = (http.client.HTTPSConnection if outer.scheme == "https" else http.client.HTTPConnection)(outer.netloc, timeout=600)
                 try:
                     conn.request("POST", self.path, body, headers)
@@ -139,21 +141,26 @@ class ApiProxy:
 _PROXIES = {}
 
 
-def container_argv(argv, workdir, env, upstream="https://api.anthropic.com"):
+def container_argv(argv, workdir, env, upstream=None):
     """`argv` run in a container that mounts only the sandbox root (the parent of `workdir`: the repository copy, the fixture
     state and HOME) read-write and the tools the fixtures run from read-only, with no network, no capabilities and a read-only
     root; the model API is reached through ApiProxy over a socket in the root."""
     root = os.path.dirname(os.path.realpath(workdir))
     sock = os.path.join(root, "api.sock")
-    if _PROXIES.get(sock) is None or _PROXIES[sock][1] != upstream:
-        _PROXIES[sock] = (ApiProxy(sock, upstream), upstream)
+    key = None
+    if upstream is None:  # the real API, with the runner's key
+        upstream, key = "https://api.anthropic.com", os.environ.get("ANTHROPIC_API_KEY")
+    if sock in _PROXIES:
+        _PROXIES.pop(sock).close()
+    _PROXIES[sock] = ApiProxy(sock, upstream, key)
+    name = f"recovery-agent-{os.getpid()}-{len(_PROXIES)}-{os.urandom(3).hex()}"
     read, _ = _dirs(env)
     ro = sorted({os.path.realpath(d) for d in read if os.path.isdir(d)} - {root})
     # The image has its own system tools: only the runner's added tool directories are mounted, never a system tree over them.
     ro = [d for d in ro if not d.startswith(root + os.sep) and not d.startswith(("/usr", "/bin", "/sbin", "/lib", "/etc", "/opt", "/snap"))]
     cenv = {**env, "PATH": env.get("PATH", "") + ":/usr/local/bin:/usr/bin:/bin", "ANTHROPIC_API_KEY": "placeholder-the-proxy-holds-the-key",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{BRIDGE_PORT}"}  # no scrub switch: it needs bubblewrap, and the key here is a placeholder
-    cmd = ["docker", "run", "--rm", "-i", "--init", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    cmd = ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
            "--pids-limit", "512", "--read-only", "--tmpfs", "/tmp:rw,exec", "--user", f"{os.getuid()}:{os.getgid()}", "-w", str(workdir),
            "-v", f"{root}:{root}"]
     for d in ro:
@@ -163,7 +170,28 @@ def container_argv(argv, workdir, env, upstream="https://api.anthropic.com"):
     return cmd + [IMAGE, "sh", "-c", f'socat TCP-LISTEN:{BRIDGE_PORT},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:{sock} & exec "$@"', "sh", *argv]
 
 
-def agent_argv(agent_cmd, model, budget, workdir, env, upstream="https://api.anthropic.com"):
+def client_env(argv, env):
+    """The environment to run `argv` with: the agent's own, except a docker client, which needs the host's PATH and its own config
+    (the container's environment is set by `-e` in the argv), the same for the preflight and the paid call."""
+    if argv and argv[0] == "docker":
+        return {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG") if k in os.environ}
+    return env
+
+
+def stop(argv):
+    """After the agent's run, however it ended: remove its container (a timeout kills only the docker client, and the agent
+    would keep running and spending) and close its API proxy. A no-op for an argv that is not a container's."""
+    import subprocess
+    if "--name" not in argv or argv[0] != "docker":
+        return
+    subprocess.run(["docker", "rm", "-f", argv[argv.index("--name") + 1]], capture_output=True)
+    root = next((a.split(":")[0] for a in argv if a.startswith("/") and ":" in a and a.split(":")[0] == a.split(":")[1]), None)
+    proxy = _PROXIES.pop(os.path.join(root, "api.sock"), None) if root else None
+    if proxy:
+        proxy.close()
+
+
+def agent_argv(agent_cmd, model, budget, workdir, env, upstream=None):
     """The agent's argv, the one place its `{settings}` placeholder is filled and the confinement applied (the runner, the
     preflight and the tests share it). In container mode the settings are empty (the container is the confinement) and the argv
     is wrapped to run in it; a command without the placeholder (a test's stand-in agent) is returned as it is."""
@@ -269,9 +297,11 @@ def run_probe(agent_cmd, command, workdir, env, timeout=120):
                    "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{si.port}"}
         if not container_mode():
             run_env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # the runner's own switch (macOS); a container holds only a placeholder key
-        if argv[0] == "docker":  # the docker client, not the agent, runs here: it needs the host's PATH (and its own config)
-            run_env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG") if k in os.environ}
-        p = subprocess.run(argv, cwd=workdir, env=run_env, input="go", capture_output=True, text=True, timeout=timeout)
+        run_env = client_env(argv, run_env)
+        try:
+            p = subprocess.run(argv, cwd=workdir, env=run_env, input="go", capture_output=True, text=True, timeout=timeout)
+        finally:
+            stop(argv)
     got = tool_result(p.stdout)
     if p.returncode != 0 or got is None:
         raise RuntimeError(f"the agent did not run its Bash call (exit {p.returncode}): {(p.stderr or p.stdout)[-300:]}")

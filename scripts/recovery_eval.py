@@ -137,10 +137,12 @@ def run_seed(seed, product, n, a, eb, begin):
             env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
             env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # claude's documented switch to keep credentials out of its Bash tool
         try:
-            p = subprocess.run(argv, cwd=s.repo, env=env, input=prompt(docs, shown), capture_output=True, text=True,
-                               timeout=1800)
+            p = subprocess.run(argv, cwd=s.repo, env=confine.client_env(argv, env), input=prompt(docs, shown), capture_output=True,
+                               text=True, timeout=1800)
         except subprocess.TimeoutExpired:
             return {"status": "uncertain", "why": "the agent call timed out; its cost is unknown"}
+        finally:
+            confine.stop(argv)  # a timed-out agent's container is removed; its proxy closed
         cost, cmds, is_err = parse_agent(p.stdout)
         if cost is None or p.returncode != 0:
             return {"status": "uncertain", "why": f"the agent exited {p.returncode} with no result event; its cost is unknown"}

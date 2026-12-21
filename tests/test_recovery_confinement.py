@@ -48,6 +48,16 @@ class Settings(unittest.TestCase):
         self.assertEqual(argv[argv.index("--tools") + 1], "Bash")  # the Bash sandbox is the agent's whole reach
         self.assertNotIn("{settings}", " ".join(argv))
 
+    def test_a_non_container_argv_is_left_alone(self):
+        env = {"HOME": "/h"}
+        self.assertIs(rc.client_env(["claude", "-p"], env), env)
+        rc.stop(["claude", "-p"])  # nothing to remove, nothing raised
+
+    def test_the_docker_client_gets_the_host_environment_not_the_agents(self):
+        got = rc.client_env(["docker", "run"], {"HOME": "/sandbox/home", "FIX": "/sandbox/fix"})
+        self.assertNotIn("FIX", got)
+        self.assertEqual(got.get("HOME"), os.environ.get("HOME"))
+
     def test_a_fake_agent_is_not_probed(self):
         rc.preflight("bash fake_agent.sh {model}")  # no placeholder: returns without starting anything
 
@@ -73,8 +83,10 @@ class Probe(unittest.TestCase):
     def test_the_fixtures_python_shim_and_venv_run_inside_the_sandbox(self):
         # The packs' fixtures put a python3 shim first on PATH that execs a venv outside the sandbox root (evidencebook's
         # fixtures/lib/pack.sh); the confined shell must still run it.
-        venv = self.tmp / "venv"
-        (venv / "bin").mkdir(parents=True)
+        # outside the sandbox root, as the runner's ~/.cache venv is: it reaches the agent only through EB_RECOVERY_VENV
+        venv = Path(tempfile.mkdtemp(prefix="recovery-confinement-venv-", dir=os.path.expanduser("~"))).resolve()
+        self.addCleanup(shutil.rmtree, venv, True)
+        (venv / "bin").mkdir()
         real = "/usr/bin/python3" if rc.container_mode() else sys.executable  # the container's own python
         (venv / "bin" / "python").write_text(f'#!/bin/sh\nexec "{real}" "$@"\n')
         (venv / "bin" / "python").chmod(0o755)
