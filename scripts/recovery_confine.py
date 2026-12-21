@@ -189,7 +189,9 @@ def stop(argv):
         return
     name = argv[argv.index("--name") + 1]
     try:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=120)
+        r = subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=120)  # -f: an absent container is fine
+        if r.returncode:
+            print(f"recovery_eval: could not remove the agent's container {name}: {r.stderr.strip()}", file=sys.stderr)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"recovery_eval: could not remove the agent's container {name}: {e}", file=sys.stderr)
     finally:  # the proxy goes either way

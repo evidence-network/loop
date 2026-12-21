@@ -59,16 +59,22 @@ class Settings(unittest.TestCase):
         self.assertEqual(got.get("HOME"), os.environ.get("HOME"))
 
     def test_a_readable_scoring_file_fails_the_preflight_and_a_failing_docker_still_closes_the_proxy(self):
-        with mock.patch.object(rc, "run_probe", lambda *a, **k: (False, "READ=refused\\nWRITE=refused\\nUNIX=refused\\nNET=refused\\n"
-                                                                    "INSIDE=ok\\nFIX=ok\\nSCORE=open\\n")), \
+        with mock.patch.object(rc, "run_probe", lambda *a, **k: (False, "READ=refused\nWRITE=refused\nUNIX=refused\nNET=refused\n"
+                                                                    "INSIDE=ok\nFIX=ok\nSCORE=open\n")), \
                 mock.patch.object(rc, "container_mode", lambda: False), self.assertRaises(SystemExit) as cm:
             rc.preflight(ev.DEFAULT_AGENT)
         self.assertIn("not confined", str(cm.exception))
         closed = []
         rc._PROXIES["n1"] = (mock.Mock(close=lambda: closed.append(1)), tempfile.mkdtemp())
-        with mock.patch.object(rc.subprocess if hasattr(rc, "subprocess") else subprocess, "run", side_effect=OSError("no docker")):
+        with mock.patch("subprocess.run", side_effect=OSError("no docker")):
             rc.stop(["docker", "run", "--name", "n1"])
         self.assertEqual(closed, [1])
+        rc._PROXIES["n2"] = (mock.Mock(close=lambda: closed.append(2)), tempfile.mkdtemp())
+        failed = mock.Mock(returncode=1, stderr="daemon down")
+        with mock.patch("subprocess.run", return_value=failed), mock.patch("sys.stderr") as err:
+            rc.stop(["docker", "run", "--name", "n2"])
+        self.assertIn("daemon down", "".join(c.args[0] for c in err.write.call_args_list))
+        self.assertEqual(closed, [1, 2])
         self.assertNotIn("n1", rc._PROXIES)
 
     def test_a_fake_agent_is_not_probed(self):
