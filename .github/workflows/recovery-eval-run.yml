@@ -29,9 +29,6 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    env:
-      # The agent is `claude -p`; the key is the repository's secret, never printed.
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,7 +61,7 @@ jobs:
         run: |
           only=()
           [ -z "$ONLY" ] || only=(--only "$ONLY")
-          python3 -B scripts/recovery_eval.py run --evidencebook "$EB" --out "findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}" \
+          python3 -B scripts/recovery_eval.py run --evidencebook "$EB" --out "findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" ${only[@]+"${only[@]}"}
       - uses: actions/upload-artifact@v4
         if: always()

@@ -49,7 +49,25 @@ def canonical(path):
 
 def follows_from_seeds(findings):
     res = json.loads((Path(findings) / "result.json").read_text())
-    return res == ev.summarize(findings), res
+    try:
+        return res == ev.summarize(findings), res
+    except (ValueError, KeyError):  # a seed listed twice, a checkpoint missing its fields
+        return False, res
+
+
+def expected_ids(eb):
+    seeds, _ = ev.load_seeds(eb)
+    return sorted(s["id"] for ss in seeds.values() for s in ss)
+
+
+def whole_run(eb, findings, result):
+    """None when the run covers exactly the real seeds, once each, and is complete; else why not."""
+    frozen = json.loads((Path(findings) / "frozen.json").read_text())
+    if sorted(frozen["seeds"]) != expected_ids(eb):
+        return "the run's seed list is not exactly the seeds of this evidencebook checkout (a full run scores each once)"
+    if not result["complete"]:
+        return f"the run is incomplete, not scored: {json.dumps(result['not_scored'])}"
+    return None
 
 
 def same_run(a, b):
@@ -65,8 +83,9 @@ def cmd_update(a):
     if not ok:
         print("refused: result.json does not follow from the run's seed checkpoints", file=sys.stderr)
         return 1
-    if not result["complete"]:
-        print(f"refused: the run is incomplete, not scored: {json.dumps(result['not_scored'])}", file=sys.stderr)
+    why = whole_run(a.evidencebook, findings, result)
+    if why:
+        print(f"refused: {why}", file=sys.stderr)
         return 1
     base = Path(a.baseline)
     old = findings / "result.json" if (a.rebaseline or not base.is_file()) else base
@@ -97,6 +116,10 @@ def cmd_verify(a):
     ok, res = follows_from_seeds(f)
     if not ok or dict(res, findings=doc["findings"]) != doc:
         print("refused: the baseline does not follow from its committed findings (hand-edited?)", file=sys.stderr)
+        return 1
+    why = whole_run(a.evidencebook, f, res)
+    if why:
+        print(f"refused: {why}", file=sys.stderr)
         return 1
     rc, out = compare(a.evidencebook, base, f / "result.json", doc["release"])
     if rc != 0:

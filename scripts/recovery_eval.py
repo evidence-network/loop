@@ -97,7 +97,9 @@ def parse_agent(stdout):
                     if isinstance(c, str):
                         cmds.append(c)
         elif ev.get("type") == "result":
-            cost = float(ev.get("total_cost_usd") or 0.0)
+            c = ev.get("total_cost_usd")
+            # A result without a usable cost is no result: the call may have cost money.
+            cost = float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0 else None
             err = bool(ev.get("is_error"))
     return cost, cmds, err
 
@@ -118,9 +120,12 @@ def run_seed(seed, product, n, a, eb, begin):
         docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD]
                            if ":" not in d and (Path(eb) / d).is_file())
         begin()
-        argv = shlex.split(a.agent_cmd.format(model=a.model, budget=a.per_seed_usd))
+        argv = [t.format(model=a.model, budget=a.per_seed_usd) for t in shlex.split(a.agent_cmd)]
+        env = dict(s.env)
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
         try:
-            p = subprocess.run(argv, cwd=s.repo, env=s.env, input=prompt(docs, shown), capture_output=True, text=True,
+            p = subprocess.run(argv, cwd=s.repo, env=env, input=prompt(docs, shown), capture_output=True, text=True,
                                timeout=1800)
         except subprocess.TimeoutExpired:
             return {"status": "uncertain", "why": "the agent call timed out; its cost is unknown"}
@@ -141,16 +146,37 @@ def checkpoint(out, seed_id):
     return Path(out) / "seeds" / (seed_id.replace("/", "__") + ".json")
 
 
-def ledger_spent(out, per_seed):
-    """USD spent: every ledger entry, plus the per-seed cap for each seed whose call is still uncertain."""
-    spent = 0.0
+RESERVE = 1.5  # claude's --max-budget-usd is a client-side estimate: a call can end above it, so each call reserves 1.5x
+
+
+def ledger_add(out, **entry):
+    with (Path(out) / "ledger.jsonl").open("a") as lf:
+        lf.write(json.dumps(dict(entry, at=time.time())) + "\n")
+        lf.flush()
+        os.fsync(lf.fileno())
+
+
+def ledger_calls(out):
+    """How many calls the ledger has seen: a call id is unique within the run."""
     lf = Path(out) / "ledger.jsonl"
+    return sum(1 for x in lf.read_text().splitlines() if '"reserve"' in x) if lf.exists() else 0
+
+
+def ledger_spent(out):
+    """USD spent or reserved: every settled call's cost, plus the reservation of each call that never settled."""
+    lf = Path(out) / "ledger.jsonl"
+    reserved, spent = {}, 0.0
     if lf.exists():
-        spent += sum(json.loads(x).get("cost_usd", 0.0) for x in lf.read_text().splitlines() if x.strip())
-    for f in (Path(out) / "seeds").glob("*.json"):
-        if json.loads(f.read_text()).get("status") in ("started", "uncertain"):
-            spent += per_seed
-    return spent
+        for line in lf.read_text().splitlines():
+            if not line.strip():
+                continue
+            e = json.loads(line)
+            if e["event"] == "reserve":
+                reserved[e["call"]] = e["usd"]
+            elif e["event"] == "settle":
+                reserved.pop(e["call"], None)
+                spent += e["cost_usd"]
+    return spent + sum(reserved.values())
 
 
 def cmd_run(a):
@@ -196,13 +222,16 @@ def cmd_run(a):
         if seed["status"] != "verified":
             write_atomic(f, json.dumps({"id": seed["id"], "status": "draft"}) + "\n")
             continue
-        if ledger_spent(out, a.per_seed_usd) + a.per_seed_usd > a.max_usd:
+        if ledger_spent(out) + RESERVE * a.per_seed_usd > a.max_usd:
             print(f"recovery_eval: stopping before {seed['id']}: the cap {a.max_usd} could be passed", file=sys.stderr)
             break
         started = []
 
-        def begin(f=f, seed=seed):
+        call = f"{seed['id']}#{ledger_calls(out)}"
+
+        def begin(f=f, seed=seed, call=call):
             started.append(1)
+            ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd)  # before the paid call, durably
             write_atomic(f, json.dumps({"id": seed["id"], "status": "started"}) + "\n")
         res = {"id": seed["id"]}
         try:
@@ -210,9 +239,8 @@ def cmd_run(a):
         except Exception as e:  # a provider, execution or schema failure is not a recovery failure
             res.update({"status": "uncertain" if started else "error", "why": f"{type(e).__name__}: {e}"})
         write_atomic(f, json.dumps(res) + "\n")
-        if res.get("cost_usd"):
-            with (out / "ledger.jsonl").open("a") as lf:
-                lf.write(json.dumps({"id": seed["id"], "cost_usd": res["cost_usd"], "at": time.time()}) + "\n")
+        if started and res.get("cost_usd") is not None:
+            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"])
     write_result(out)
 
 
@@ -220,6 +248,8 @@ def summarize(out):
     """The recovery-eval-result/v1 document recomputed from OUT/frozen.json and the seed checkpoints alone."""
     out = Path(out)
     frozen = json.loads((out / "frozen.json").read_text())
+    if len(set(frozen["seeds"])) != len(frozen["seeds"]):
+        raise ValueError("frozen.json lists a seed twice")
     states = {}
     for f in (out / "seeds").glob("*.json"):
         d = json.loads(f.read_text())

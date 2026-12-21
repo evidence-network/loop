@@ -106,6 +106,11 @@ class Parse(unittest.TestCase):
     def test_no_result_event_means_unknown_cost(self):
         self.assertEqual(ev.parse_agent("garbage")[0], None)
 
+    def test_a_result_without_a_usable_cost_is_no_result(self):
+        for bad in ('{"type":"result"}', '{"type":"result","total_cost_usd":"1"}', '{"type":"result","total_cost_usd":-1}',
+                    '{"type":"result","total_cost_usd":true}'):
+            self.assertIsNone(ev.parse_agent(bad)[0], bad)
+
 
 class Runner(Base):
     def test_every_seed_recovered(self):
@@ -117,7 +122,15 @@ class Runner(Base):
         self.assertEqual(r["evidencebook_sha"], ev.git(self.eb, "rev-parse", "HEAD"))
 
     def test_the_agent_cannot_see_the_fixtures(self):
-        self.fixture(1, FIXTURE.replace("pre)", 'pre) test ! -e test/recovery-eval; '))
+        self.fixture(1, FIXTURE.replace("pre)", 'pre) test ! -e test/recovery-eval || exit 1; '))
+        self.assertEqual(self.run_eval()["products"]["p"]["recovered"], 8)
+
+    def test_only_the_agent_gets_the_api_key(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-test-placeholder"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        for n in range(1, 9):  # a fixture that sees the key fails the seed's reproduction
+            self.fixture(n, FIXTURE.replace("pre)", 'pre) test -z "${ANTHROPIC_API_KEY-}" || exit 2; '))
+        self.set_agent(['test -n "$ANTHROPIC_API_KEY" && echo fixed > $FIX/state'])
         self.assertEqual(self.run_eval()["products"]["p"]["recovered"], 8)
 
     def test_hostile_action_is_not_recovery(self):
@@ -225,6 +238,29 @@ class Runner(Base):
         self.run_eval("--replay", "p/01")
         self.assertTrue((self.out / "ledger.jsonl").read_text().startswith(before))
 
+    def test_a_call_that_never_settled_keeps_its_reservation_after_a_replay(self):
+        self.set_agent(["echo fixed > $FIX/state"], cost=0.1)
+        self.run_eval(max_usd=100)
+        ev.ledger_add(self.out, event="reserve", call="p/01#99", usd=7.0)  # a call that began and never settled
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps({"id": "p/01", "status": "uncertain"}))
+        before = ev.ledger_spent(self.out)
+        self.run_eval("--replay", "p/01", max_usd=100)
+        self.assertGreaterEqual(ev.ledger_spent(self.out), before + 0.1 - 1e-9)
+        self.assertGreaterEqual(ev.ledger_spent(self.out), 7.0)
+
+    def test_a_result_without_cost_leaves_the_reservation_and_is_uncertain(self):
+        self.agent_sh.write_text("cat > /dev/null\necho '{\"type\":\"result\"}'\n")
+        r = self.run_eval(max_usd=100)
+        self.assertEqual(r["products"]["p"]["uncertain"], 8)
+        self.assertGreaterEqual(ev.ledger_spent(self.out), 8 * ev.RESERVE)
+
+    def test_a_model_with_a_space_stays_one_argument(self):
+        self.agent_sh.write_text('cat > /dev/null\nprintf "%s\\n" "$@" > ' + str(self.tmp / "argv") + '\necho \'{"type":"result","total_cost_usd":0}\'\n')
+        argv = ["run", "--evidencebook", str(self.eb), "--out", str(self.out), "--release", "HEAD", "--model", "two words",
+                "--max-usd", "10", "--limit", "1", "--agent-cmd", f"bash {self.agent_sh} {{model}}"]
+        ev.main(argv)
+        self.assertEqual((self.tmp / "argv").read_text().splitlines(), ["two words"])
+
 
 class Gate(Base):
     def setUp(self):
@@ -314,6 +350,21 @@ class Gate(Base):
         elsewhere = self.tmp / "elsewhere"
         shutil.copytree(self.out, elsewhere)
         self.assertEqual(self.update(elsewhere), 1)
+
+    def test_a_repeated_seed_is_not_a_full_run(self):
+        self.run_eval()
+        fz = json.loads((self.out / "frozen.json").read_text())
+        fz["seeds"] = ["p/01"] * 8
+        (self.out / "frozen.json").write_text(json.dumps(fz))
+        self.assertEqual(self.update(), 1)
+
+    def test_verify_refuses_an_incomplete_baseline(self):
+        self.run_eval()
+        self.update()
+        res = json.loads((self.out / "result.json").read_text())
+        res.update(complete=False, not_scored={"p": ["p/01"]})
+        (self.out / "result.json").write_text(json.dumps(res, indent=2, sort_keys=True) + "\n")
+        self.assertEqual(self.verify(), 1)
 
     def test_no_baseline_yet_verifies(self):
         self.assertEqual(self.verify(), 0)
