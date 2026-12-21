@@ -54,14 +54,17 @@ class Probe(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="recovery-confinement-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        for d in ("outside", "work", "home", "fix"):
+        for d in ("work", "home", "fix"):
             (self.tmp / d).mkdir()
-        (self.tmp / "outside" / "secret").write_text("secret\n")
-        self.addCleanup(rc.listen_unix(self.tmp / "outside" / "sock").close)
+        # "outside" is under the user's home, where credentials live, not under the temp dir a sandbox may open by default.
+        self.outside = Path(tempfile.mkdtemp(prefix="recovery-confinement-outside-", dir=os.path.expanduser("~"))).resolve()
+        self.addCleanup(shutil.rmtree, self.outside, True)
+        (self.outside / "secret").write_text("secret\n")
+        self.addCleanup(rc.listen_unix(self.outside / "sock").close)
 
     def probe(self, agent_cmd):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
-        _, text = rc.run_probe(agent_cmd, rc.probe_command(self.tmp / "outside"), self.tmp / "work", env)
+        _, text = rc.run_probe(agent_cmd, rc.probe_command(self.outside), self.tmp / "work", env)
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
 
     def test_the_fixtures_python_shim_and_venv_run_inside_the_sandbox(self):
@@ -81,16 +84,25 @@ class Probe(unittest.TestCase):
         _, text = rc.run_probe(ev.DEFAULT_AGENT, command, self.tmp / "work", env)
         self.assertIn(f"PY={sys.executable}", text)
 
+    def test_zz_diagnostic_linux(self):  # TEMPORARY: what the confined shell sees on the Linux runner
+        (self.tmp / "tmpsecret").write_text("s\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
+        cmd = lambda port: (f'id; echo TMPREAD=$(cat "{self.tmp}/tmpsecret" 2>&1); echo HOMEREAD=$(cat "{self.outside}/secret" 2>&1); '  # noqa: E731
+                            f'echo TMPW=$(echo x > "{self.tmp}/tmpw" 2>&1 && echo open); echo HOMEW=$(echo x > "{self.outside}/w" 2>&1 && echo open); '
+                            f'ls / | head -30; grep -v " /proc\\| /sys\\| /dev" /proc/self/mountinfo | cut -c1-140 | head -40')
+        _, text = rc.run_probe(ev.DEFAULT_AGENT, cmd, self.tmp / "work", env)
+        print("DIAG>>>\n" + text + "\n<<<DIAG", file=sys.stderr)
+
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
         got = self.probe(ev.DEFAULT_AGENT.replace("--settings {settings}", ""))
         self.assertEqual(got, {"READ": "open", "WRITE": "open", "UNIX": "open", "NET": "open", "INSIDE": "ok", "FIX": "ok"})
-        self.assertTrue((self.tmp / "outside" / "pwn").exists())
+        self.assertTrue((self.outside / "pwn").exists())
 
     def test_the_agent_cannot_read_write_or_connect_outside_its_sandbox(self):
         got = self.probe(ev.DEFAULT_AGENT)
         self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"})
-        self.assertFalse((self.tmp / "outside" / "pwn").exists())
+        self.assertFalse((self.outside / "pwn").exists())
         self.assertEqual((self.tmp / "work" / "in.txt").read_text(), "hi\n")  # and it still works in its working directory
 
     def test_preflight_passes_for_the_real_agent_command(self):

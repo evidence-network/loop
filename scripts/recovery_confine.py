@@ -203,10 +203,11 @@ def preflight(agent_cmd):
     if "{settings}" not in agent_cmd:
         return
     tmp = tempfile.mkdtemp(prefix="recovery-preflight-")
+    # The probe's "outside" is under the user's home (where credentials live), not under the temp dir the sandbox may open by default.
+    outside = tempfile.mkdtemp(prefix="recovery-preflight-outside-", dir=os.path.expanduser("~"))
     try:
-        for d in ("outside", "work", "home", "fix"):
+        for d in ("work", "home", "fix"):
             os.mkdir(os.path.join(tmp, d))
-        outside = os.path.join(tmp, "outside")
         with open(os.path.join(outside, "secret"), "w") as f:
             f.write("secret\n")
         sock = listen_unix(os.path.join(outside, "sock"))
@@ -224,3 +225,4 @@ def preflight(agent_cmd):
         if "sock" in locals():
             sock.close()
         shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(outside, ignore_errors=True)
