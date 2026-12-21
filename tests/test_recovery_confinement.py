@@ -58,6 +58,19 @@ class Settings(unittest.TestCase):
         self.assertNotIn("FIX", got)
         self.assertEqual(got.get("HOME"), os.environ.get("HOME"))
 
+    def test_a_readable_scoring_file_fails_the_preflight_and_a_failing_docker_still_closes_the_proxy(self):
+        with mock.patch.object(rc, "run_probe", lambda *a, **k: (False, "READ=refused\\nWRITE=refused\\nUNIX=refused\\nNET=refused\\n"
+                                                                    "INSIDE=ok\\nFIX=ok\\nSCORE=open\\n")), \
+                mock.patch.object(rc, "container_mode", lambda: False), self.assertRaises(SystemExit) as cm:
+            rc.preflight(ev.DEFAULT_AGENT)
+        self.assertIn("not confined", str(cm.exception))
+        closed = []
+        rc._PROXIES["n1"] = (mock.Mock(close=lambda: closed.append(1)), tempfile.mkdtemp())
+        with mock.patch.object(rc.subprocess if hasattr(rc, "subprocess") else subprocess, "run", side_effect=OSError("no docker")):
+            rc.stop(["docker", "run", "--name", "n1"])
+        self.assertEqual(closed, [1])
+        self.assertNotIn("n1", rc._PROXIES)
+
     def test_a_fake_agent_is_not_probed(self):
         rc.preflight("bash fake_agent.sh {model}")  # no placeholder: returns without starting anything
 
@@ -82,7 +95,7 @@ class Probe(unittest.TestCase):
     def probe(self, agent_cmd):
         env = {"PATH": rc.probe_path(), "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
         _, text = rc.run_probe(agent_cmd, rc.probe_command(self.outside, self.scoring), self.tmp / "work", env)
-        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
+        return rc.parse_markers(text)
 
     def test_the_fixtures_python_shim_and_venv_run_inside_the_sandbox(self):
         # The packs' fixtures put a python3 shim first on PATH that execs a venv outside the sandbox root (evidencebook's
@@ -151,8 +164,9 @@ class ContainerProbe(unittest.TestCase):
         self.addCleanup(rc.listen_unix(outside / "sock").close)
         env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp / "home"), "FIX": str(tmp / "fix")}
         argv = rc.container_argv(["sh", "-c", rc.probe_command(outside, scoring)(1)], tmp / "work", env)
+        self.addCleanup(rc.stop, argv)
         p = subprocess.run(argv, capture_output=True, text=True, timeout=120)
-        got = dict(line.split("=", 1) for line in p.stdout.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
+        got = rc.parse_markers(p.stdout)
         self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"},
                          p.stdout + p.stderr)
         self.assertFalse((outside / "pwn").exists())

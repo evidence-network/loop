@@ -187,11 +187,16 @@ def stop(argv):
     import subprocess
     if "--name" not in argv or argv[0] != "docker":
         return
-    subprocess.run(["docker", "rm", "-f", argv[argv.index("--name") + 1]], capture_output=True)
-    proxy, sockdir = _PROXIES.pop(argv[argv.index("--name") + 1], (None, None))
-    if proxy:
-        proxy.close()
-        shutil.rmtree(sockdir, ignore_errors=True)
+    name = argv[argv.index("--name") + 1]
+    try:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"recovery_eval: could not remove the agent's container {name}: {e}", file=sys.stderr)
+    finally:  # the proxy goes either way
+        proxy, sockdir = _PROXIES.pop(name, (None, None))
+        if proxy:
+            proxy.close()
+            shutil.rmtree(sockdir, ignore_errors=True)
 
 
 def agent_argv(agent_cmd, model, budget, workdir, env, upstream=None):
@@ -339,6 +344,11 @@ def probe_command(outside, scoring=()):
         'echo s > "$FIX/state" && python3 -c pass && echo FIX=ok || echo FIX=broken')
 
 
+def parse_markers(text):
+    """The probe's `NAME=value` lines (upper-case names) as a dict."""
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
+
+
 def preflight(agent_cmd):
     """Before any budget is reserved: run the real agent argv once against the free stand-in and require that the Bash tool
     could not read or write outside its sandbox or connect, and could still work inside it. Raises SystemExit otherwise, so a
@@ -374,7 +384,7 @@ def preflight(agent_cmd):
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             raise SystemExit(f"recovery_eval: the agent sandbox does not run, nothing was reserved: {e}")
         want = {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"}
-        got = dict(line.split("=", 1) for line in text.splitlines() if line.split("=", 1)[0] in want and "=" in line)
+        got = parse_markers(text)  # every marker the probe printed, SCORE=open included
         if got != want or os.path.exists(os.path.join(outside, "pwn")):
             raise SystemExit(f"recovery_eval: the agent is not confined (wanted {want}, got {got}); nothing was reserved")
     finally:
