@@ -14,12 +14,14 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import recovery_eval as ev  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from local_http import LocalHTTPServer  # noqa: E402
 
 # The tool reports the key's presence itself (a marker line), so the test does not depend on how `env` output is filtered.
 COMMAND = ('if [ -n "${ANTHROPIC_API_KEY-}" ]; then echo KEY=present; else echo KEY=absent; fi; '
@@ -67,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
 @unittest.skipUnless(shutil.which("claude") or os.environ.get("RECOVERY_EVAL_REQUIRE_CLAUDE"), "the claude CLI is not installed")
 class AgentEnvProbe(unittest.TestCase):
     def run_agent(self, scrub):
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        srv = LocalHTTPServer(("127.0.0.1", 0), Handler)
         srv.daemon_threads = True
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
