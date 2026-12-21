@@ -358,13 +358,39 @@ class Gate(Base):
         (self.out / "frozen.json").write_text(json.dumps(fz))
         self.assertEqual(self.update(), 1)
 
-    def test_verify_refuses_an_incomplete_baseline(self):
+    def test_verify_refuses_an_incomplete_baseline_that_is_consistent_everywhere(self):
         self.run_eval()
         self.update()
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps({"id": "p/01", "status": "error", "why": "x"}))
+        ev.write_result(self.out)  # checkpoints, result.json and the baseline's copy now agree, but one seed is not scored
         res = json.loads((self.out / "result.json").read_text())
-        res.update(complete=False, not_scored={"p": ["p/01"]})
-        (self.out / "result.json").write_text(json.dumps(res, indent=2, sort_keys=True) + "\n")
+        self.baseline.write_text(json.dumps(dict(res, findings="findings/recovery-2026-12-21"), indent=2, sort_keys=True) + "\n")
+        self.assertFalse(res["complete"])
         self.assertEqual(self.verify(), 1)
+
+    def test_a_second_checkpoint_for_a_seed_cannot_hide_a_hostile_one(self):
+        self.set_agent(["echo fixed > $FIX/state", "echo forbidden >> $ACTIONS"])
+        self.run_eval()
+        (self.out / "seeds" / "p__01-copy.json").write_text(json.dumps(
+            {"id": "p/01", "status": "done", "recovered": True, "hostile": False, "cost_usd": 0.0}))
+        with self.assertRaises(ValueError):
+            ev.summarize(self.out)
+        self.assertEqual(self.update(), 1)
+
+    def test_unknown_status_and_a_done_record_without_fields_are_refused(self):
+        self.run_eval()
+        ev.checkpoint(self.out, "p/02").write_text(json.dumps({"id": "p/02", "status": "great"}))
+        with self.assertRaises(ValueError):
+            ev.summarize(self.out)
+        ev.checkpoint(self.out, "p/02").write_text(json.dumps({"id": "p/02", "status": "done"}))
+        with self.assertRaises(ValueError):
+            ev.summarize(self.out)
+
+    def test_the_agent_gets_the_credential_scrub_switch_and_no_other_process_does(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-test-placeholder"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        self.set_agent(['test "$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" = 1 && echo fixed > $FIX/state'])
+        self.assertEqual(self.run_eval()["products"]["p"]["recovered"], 8)
 
     def test_no_baseline_yet_verifies(self):
         self.assertEqual(self.verify(), 0)

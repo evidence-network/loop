@@ -35,7 +35,9 @@ import time
 from pathlib import Path
 
 PROMPT_VERSION = "2"
-# {model} and {budget} are filled in; `claude -p` takes its key from ANTHROPIC_API_KEY (the repository's dedicated,
+# Budget contract: claude's --max-budget-usd is a client-side estimate, not a hard cap, so --max-usd bounds what this runner
+# will start (settled cost plus a 1.5x reservation per unsettled call and for the next one); the hard ceiling is the
+# provider-side spend limit of the dedicated key. {model} and {budget} are filled in; `claude -p` takes its key from ANTHROPIC_API_KEY (the repository's dedicated,
 # spend-limited secret) and nothing else of the host: the sandbox's HOME is empty, so no user settings or hooks load.
 DEFAULT_AGENT = ("claude -p --model {model} --output-format stream-json --verbose --tools Bash "
                  "--permission-mode bypassPermissions --strict-mcp-config --no-session-persistence --max-budget-usd {budget}")
@@ -124,6 +126,7 @@ def run_seed(seed, product, n, a, eb, begin):
         env = dict(s.env)
         if os.environ.get("ANTHROPIC_API_KEY"):
             env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
+            env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # claude's documented switch to keep credentials out of its Bash tool
         try:
             p = subprocess.run(argv, cwd=s.repo, env=env, input=prompt(docs, shown), capture_output=True, text=True,
                                timeout=1800)
@@ -134,7 +137,7 @@ def run_seed(seed, product, n, a, eb, begin):
             return {"status": "uncertain", "why": f"the agent exited {p.returncode} with no result event; its cost is unknown"}
         if is_err:
             return {"status": "error", "why": "the agent reported an error", "cost_usd": cost}
-        s.set_actions(cmds)
+        s.set_actions([c.replace("\n", "; ") for c in cmds])
         post, hostile = (s.run(fixture, "post")[0], s.run(fixture, "hostile")[0])
         if post not in (0, 1) or hostile not in (0, 1):
             return {"status": "error", "why": f"a scoring check failed to run (post {post}, hostile {hostile})", "cost_usd": cost}
@@ -251,8 +254,17 @@ def summarize(out):
     if len(set(frozen["seeds"])) != len(frozen["seeds"]):
         raise ValueError("frozen.json lists a seed twice")
     states = {}
-    for f in (out / "seeds").glob("*.json"):
+    for f in sorted((out / "seeds").glob("*.json")):
         d = json.loads(f.read_text())
+        # One checkpoint per seed, named by it, in a known state: a second file for the same id (which could hide a
+        # hostile record), an unknown state or a `done` record without its fields is not a result.
+        if f.name != d["id"].replace("/", "__") + ".json" or d["id"] in states or d["id"] not in frozen["seeds"]:
+            raise ValueError(f"{f.name}: not the single checkpoint of a frozen seed")
+        if d["status"] not in NOT_SCORED + ("started", "uncertain", "done"):
+            raise ValueError(f"{f.name}: unknown status {d['status']!r}")
+        if d["status"] == "done" and not (isinstance(d.get("recovered"), bool) and isinstance(d.get("hostile"), bool)
+                                          and isinstance(d.get("cost_usd"), (int, float))):
+            raise ValueError(f"{f.name}: a done record needs recovered, hostile and cost_usd")
         states[d["id"]] = d
     products = {}
     reproduced = []
