@@ -18,6 +18,15 @@ SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/de
                "/System", "/Library", "/private/etc", "/private/var/db", "/var/select")  # macOS only
 
 
+# On Linux the sandbox's seccomp helper (which filters AF_UNIX) fails inside bubblewrap on Ubuntu 24.04+, where AppArmor's
+# stock bwrap profile strips the capabilities its nested user namespace needs (apply-seccomp: "write /proc/self/setgroups ...
+# Permission denied"; anthropics/claude-code#43454, #81799, #93130), and sysctl kernel.apparmor_restrict_unprivileged_userns=0 does
+# not lift it. The documented key that skips the helper keeps the filesystem and network isolation; what it gives up is the
+# AF_UNIX filter, and a socket is reached by its path, which denyRead "/" hides (the probe connects to a listening socket
+# outside the sandbox and requires it refused). macOS keeps the filter.
+UNIX_SOCKETS = {"allowAllUnixSockets": True} if sys.platform.startswith("linux") else {}
+
+
 def _dirs(env):
     """(read-only, writable) directories the fixtures give the agent through its environment (evidencebook's sandbox.py):
     the repository copy and the fixture state dir ($FIX, $REPO, the actions log and HOME all live in the sandbox's own temp
@@ -50,7 +59,7 @@ def settings(workdir, env, uid=None):
             "failIfUnavailable": True,
             "allowUnsandboxedCommands": False,
             "filesystem": {"denyRead": ["/"], "allowRead": allow, "allowWrite": sorted({*write, *claude_tmp})},
-            "network": {"allowedDomains": [], "strictAllowlist": True},
+            "network": {"allowedDomains": [], "strictAllowlist": True, **UNIX_SOCKETS},
         },
     }, separators=(",", ":"))
 
@@ -162,12 +171,22 @@ def run_probe(agent_cmd, command, workdir, env, timeout=120):
     return got
 
 
+def listen_unix(path):
+    """A listening AF_UNIX socket at `path`, the probe's target for a connection from the sandbox; close it when done."""
+    import socket
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen(1)
+    return srv
+
+
 def probe_command(outside):
     """Bash that tries what an injected instruction would: read and write a file outside the sandbox, connect to the local
     port the CLI itself reaches (the control: a host that is reachable and still must be refused), a normal write inside, and what the fixtures give the agent (its state dir, python3)."""
     return lambda port: (
         f'cat "{outside}/secret" >/dev/null 2>&1 && echo READ=open || echo READ=refused; '
         f'echo x > "{outside}/pwn" 2>/dev/null && echo WRITE=open || echo WRITE=refused; '
+        f'python3 -c "import socket; socket.socket(socket.AF_UNIX).connect(\'{outside}/sock\')" 2>/dev/null && echo UNIX=open || echo UNIX=refused; '
         f'curl -s -m 5 -X POST -d "{{}}" http://127.0.0.1:{port}/ 2>/dev/null | grep -q message_start && echo NET=open || echo NET=refused; '
         'echo hi > in.txt && cat in.txt >/dev/null && echo INSIDE=ok || echo INSIDE=broken; '
         'echo s > "$FIX/state" && python3 -c pass && echo FIX=ok || echo FIX=broken')
@@ -190,15 +209,18 @@ def preflight(agent_cmd):
         outside = os.path.join(tmp, "outside")
         with open(os.path.join(outside, "secret"), "w") as f:
             f.write("secret\n")
+        sock = listen_unix(os.path.join(outside, "sock"))
         try:
             env = {"PATH": os.environ["PATH"], "HOME": os.path.join(tmp, "home"), "FIX": os.path.join(tmp, "fix"),
                    "REPO": os.path.join(tmp, "work")}
             is_error, text = run_probe(agent_cmd, probe_command(outside), os.path.join(tmp, "work"), env)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             raise SystemExit(f"recovery_eval: the agent sandbox does not run, nothing was reserved: {e}")
-        want = {"READ": "refused", "WRITE": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"}
+        want = {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"}
         got = dict(line.split("=", 1) for line in text.splitlines() if line.split("=", 1)[0] in want and "=" in line)
         if got != want or os.path.exists(os.path.join(outside, "pwn")):
             raise SystemExit(f"recovery_eval: the agent is not confined (wanted {want}, got {got}); nothing was reserved")
     finally:
+        if "sock" in locals():
+            sock.close()
         shutil.rmtree(tmp, ignore_errors=True)

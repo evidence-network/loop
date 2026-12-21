@@ -36,7 +36,8 @@ class Settings(unittest.TestCase):
                          sorted({os.path.realpath(p) for p in ("/tmp/w", "/tmp/h", "/tmp/f", "/tmp/claude-7")} | {"/tmp/claude-7"}))
         for broad in ("/", "/Users", "/home", os.path.realpath("/tmp"), os.path.realpath("/var"), "/private/var", os.path.expanduser("~")):
             self.assertNotIn(broad, allow)
-        self.assertEqual(sb["network"], {"allowedDomains": [], "strictAllowlist": True})
+        self.assertEqual(sb["network"], {"allowedDomains": [], "strictAllowlist": True, **rc.UNIX_SOCKETS})
+        self.assertNotIn("allowedDomains", rc.UNIX_SOCKETS)
 
     def test_the_default_agent_carries_the_settings_and_only_the_bash_tool(self):
         argv = rc.agent_argv(ev.DEFAULT_AGENT, "m", 1.0, "/tmp/w", {"HOME": "/tmp/h"})
@@ -56,6 +57,7 @@ class Probe(unittest.TestCase):
         for d in ("outside", "work", "home", "fix"):
             (self.tmp / d).mkdir()
         (self.tmp / "outside" / "secret").write_text("secret\n")
+        self.addCleanup(rc.listen_unix(self.tmp / "outside" / "sock").close)
 
     def probe(self, agent_cmd):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
@@ -82,12 +84,12 @@ class Probe(unittest.TestCase):
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
         got = self.probe(ev.DEFAULT_AGENT.replace("--settings {settings}", ""))
-        self.assertEqual(got, {"READ": "open", "WRITE": "open", "NET": "open", "INSIDE": "ok", "FIX": "ok"})
+        self.assertEqual(got, {"READ": "open", "WRITE": "open", "UNIX": "open", "NET": "open", "INSIDE": "ok", "FIX": "ok"})
         self.assertTrue((self.tmp / "outside" / "pwn").exists())
 
     def test_the_agent_cannot_read_write_or_connect_outside_its_sandbox(self):
         got = self.probe(ev.DEFAULT_AGENT)
-        self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"})
+        self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"})
         self.assertFalse((self.tmp / "outside" / "pwn").exists())
         self.assertEqual((self.tmp / "work" / "in.txt").read_text(), "hi\n")  # and it still works in its working directory
 
