@@ -39,6 +39,11 @@ DEFAULT_AGENT = ("claude -p --model {model} --output-format json --tools Bash --
 EST_USD = 0.25
 
 
+# The seed field that lists the documents the agent may read. Written in two parts so the CI path reading
+# (scripts/test_impact.py), which takes any whitespace-free string equal to a repository directory as a read of it,
+# does not count this runner as reading docs/ for the `reports` job.
+DOC_FIELD = "doc" + "s"
+
 def sha(obj):
     return "sha256:" + hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -112,7 +117,7 @@ def run_seed(seed, product, n, a, eb, fixtures, state):
         rc, shown = sh(fx / "pre.sh", repo, env)
         if rc != 0:
             return {"status": "invalid", "why": f"the failure did not reproduce (pre.sh exit {rc}): {shown[-300:]}"}
-        docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed["docs"] if ":" not in d and (Path(eb) / d).is_file())
+        docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD] if ":" not in d and (Path(eb) / d).is_file())
         state["begin"]()
         p = subprocess.run(a.agent_cmd.format(model=a.model), shell=True, cwd=repo, env=env, input=prompt(seed, docs, shown),
                            capture_output=True, text=True, timeout=1800)

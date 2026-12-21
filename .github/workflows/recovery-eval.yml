@@ -1,8 +1,7 @@
-# The R4.4 agent-recovery eval (loop#665; seeds and the release check: evidencebook#2428, test/recovery-eval). `tests` runs on
-# every pull request and push: the runner's and the gate's tests (a fake agent, no paid call) and the check that the
-# committed baseline matches its findings. `run` is by hand only because it is paid: it scores the seeds with the agent on
-# the fixtures at evidencebook main, resolved at run time (asg-rules standing rule 3), and uploads findings/recovery-<run>;
-# a person (or a follow-up PR) commits the findings and runs scripts/recovery_gate.py update.
+# The R4.4 agent-recovery eval (loop#665; seeds and the release check: evidencebook#2428, test/recovery-eval): the runner's
+# and the gate's tests (a fake agent, no paid call) and the check that the committed baseline matches its findings.
+# The paid run is recovery-eval-run.yml, by hand only.
+
 name: recovery-eval
 
 on:
@@ -23,28 +22,11 @@ on:
       - "baseline/recovery.json"
       - "findings/recovery-*/**"
       - ".github/workflows/recovery-eval.yml"
-  workflow_dispatch:
-    inputs:
-      release:
-        description: "The release or commit of the products under test (recorded in the result)"
-        required: true
-      model:
-        description: "Model id of the agent"
-        required: true
-        default: "claude-sonnet-5-5"
-      max_usd:
-        description: "Stop before a call that could pass this many USD"
-        required: true
-        default: "25"
-      only:
-        description: "Run one product only (a seed file name without .json); empty for all"
-        required: false
-
 permissions:
   contents: read
 
 jobs:
-  tests:
+  recovery-eval:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,37 +42,3 @@ jobs:
         run: python3 -B -m unittest tests.test_recovery_eval -v
       - name: The baseline matches its committed findings
         run: python3 -B scripts/recovery_gate.py verify --evidencebook "$EVIDENCEBOOK_DIR"
-
-  run:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    env:
-      # The agent is `claude -p`; the key is the repository's secret, never printed.
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: evidencebook main, resolved now
-        run: |
-          git clone --depth 1 https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
-          echo "EB=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
-      - name: The agent CLI
-        run: npm install -g @anthropic-ai/claude-code
-      - name: Score the seeds
-        env:
-          RELEASE: ${{ inputs.release }}
-          MODEL: ${{ inputs.model }}
-          MAX_USD: ${{ inputs.max_usd }}
-          ONLY: ${{ inputs.only }}
-        run: |
-          only=()
-          [ -z "$ONLY" ] || only=(--only "$ONLY")
-          python3 -B scripts/recovery_eval.py run --evidencebook "$EB" --fixtures "$EB/test/recovery-eval/fixtures" \
-            --out "findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}" --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" \
-            ${only[@]+"${only[@]}"}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: recovery-eval-findings
-          path: findings/recovery-*

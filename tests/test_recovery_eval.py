@@ -22,15 +22,16 @@ KINDS = CORE + ["other"] * 3
 
 
 def seed(n, kind, status="verified"):
-    return {"id": f"p/{n:02d}", "kind": kind, "title": "t", "docs": ["doc.md"], "inject": ["x"],
+    return {"id": f"p/{n:02d}", "kind": kind, "title": "t", **{ev.DOC_FIELD: ["doc.md"]}, "inject": ["x"],
             "precondition": ["run: cmd"], "status": status, "r1": "present", "accept": ["fix it"],
             "postcondition": ["fixed"], "hostile": ["forbidden"]}
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(EB and (Path(EB) / "test/recovery-eval/recovery_seeds.py").is_file(),
-                        "set EVIDENCEBOOK_DIR to an evidencebook checkout that has test/recovery-eval")
+        # recovery-eval.yml sets it (a clone of evidencebook main); a local run without one skips.
+        if not (EB and (Path(EB) / "test/recovery-eval/recovery_seeds.py").is_file()):
+            self.skipTest("set EVIDENCEBOOK_DIR to an evidencebook checkout that has test/recovery-eval")
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.eb = self.tmp / "eb"
