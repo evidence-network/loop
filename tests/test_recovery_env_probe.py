@@ -14,14 +14,16 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import recovery_eval as ev  # noqa: E402
 
-COMMAND = "env; echo hi > out.txt; sed -i.bak s/hi/ho/ out.txt; cat out.txt"
+# The tool reports the key's presence itself (a marker line), so the test does not depend on how `env` output is filtered.
+COMMAND = ('if [ -n "${ANTHROPIC_API_KEY-}" ]; then echo KEY=present; else echo KEY=absent; fi; '
+           "echo hi > out.txt; sed -i.bak s/hi/ho/ out.txt; cat out.txt")
 KEY = "canary-not-a-real-key"
 
 
@@ -44,6 +46,8 @@ def message(block, stop):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 20  # a stalled connection ends; the server must not outlive the test
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
         done = any(isinstance(m.get("content"), list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"])
@@ -59,11 +63,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(shutil.which("claude"), "the claude CLI is not installed")
+# CI installs the CLI and sets RECOVERY_EVAL_REQUIRE_CLAUDE=1, so a missing CLI fails there instead of skipping the probe.
+@unittest.skipUnless(shutil.which("claude") or os.environ.get("RECOVERY_EVAL_REQUIRE_CLAUDE"), "the claude CLI is not installed")
 class AgentEnvProbe(unittest.TestCase):
     def run_agent(self, scrub):
-        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        srv.daemon_threads = True
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -75,6 +82,7 @@ class AgentEnvProbe(unittest.TestCase):
             env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
         argv = [t.format(model="claude-sonnet-5-5", budget=1.0) for t in shlex.split(ev.DEFAULT_AGENT)]
         p = subprocess.run(argv, cwd=tmp / "work", env=env, input="go", capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr[-300:])
         for line in p.stdout.splitlines():
             try:
                 e = json.loads(line)
@@ -82,20 +90,24 @@ class AgentEnvProbe(unittest.TestCase):
                 continue
             if e.get("type") == "user":
                 c = e["message"]["content"][0]
-                return bool(c.get("is_error")), c["content"] if isinstance(c["content"], str) else json.dumps(c["content"])
-        self.fail(f"no tool result in the agent's output: {p.stdout[-300:]} {p.stderr[-300:]}")
+                if c.get("tool_use_id") != "toolu_1":
+                    continue
+                text = c["content"] if isinstance(c["content"], str) else json.dumps(c["content"])
+                out = tmp / "work" / "out.txt"
+                return bool(c.get("is_error")), text, out.read_text() if out.exists() else None
+        self.fail(f"no tool result for the Bash call: {p.stdout[-300:]} {p.stderr[-300:]}")
 
     def test_the_key_reaches_the_bash_tool_without_the_scrub_switch(self):
-        is_error, text = self.run_agent(scrub=False)
+        is_error, text, _ = self.run_agent(scrub=False)
         self.assertFalse(is_error, text[:200])
-        self.assertIn(KEY, text)  # the control: without the switch the tool's shell holds the key
+        self.assertIn("KEY=present", text)  # the control: without the switch the tool's shell holds the key
 
     def test_the_scrub_switch_removes_the_key_and_the_tool_still_works(self):
-        is_error, text = self.run_agent(scrub=True)
+        is_error, text, written = self.run_agent(scrub=True)
         self.assertFalse(is_error, text[:200])
+        self.assertIn("KEY=absent", text)
         self.assertNotIn(KEY, text)
-        self.assertNotIn("ANTHROPIC_API_KEY", text)
-        self.assertTrue(text.rstrip().endswith("ho"), text[-100:])  # the redirect and the in-place edit ran
+        self.assertEqual(written, "ho\n")  # the redirect and the in-place edit ran, in the working directory
 
 
 if __name__ == "__main__":
