@@ -10,6 +10,7 @@ on:
       - "scripts/recovery_eval.py"
       - "scripts/recovery_gate.py"
       - "tests/test_recovery_eval.py"
+      - "tests/test_recovery_env_probe.py"
       - "baseline/recovery.json"
       - "findings/recovery-*/**"
       - ".github/workflows/recovery-eval.yml"
@@ -19,6 +20,7 @@ on:
       - "scripts/recovery_eval.py"
       - "scripts/recovery_gate.py"
       - "tests/test_recovery_eval.py"
+      - "tests/test_recovery_env_probe.py"
       - "baseline/recovery.json"
       - "findings/recovery-*/**"
       - ".github/workflows/recovery-eval.yml"
@@ -39,8 +41,10 @@ jobs:
           git clone --depth 1 https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
           echo "sha=$(git -C "$RUNNER_TEMP/evidencebook" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "EVIDENCEBOOK_DIR=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
-      - name: Runner and gate tests
-        run: python3 -B -m unittest tests.test_recovery_eval -v
+      - name: The agent CLI (the free dry run of its env needs it)
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Runner, gate and agent-env tests
+        run: python3 -B -m unittest tests.test_recovery_eval tests.test_recovery_env_probe -v
       - name: The baseline follows from its committed findings and does not lower the base branch's
         env:
           BASE: ${{ github.base_ref || 'main' }}

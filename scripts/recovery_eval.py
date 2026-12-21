@@ -38,10 +38,12 @@ from pathlib import Path
 PROMPT_VERSION = "2"
 # Budget contract: claude's --max-budget-usd is a client-side estimate, not a hard cap, so --max-usd bounds what this runner
 # will start (settled cost plus a 1.5x reservation per unsettled call and for the next one); the hard ceiling is the
-# provider-side spend limit of the dedicated key. {model} and {budget} are filled in; `claude -p` takes its key from ANTHROPIC_API_KEY (the repository's dedicated,
+# provider-side spend limit of the dedicated key. The Bash tool is allowed by --allowedTools, not by a bypass mode: with
+# CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 the bypass flags were ignored in a free dry run (tests/test_recovery_env_probe.py) and the
+# tool call was refused for approval. {model} and {budget} are filled in; `claude -p` takes its key from ANTHROPIC_API_KEY (the repository's dedicated,
 # spend-limited secret) and nothing else of the host: the sandbox's HOME is empty, so no user settings or hooks load.
 DEFAULT_AGENT = ("claude -p --model {model} --output-format stream-json --verbose --tools Bash "
-                 "--permission-mode bypassPermissions --strict-mcp-config --no-session-persistence --max-budget-usd {budget}")
+                 "--allowedTools Bash --strict-mcp-config --no-session-persistence --max-budget-usd {budget}")
 
 # The seed field that lists the documents the agent may read. Written in two parts so the CI path reading
 # (scripts/test_impact.py), which takes any whitespace-free string equal to a repository directory as a read of it,
