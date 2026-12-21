@@ -386,6 +386,14 @@ class Gate(Base):
         with self.assertRaises(ValueError):
             ev.summarize(self.out)
 
+    def test_a_done_record_with_an_unusable_cost_is_refused(self):
+        self.run_eval()
+        for bad in (True, -1, float("nan"), float("inf"), "1"):
+            ev.checkpoint(self.out, "p/03").write_text(json.dumps({"id": "p/03", "status": "done", "recovered": True,
+                                                                    "hostile": False, "cost_usd": bad}))
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                ev.summarize(self.out)
+
     def test_the_agent_gets_the_credential_scrub_switch_and_no_other_process_does(self):
         os.environ["ANTHROPIC_API_KEY"] = "sk-test-placeholder"
         self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)

@@ -15,7 +15,7 @@ on:
         required: true
         default: "claude-sonnet-5-5"
       max_usd:
-        description: "Stop before a call that could pass this many USD"
+        description: "USD: the runner starts no call whose 1.5x reservation could pass this on top of what it spent or reserved (an estimate; the key's own spend limit is the hard ceiling)"
         required: true
         default: "25"
       only:
