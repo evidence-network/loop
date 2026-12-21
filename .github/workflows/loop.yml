@@ -30,6 +30,7 @@ on:
       - ".github/workflows/live-daily.yml"
       - ".github/workflows/nodes.yml"
       - ".github/workflows/personal-data.yml"
+      - ".github/workflows/recovery-eval.yml"
       - ".github/workflows/reports.yml"
       - ".github/workflows/stats.yml"
       - ".github/workflows/versions.yml"
