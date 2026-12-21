@@ -1,0 +1,70 @@
+# The paid half of the R4.4 agent-recovery eval (loop#665; seeds and fixtures: evidencebook#2428, test/recovery-eval), by hand
+# only: it scores the seeds with the agent on the fixtures of the evidencebook ref named by `release` (asg-rules standing
+# rule 3), and uploads findings/recovery-<run>; a person (or a follow-up PR) commits the findings and runs
+# scripts/recovery_gate.py update. The tests are recovery-eval.yml.
+name: recovery-eval-run
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "The release or commit of the products under test (recorded in the result)"
+        required: true
+      model:
+        description: "Model id of the agent"
+        required: true
+        default: "claude-sonnet-5-5"
+      max_usd:
+        description: "USD: the runner starts no call whose 1.5x reservation could pass this on top of what it spent or reserved (an estimate; the key's own spend limit is the hard ceiling)"
+        required: true
+        default: "25"
+      only:
+        description: "Run one product only (a seed file name without .json); empty for all"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: evidencebook at the release under test
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          git clone https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
+          git -C "$RUNNER_TEMP/evidencebook" checkout --detach "$RELEASE"
+          echo "EB=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
+      - name: The products' tools (released capsulectl and its book plugin) and the pack fixtures' venv
+        run: |
+          python3 scripts/get_release_tools.py --dest "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/capsulectl" plugin install "$RUNNER_TEMP/tools/capsulectl-book"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          python3 -m venv "$HOME/.cache/eb-recovery-eval-venv"
+          "$HOME/.cache/eb-recovery-eval-venv/bin/pip" install -q pyyaml rfc8785
+      - name: The agent CLI
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Score the seeds
+        env:
+          RELEASE: ${{ inputs.release }}
+          MODEL: ${{ inputs.model }}
+          MAX_USD: ${{ inputs.max_usd }}
+          ONLY: ${{ inputs.only }}
+          # The key is the repository's dedicated, spend-limited secret; only the agent's process gets it (the runner
+          # passes it through the sandbox environment, which carries no other credential).
+          ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
+        run: |
+          only=()
+          [ -z "$ONLY" ] || only=(--only "$ONLY")
+          python3 -B scripts/recovery_eval.py run --evidencebook "$EB" --out "findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" ${only[@]+"${only[@]}"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery-eval-findings
+          path: findings/recovery-*

@@ -1,0 +1,62 @@
+# The R4.4 agent-recovery eval (loop#665; seeds and the release check: evidencebook#2428, test/recovery-eval): the runner's
+# and the gate's tests (a fake agent, no paid call) and the check that the committed baseline matches its findings.
+# The paid run is recovery-eval-run.yml, by hand only.
+
+name: recovery-eval
+
+on:
+  pull_request:
+    paths:
+      - "scripts/recovery_eval.py"
+      - "scripts/recovery_gate.py"
+      - "tests/test_recovery_eval.py"
+      - "tests/test_recovery_env_probe.py"
+      - "baseline/recovery.json"
+      - "findings/recovery-*/**"
+      - ".github/workflows/recovery-eval.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/recovery_eval.py"
+      - "scripts/recovery_gate.py"
+      - "tests/test_recovery_eval.py"
+      - "tests/test_recovery_env_probe.py"
+      - "baseline/recovery.json"
+      - "findings/recovery-*/**"
+      - ".github/workflows/recovery-eval.yml"
+permissions:
+  contents: read
+
+jobs:
+  recovery-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: evidencebook main, resolved now
+        id: eb
+        run: |
+          git clone --depth 1 https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
+          echo "sha=$(git -C "$RUNNER_TEMP/evidencebook" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "EVIDENCEBOOK_DIR=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
+      - name: The agent CLI and the sandbox tools its Bash tool needs on Linux (the free dry run of its env needs them)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq socat bubblewrap
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+      - name: Runner, gate and agent-env tests
+        env:
+          RECOVERY_EVAL_REQUIRE_CLAUDE: "1"
+        run: python3 -B -m unittest tests.test_recovery_eval tests.test_recovery_env_probe -v
+      - name: The baseline follows from its committed findings and does not lower the base branch's
+        env:
+          BASE: ${{ github.base_ref || 'main' }}
+        run: |
+          against=()
+          if git show "origin/$BASE:baseline/recovery.json" > "$RUNNER_TEMP/base-baseline.json" 2>/dev/null; then
+            against=(--against "$RUNNER_TEMP/base-baseline.json")
+          fi
+          python3 -B scripts/recovery_gate.py verify --evidencebook "$EVIDENCEBOOK_DIR" ${against[@]+"${against[@]}"}

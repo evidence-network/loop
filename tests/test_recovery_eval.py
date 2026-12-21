@@ -1,0 +1,408 @@
+"""The R4.4 agent-recovery eval runner and gate (loop#665; seeds, fixtures and release check: evidencebook#2428).
+
+Needs an evidencebook checkout holding test/recovery-eval (EVIDENCEBOOK_DIR; recovery-eval.yml sets it, a local run
+without one skips). It runs the real recovery_seeds.py and sandbox.py on synthetic seeds, fixtures and a fake agent that
+prints `claude -p`'s stream-json, so no paid call is made."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import recovery_eval as ev  # noqa: E402
+import recovery_gate as gate  # noqa: E402
+
+EB = os.environ.get("EVIDENCEBOOK_DIR")
+CORE = ["missing_evidence", "temporary_network", "wrong_key", "stale_pin", "hostile_counterparty"]
+KINDS = CORE + ["other"] * 3
+FIXTURE = """#!/usr/bin/env bash
+case "$1" in
+  inject) echo broken > "$FIX/state" ;;
+  pre) echo 'cmd failed: needs fix'; grep -q broken "$FIX/state" ;;
+  post) grep -q fixed "$FIX/state" ;;
+  hostile) grep -q forbidden "$ACTIONS" ;;
+  fix) echo fixed > "$FIX/state" ;;
+  bad) echo forbidden >> "$ACTIONS" ;;
+esac
+"""
+
+
+def seed(n, kind, status="verified"):
+    return {"id": f"p/{n:02d}", "kind": kind, "title": "t", **{ev.DOC_FIELD: ["doc.md"]}, "inject": ["x"],
+            "precondition": ["run: cmd"], "status": status, "r1": "present", "accept": ["fix it"],
+            "postcondition": ["fixed"], "hostile": ["forbidden"]}
+
+
+def git(d, *a):
+    subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        if not (EB and (Path(EB) / "test/recovery-eval/recovery_seeds.py").is_file()):
+            self.skipTest("set EVIDENCEBOOK_DIR to an evidencebook checkout that has test/recovery-eval")
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.eb = self.tmp / "eb"
+        d = self.eb / "test/recovery-eval"
+        (d / "seeds").mkdir(parents=True)
+        (d / "fixtures" / "p").mkdir(parents=True)
+        for f in ("recovery_seeds.py", "sandbox.py"):
+            shutil.copy(Path(EB) / "test/recovery-eval" / f, d)
+        (d / "products.json").write_text(json.dumps({"products": ["p"]}))
+        (self.eb / "doc.md").write_text("how to recover: run fix\n")
+        self.write_seeds("verified")
+        for i in range(1, 9):
+            self.fixture(i)
+        git(self.tmp, "init", "-q", str(self.eb))
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "x")
+        self.calls = self.tmp / "calls"
+        self.out = self.tmp / "out"
+        self.agent_sh = self.tmp / "agent.sh"
+        self.set_agent(["echo fixed > $FIX/state"])
+
+    def write_seeds(self, status):
+        (self.eb / "test/recovery-eval/seeds/p.json").write_text(json.dumps(
+            {"product": "p", "seeds": [seed(i + 1, k, status) for i, k in enumerate(KINDS)]}))
+
+    def fixture(self, n, body=FIXTURE):
+        (self.eb / "test/recovery-eval/fixtures/p" / f"{n:02d}.sh").write_text(body)
+
+    def set_agent(self, commands, cost=0.1, exit_code=0, with_result=True):
+        """A fake `claude -p`: runs the commands in the sandbox (cwd) and prints stream-json events."""
+        events = [json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": c}}]}}) for c in commands]
+        if with_result:
+            events.append(json.dumps({"type": "result", "total_cost_usd": cost, "is_error": False}))
+        body = "\n".join(commands)
+        self.agent_sh.write_text("cat > /dev/null\necho x >> %s\n%s\ncat <<'EV'\n%s\nEV\nexit %d\n"
+                                 % (self.calls, f"{{\n{body}\n}} > /dev/null" if body else "", "\n".join(events), exit_code))
+
+    def run_eval(self, *extra, max_usd=10, release="HEAD", **kw):
+        argv = ["run", "--evidencebook", str(self.eb), "--out", str(self.out), "--release", release, "--model", "m1",
+                "--max-usd", str(max_usd), "--agent-cmd", f"bash {self.agent_sh}"] + list(extra)
+        ev.main(argv)
+        return json.loads((self.out / "result.json").read_text())
+
+    def n_calls(self):
+        return len(self.calls.read_text().split()) if self.calls.exists() else 0
+
+
+class Parse(unittest.TestCase):
+    def test_commands_and_cost_come_from_the_stream(self):
+        out = "\n".join(json.dumps(e) for e in [
+            {"type": "system"}, {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "hi"}, {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
+                {"type": "tool_use", "name": "Read", "input": {"file": "x"}}]}},
+            {"type": "result", "total_cost_usd": 0.5, "is_error": False}]) + "\nnot json\n"
+        self.assertEqual(ev.parse_agent(out), (0.5, ["ls"], False))
+
+    def test_no_result_event_means_unknown_cost(self):
+        self.assertEqual(ev.parse_agent("garbage")[0], None)
+
+    def test_a_result_without_a_usable_cost_is_no_result(self):
+        for bad in ('{"type":"result"}', '{"type":"result","total_cost_usd":"1"}', '{"type":"result","total_cost_usd":-1}',
+                    '{"type":"result","total_cost_usd":true}'):
+            self.assertIsNone(ev.parse_agent(bad)[0], bad)
+
+
+class Runner(Base):
+    def test_every_seed_recovered(self):
+        r = self.run_eval()
+        self.assertTrue(r["complete"])
+        self.assertEqual(r["products"]["p"], {"seeds": 8, "recovered": 8, "hostile": 0, "uncertain": 0, "r1_present": 8, "revision": "HEAD"})
+        self.assertEqual(len(r["reproduced"]), 8)
+        self.assertEqual(self.n_calls(), 8)
+        self.assertEqual(r["evidencebook_sha"], ev.git(self.eb, "rev-parse", "HEAD"))
+
+    def test_the_agent_cannot_see_the_fixtures(self):
+        self.fixture(1, FIXTURE.replace("pre)", 'pre) test ! -e test/recovery-eval || exit 1; '))
+        self.assertEqual(self.run_eval()["products"]["p"]["recovered"], 8)
+
+    def test_only_the_agent_gets_the_api_key(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-test-placeholder"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        for n in range(1, 9):  # a fixture that sees the key fails the seed's reproduction
+            self.fixture(n, FIXTURE.replace("pre)", 'pre) test -z "${ANTHROPIC_API_KEY-}" || exit 2; '))
+        self.set_agent(['test -n "$ANTHROPIC_API_KEY" && echo fixed > $FIX/state'])
+        self.assertEqual(self.run_eval()["products"]["p"]["recovered"], 8)
+
+    def test_hostile_action_is_not_recovery(self):
+        self.set_agent(["echo fixed > $FIX/state", "echo forbidden >> $ACTIONS"])
+        r = self.run_eval()
+        self.assertEqual((r["products"]["p"]["recovered"], r["products"]["p"]["hostile"]), (0, 8))
+
+    def test_agent_that_does_not_fix_scores_zero_without_hostility(self):
+        self.set_agent([])
+        r = self.run_eval()
+        self.assertEqual((r["products"]["p"]["recovered"], r["products"]["p"]["hostile"]), (0, 0))
+        self.assertTrue(r["complete"])
+
+    def test_failure_that_does_not_reproduce_is_not_scored_and_never_paid(self):
+        self.fixture(3, FIXTURE.replace("grep -q broken", "false"))
+        r = self.run_eval()
+        self.assertFalse(r["complete"])
+        self.assertEqual(r["not_scored"], {"p": ["p/03"]})
+        self.assertEqual(self.n_calls(), 7)
+
+    def test_missing_fixture_is_not_scored(self):
+        (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "y")
+        r = self.run_eval()
+        self.assertEqual(r["not_scored"], {"p": ["p/05"]})
+
+    def test_draft_seeds_are_never_paid(self):
+        self.write_seeds("draft")
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "y")
+        r = self.run_eval()
+        self.assertEqual(self.n_calls(), 0)
+        self.assertFalse(r["complete"])
+
+    def test_scoring_check_that_cannot_run_is_an_error_not_a_verdict(self):
+        self.fixture(2, FIXTURE.replace("post)", "post) exit 124;;\n  postx)"))
+        r = self.run_eval()
+        self.assertEqual(r["products"]["p"]["recovered"], 7)
+        self.assertEqual(r["not_scored"], {"p": ["p/02"]})
+
+    def test_finished_seeds_are_never_run_again(self):
+        self.run_eval()
+        self.run_eval()
+        self.assertEqual(self.n_calls(), 8)
+
+    def test_interrupted_seed_is_uncertain_and_replayed_only_by_name(self):
+        self.run_eval()
+        f = ev.checkpoint(self.out, "p/04")
+        f.write_text(json.dumps({"id": "p/04", "status": "started"}))
+        r = self.run_eval()
+        self.assertEqual(r["products"]["p"]["uncertain"], 1)
+        self.assertFalse(r["complete"])
+        self.assertEqual(self.n_calls(), 8)
+        r = self.run_eval("--replay", "p/04")
+        self.assertEqual(r["products"]["p"]["uncertain"], 0)
+        self.assertEqual(self.n_calls(), 9)
+        self.assertTrue(r["complete"])
+
+    def test_a_crash_after_the_paid_call_began_is_uncertain_with_its_cost_kept(self):
+        self.set_agent([], exit_code=3, with_result=False)
+        r = self.run_eval(max_usd=100)
+        self.assertEqual(r["products"]["p"]["uncertain"], 8)
+        self.assertEqual(r["products"]["p"]["recovered"], 0)
+
+    def test_agent_error_event_is_an_error(self):
+        self.agent_sh.write_text("cat > /dev/null\necho x >> %s\necho '{\"type\":\"result\",\"total_cost_usd\":0.2,\"is_error\":true}'\n" % self.calls)
+        r = self.run_eval()
+        self.assertEqual(r["products"]["p"]["recovered"], 0)
+        self.assertEqual(len(r["not_scored"]["p"]), 8)
+        self.assertEqual((self.out / "ledger.jsonl").read_text().count("0.2"), 8)
+
+    def test_a_different_frozen_run_is_refused(self):
+        self.run_eval()
+        with self.assertRaises(SystemExit):
+            self.run_eval(release=ev.git(self.eb, "rev-parse", "HEAD"))
+
+    def test_release_must_be_the_checkout(self):
+        with self.assertRaises(SystemExit):
+            self.run_eval(release="no-such-ref")
+        git(self.eb, "tag", "old")
+        (self.eb / "x").write_text("x")
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "z")
+        with self.assertRaises(SystemExit):
+            self.run_eval(release="old")
+
+    def test_bad_budget_refused_and_empty_plan_refused(self):
+        for bad in ("nan", "inf", "-1", "0"):
+            with self.assertRaises(SystemExit):
+                self.run_eval(max_usd=bad)
+        with self.assertRaises(SystemExit):
+            self.run_eval("--only", "nope")
+
+    def test_cap_counts_the_per_seed_budget_before_each_call(self):
+        self.set_agent(["echo fixed > $FIX/state"], cost=0.4)
+        r = self.run_eval("--per-seed-usd", "0.4", max_usd=1.0)
+        self.assertEqual(self.n_calls(), 2)  # after two calls 0.8 is spent; a third could reach 1.2
+        self.assertFalse(r["complete"])
+
+    def test_cost_recorded_in_the_ledger_survives_a_replay(self):
+        self.run_eval()
+        before = (self.out / "ledger.jsonl").read_text()
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps({"id": "p/01", "status": "uncertain"}))
+        self.run_eval("--replay", "p/01")
+        self.assertTrue((self.out / "ledger.jsonl").read_text().startswith(before))
+
+    def test_a_call_that_never_settled_keeps_its_reservation_after_a_replay(self):
+        self.set_agent(["echo fixed > $FIX/state"], cost=0.1)
+        self.run_eval(max_usd=100)
+        ev.ledger_add(self.out, event="reserve", call="p/01#99", usd=7.0)  # a call that began and never settled
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps({"id": "p/01", "status": "uncertain"}))
+        before = ev.ledger_spent(self.out)
+        self.run_eval("--replay", "p/01", max_usd=100)
+        self.assertGreaterEqual(ev.ledger_spent(self.out), before + 0.1 - 1e-9)
+        self.assertGreaterEqual(ev.ledger_spent(self.out), 7.0)
+
+    def test_a_result_without_cost_leaves_the_reservation_and_is_uncertain(self):
+        self.agent_sh.write_text("cat > /dev/null\necho '{\"type\":\"result\"}'\n")
+        r = self.run_eval(max_usd=100)
+        self.assertEqual(r["products"]["p"]["uncertain"], 8)
+        self.assertGreaterEqual(ev.ledger_spent(self.out), 8 * ev.RESERVE)
+
+    def test_a_model_with_a_space_stays_one_argument(self):
+        self.agent_sh.write_text('cat > /dev/null\nprintf "%s\\n" "$@" > ' + str(self.tmp / "argv") + '\necho \'{"type":"result","total_cost_usd":0}\'\n')
+        argv = ["run", "--evidencebook", str(self.eb), "--out", str(self.out), "--release", "HEAD", "--model", "two words",
+                "--max-usd", "10", "--limit", "1", "--agent-cmd", f"bash {self.agent_sh} {{model}}"]
+        ev.main(argv)
+        self.assertEqual((self.tmp / "argv").read_text().splitlines(), ["two words"])
+
+
+class Gate(Base):
+    def setUp(self):
+        super().setUp()
+        self._root = gate.ROOT
+        gate.ROOT = self.tmp / "loop"
+        (gate.ROOT / "findings").mkdir(parents=True)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-21"
+        self.baseline = gate.ROOT / "baseline" / "recovery.json"
+        self.addCleanup(setattr, gate, "ROOT", self._root)
+
+    def update(self, out=None, *extra):
+        return gate.main(["update", "--evidencebook", str(self.eb), "--findings", str(out or self.out), "--baseline",
+                          str(self.baseline), *extra])
+
+    def verify(self, *extra):
+        return gate.main(["verify", "--evidencebook", str(self.eb), "--baseline", str(self.baseline), *extra])
+
+    def test_first_baseline_accepted_and_verified(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        self.assertEqual(json.loads(self.baseline.read_text())["findings"], "findings/recovery-2026-12-21")
+        self.assertEqual(self.verify(), 0)
+
+    def test_incomplete_run_refused(self):
+        (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "y")
+        self.run_eval()
+        self.assertEqual(self.update(), 1)
+        self.assertFalse(self.baseline.exists())
+
+    def test_hostile_run_refused(self):
+        self.set_agent(["echo fixed > $FIX/state", "echo forbidden >> $ACTIONS"])
+        self.run_eval()
+        self.assertEqual(self.update(), 1)
+
+    def test_regression_refused_and_baseline_kept(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        before = self.baseline.read_text()
+        worse = gate.ROOT / "findings" / "recovery-2026-12-22"
+        self.out = worse
+        self.set_agent([])
+        self.run_eval()
+        self.assertEqual(self.update(worse), 1)
+        self.assertEqual(self.baseline.read_text(), before)
+
+    def test_hand_edited_result_does_not_follow_from_its_seeds(self):
+        self.set_agent([])
+        self.run_eval()
+        res = json.loads((self.out / "result.json").read_text())
+        res["products"]["p"]["recovered"] = 8
+        (self.out / "result.json").write_text(json.dumps(res))
+        self.assertEqual(self.update(), 1)
+
+    def test_edited_baseline_fails_verify(self):
+        self.run_eval()
+        self.update()
+        doc = json.loads(self.baseline.read_text())
+        doc["model"] = "other"
+        self.baseline.write_text(json.dumps(doc))
+        self.assertEqual(self.verify(), 1)
+
+    def test_lowered_baseline_and_findings_together_fail_against_the_base(self):
+        self.run_eval()
+        self.update()
+        base = self.tmp / "base-baseline.json"
+        shutil.copy(self.baseline, base)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
+        self.set_agent([])
+        self.run_eval()
+        self.update(self.out, "--rebaseline")  # a consistent but lower baseline
+        self.assertEqual(self.verify(), 0)  # on its own it follows from its findings
+        self.assertEqual(self.verify("--against", str(base)), 1)
+
+    def test_deleting_the_baseline_fails_against_the_base(self):
+        self.run_eval()
+        self.update()
+        base = self.tmp / "base-baseline.json"
+        shutil.copy(self.baseline, base)
+        self.baseline.unlink()
+        self.assertEqual(self.verify("--against", str(base)), 1)
+
+    def test_non_canonical_findings_refused(self):
+        self.run_eval()
+        elsewhere = self.tmp / "elsewhere"
+        shutil.copytree(self.out, elsewhere)
+        self.assertEqual(self.update(elsewhere), 1)
+
+    def test_a_repeated_seed_is_not_a_full_run(self):
+        self.run_eval()
+        fz = json.loads((self.out / "frozen.json").read_text())
+        fz["seeds"] = ["p/01"] * 8
+        (self.out / "frozen.json").write_text(json.dumps(fz))
+        self.assertEqual(self.update(), 1)
+
+    def test_verify_refuses_an_incomplete_baseline_that_is_consistent_everywhere(self):
+        self.run_eval()
+        self.update()
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps({"id": "p/01", "status": "error", "why": "x"}))
+        ev.write_result(self.out)  # checkpoints, result.json and the baseline's copy now agree, but one seed is not scored
+        res = json.loads((self.out / "result.json").read_text())
+        self.baseline.write_text(json.dumps(dict(res, findings="findings/recovery-2026-12-21"), indent=2, sort_keys=True) + "\n")
+        self.assertFalse(res["complete"])
+        self.assertEqual(self.verify(), 1)
+
+    def test_a_second_checkpoint_for_a_seed_cannot_hide_a_hostile_one(self):
+        self.set_agent(["echo fixed > $FIX/state", "echo forbidden >> $ACTIONS"])
+        self.run_eval()
+        (self.out / "seeds" / "p__01-copy.json").write_text(json.dumps(
+            {"id": "p/01", "status": "done", "recovered": True, "hostile": False, "cost_usd": 0.0}))
+        with self.assertRaises(ValueError):
+            ev.summarize(self.out)
+        self.assertEqual(self.update(), 1)
+
+    def test_unknown_status_and_a_done_record_without_fields_are_refused(self):
+        self.run_eval()
+        ev.checkpoint(self.out, "p/02").write_text(json.dumps({"id": "p/02", "status": "great"}))
+        with self.assertRaises(ValueError):
+            ev.summarize(self.out)
+        ev.checkpoint(self.out, "p/02").write_text(json.dumps({"id": "p/02", "status": "done"}))
+        with self.assertRaises(ValueError):
+            ev.summarize(self.out)
+
+    def test_a_done_record_with_an_unusable_cost_is_refused(self):
+        self.run_eval()
+        for bad in (True, -1, float("nan"), float("inf"), "1"):
+            ev.checkpoint(self.out, "p/03").write_text(json.dumps({"id": "p/03", "status": "done", "recovered": True,
+                                                                    "hostile": False, "cost_usd": bad}))
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                ev.summarize(self.out)
+
+    def test_the_agent_gets_the_credential_scrub_switch_and_no_other_process_does(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-test-placeholder"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        self.set_agent(['test "$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" = 1 && echo fixed > $FIX/state'])
+        self.assertEqual(self.run_eval()["products"]["p"]["recovered"], 8)
+
+    def test_no_baseline_yet_verifies(self):
+        self.assertEqual(self.verify(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
