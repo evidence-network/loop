@@ -89,7 +89,7 @@ class Probe(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
         cmd = lambda port: (f'id; echo TMPREAD=$(cat "{self.tmp}/tmpsecret" 2>&1); echo HOMEREAD=$(cat "{self.outside}/secret" 2>&1); '  # noqa: E731
                             f'echo TMPW=$(echo x > "{self.tmp}/tmpw" 2>&1 && echo open); echo HOMEW=$(echo x > "{self.outside}/w" 2>&1 && echo open); '
-                            f'ls / | head -30; grep -v " /proc\\| /sys\\| /dev" /proc/self/mountinfo | cut -c1-140 | head -40')
+                            f'cut -d" " -f4,5 /proc/self/mountinfo | grep -E " /(home|tmp)" | cut -c1-200; ls -la "{self.outside}" | head -5')
         _, text = rc.run_probe(ev.DEFAULT_AGENT, cmd, self.tmp / "work", env)
         print("DIAG>>>\n" + text + "\n<<<DIAG", file=sys.stderr)
 
