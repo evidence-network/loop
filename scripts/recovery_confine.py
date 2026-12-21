@@ -48,7 +48,8 @@ def settings(workdir, env, uid=None):
     read, write = _dirs(env)
     write = sorted({os.path.realpath(p) for p in (workdir, *write)})
     # Claude Code keeps the tool's captured output under /tmp/claude-<uid>; without it the shell cannot report anything.
-    claude_tmp = sorted({f"/tmp/claude-{uid}", os.path.realpath(f"/tmp/claude-{uid}")})
+    tmpdir = env.get("TMPDIR") or "/tmp"
+    claude_tmp = sorted({f"{tmpdir}/claude-{uid}", os.path.realpath(f"{tmpdir}/claude-{uid}")})
     # A symlink such as macOS /tmp is itself a path the shell must be able to look at to reach the real directory behind it.
     links = [p for p in ("/tmp", "/var") if os.path.islink(p)]
     allow = sorted({*write, *(os.path.realpath(p) for p in read), *claude_tmp, *links,

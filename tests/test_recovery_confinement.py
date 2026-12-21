@@ -95,10 +95,15 @@ for f in "$T/tmpsecret" "$O/secret"; do
   awk -v f="$f" 'index(f, $5)==1 && (substr(f, length($5)+1, 1)=="/" || $5=="/" || f==$5) {print length($5), $0}' /proc/self/mountinfo | sort -n | tail -3 | cut -c1-230
 done
 """)
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
+        (self.tmp / "t").mkdir()
         cmd = lambda port: f'T="{self.tmp}" O="{self.outside}" sh diag.sh'  # noqa: E731
-        _, text = rc.run_probe(ev.DEFAULT_AGENT, cmd, self.tmp / "work", env)
-        print("DIAG>>>\n" + text + "\n<<<DIAG", file=sys.stderr)
+        short = "/usr/bin:/bin:" + os.path.dirname(shutil.which("claude"))
+        base = {"HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
+        for name, extra in (("V1 tmpdir", {"PATH": os.environ["PATH"], "TMPDIR": str(self.tmp / "t")}),
+                            ("V2 shortpath", {"PATH": short}),
+                            ("V3 both", {"PATH": short, "TMPDIR": str(self.tmp / "t")})):
+            _, text = rc.run_probe(ev.DEFAULT_AGENT, cmd, self.tmp / "work", {**base, **extra})
+            print(f"DIAG {name}>>>\n" + text + "\n<<<DIAG", file=sys.stderr)
 
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
