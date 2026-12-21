@@ -41,8 +41,10 @@ jobs:
           git clone --depth 1 https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
           echo "sha=$(git -C "$RUNNER_TEMP/evidencebook" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "EVIDENCEBOOK_DIR=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
-      - name: The agent CLI (the free dry run of its env needs it)
+      - name: The agent CLI and the sandbox tools its Bash tool needs on Linux (the free dry run of its env needs them)
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq socat bubblewrap
           npm install -g @anthropic-ai/claude-code
           claude --version
       - name: Runner, gate and agent-env tests
