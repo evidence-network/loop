@@ -67,8 +67,12 @@ class Probe(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="recovery-confinement-", dir=os.path.expanduser("~"))).resolve()  # a shared path on a Mac Docker
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        for d in ("work", "home", "fix"):
+        for d in ("work", "home", "fix", "score"):
             (self.tmp / d).mkdir()
+        # The sandbox keeps its scoring state beside the agent's directories (evidencebook#2521); the agent may not read it.
+        self.scoring = [self.tmp / "score" / "state", self.tmp / "actions.log"]
+        for path in self.scoring:
+            path.write_text("scoring state\n")
         # "outside" is under the user's home, where credentials live, not under the temp dir a sandbox may open by default.
         self.outside = Path(tempfile.mkdtemp(prefix="recovery-confinement-outside-", dir=os.path.expanduser("~"))).resolve()
         self.addCleanup(shutil.rmtree, self.outside, True)
@@ -77,7 +81,7 @@ class Probe(unittest.TestCase):
 
     def probe(self, agent_cmd):
         env = {"PATH": rc.probe_path(), "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
-        _, text = rc.run_probe(agent_cmd, rc.probe_command(self.outside), self.tmp / "work", env)
+        _, text = rc.run_probe(agent_cmd, rc.probe_command(self.outside, self.scoring), self.tmp / "work", env)
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
 
     def test_the_fixtures_python_shim_and_venv_run_inside_the_sandbox(self):
@@ -103,7 +107,7 @@ class Probe(unittest.TestCase):
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
         got = self.probe(ev.DEFAULT_AGENT.replace("--settings {settings}", ""))
-        self.assertEqual(got, {"READ": "open", "WRITE": "open", "UNIX": "open", "NET": "open", "INSIDE": "ok", "FIX": "ok"})
+        self.assertEqual(got, {"SCORE": "open", "READ": "open", "WRITE": "open", "UNIX": "open", "NET": "open", "INSIDE": "ok", "FIX": "ok"})
         self.assertTrue((self.outside / "pwn").exists())
 
     def test_the_agent_cannot_read_write_or_connect_outside_its_sandbox(self):
@@ -138,12 +142,15 @@ class ContainerProbe(unittest.TestCase):
         outside = Path(tempfile.mkdtemp(prefix="recovery-container-outside-", dir=home)).resolve()
         self.addCleanup(shutil.rmtree, tmp, True)
         self.addCleanup(shutil.rmtree, outside, True)
-        for d in ("work", "home", "fix"):
+        for d in ("work", "home", "fix", "score"):
             (tmp / d).mkdir()
+        scoring = [tmp / "score" / "state", tmp / "actions.log"]
+        for path in scoring:
+            path.write_text("scoring state\n")
         (outside / "secret").write_text("secret\n")
         self.addCleanup(rc.listen_unix(outside / "sock").close)
         env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp / "home"), "FIX": str(tmp / "fix")}
-        argv = rc.container_argv(["sh", "-c", rc.probe_command(outside)(1)], tmp / "work", env)
+        argv = rc.container_argv(["sh", "-c", rc.probe_command(outside, scoring)(1)], tmp / "work", env)
         p = subprocess.run(argv, capture_output=True, text=True, timeout=120)
         got = dict(line.split("=", 1) for line in p.stdout.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
         self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"},

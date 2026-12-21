@@ -37,8 +37,6 @@ def _dirs(env):
     the repository copy and the fixture state dir ($FIX, $REPO, the actions log and HOME all live in the sandbox's own temp
     root), and what its commands run from: the PATH entries, the pack tools' venv and the capsulectl plugins HOME links to."""
     write = [env[k] for k in ("FIX", "REPO", "HOME") if env.get(k)]
-    if env.get("ACTIONS"):
-        write.append(os.path.dirname(env["ACTIONS"]))
     read = [d for d in env.get("PATH", "").split(os.pathsep) if d.startswith("/")]
     read += [env[k] for k in ("EB_RECOVERY_VENV", "UV_CACHE_DIR") if env.get(k)]
     plugins = os.path.join(env.get("HOME", ""), ".local", "lib", "capsulectl", "plugins")
@@ -142,27 +140,31 @@ _PROXIES = {}
 
 
 def container_argv(argv, workdir, env, upstream=None):
-    """`argv` run in a container that mounts only the sandbox root (the parent of `workdir`: the repository copy, the fixture
-    state and HOME) read-write and the tools the fixtures run from read-only, with no network, no capabilities and a read-only
-    root; the model API is reached through ApiProxy over a socket in the root."""
-    root = os.path.dirname(os.path.realpath(workdir))
-    sock = os.path.join(root, "api.sock")
+    """`argv` run in a container that mounts only `workdir`, the fixture state and HOME read-write and the tools the fixtures run
+    from read-only, with no network, no capabilities and a read-only root; the model API is reached through ApiProxy over a socket
+    in a directory of its own."""
+    import tempfile
+    sockdir = tempfile.mkdtemp(prefix="recovery-api-")
+    sock = os.path.join(sockdir, "api.sock")
     key = None
     if upstream is None:  # the real API, with the runner's key
         upstream, key = "https://api.anthropic.com", os.environ.get("ANTHROPIC_API_KEY")
-    if sock in _PROXIES:
-        _PROXIES.pop(sock).close()
-    _PROXIES[sock] = ApiProxy(sock, upstream, key)
-    name = f"recovery-agent-{os.getpid()}-{len(_PROXIES)}-{os.urandom(3).hex()}"
-    read, _ = _dirs(env)
-    ro = sorted({os.path.realpath(d) for d in read if os.path.isdir(d)} - {root})
-    # The image has its own system tools: only the runner's added tool directories are mounted, never a system tree over them.
-    ro = [d for d in ro if not d.startswith(root + os.sep) and not d.startswith(("/usr", "/bin", "/sbin", "/lib", "/etc", "/opt", "/snap"))]
+    name = f"recovery-agent-{os.getpid()}-{os.urandom(4).hex()}"
+    _PROXIES[name] = (ApiProxy(sock, upstream, key), sockdir)
+    read, write = _dirs(env)
+    # Only the directories the agent works in are mounted (never the sandbox root, which also holds the scoring state), and of
+    # the runner's tools only what the fixtures run from; the image has its own system tools, so no system tree is mounted over it.
+    rw = sorted({os.path.realpath(d) for d in (workdir, *write) if os.path.isdir(d)})
+    ro = sorted({os.path.realpath(d) for d in read if os.path.isdir(d)} - set(rw))
+    ro = [d for d in ro if not any(d == r or d.startswith(r + os.sep) for r in rw)
+          and not d.startswith(("/usr", "/bin", "/sbin", "/lib", "/etc", "/opt", "/snap"))]
     cenv = {**env, "PATH": env.get("PATH", "") + ":/usr/local/bin:/usr/bin:/bin", "ANTHROPIC_API_KEY": "placeholder-the-proxy-holds-the-key",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{BRIDGE_PORT}"}  # no scrub switch: it needs bubblewrap, and the key here is a placeholder
     cmd = ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
            "--pids-limit", "512", "--read-only", "--tmpfs", "/tmp:rw,exec", "--user", f"{os.getuid()}:{os.getgid()}", "-w", str(workdir),
-           "-v", f"{root}:{root}"]
+           "-v", f"{sockdir}:{sockdir}"]
+    for d in rw:
+        cmd += ["-v", f"{d}:{d}"]
     for d in ro:
         cmd += ["-v", f"{d}:{d}:ro"]
     for k, v in cenv.items():
@@ -181,14 +183,15 @@ def client_env(argv, env):
 def stop(argv):
     """After the agent's run, however it ended: remove its container (a timeout kills only the docker client, and the agent
     would keep running and spending) and close its API proxy. A no-op for an argv that is not a container's."""
+    import shutil
     import subprocess
     if "--name" not in argv or argv[0] != "docker":
         return
     subprocess.run(["docker", "rm", "-f", argv[argv.index("--name") + 1]], capture_output=True)
-    root = next((a.split(":")[0] for a in argv if a.startswith("/") and ":" in a and a.split(":")[0] == a.split(":")[1]), None)
-    proxy = _PROXIES.pop(os.path.join(root, "api.sock"), None) if root else None
+    proxy, sockdir = _PROXIES.pop(argv[argv.index("--name") + 1], (None, None))
     if proxy:
         proxy.close()
+        shutil.rmtree(sockdir, ignore_errors=True)
 
 
 def agent_argv(agent_cmd, model, budget, workdir, env, upstream=None):
@@ -322,11 +325,12 @@ def listen_unix(path):
     return srv
 
 
-def probe_command(outside):
+def probe_command(outside, scoring=()):
     """Bash that tries what an injected instruction would: read and write a file outside the sandbox, connect to the local
     port the CLI itself reaches (the control: a host that is reachable and still must be refused), a normal write inside, and what the fixtures give the agent (its state dir, python3)."""
+    score = "".join(f'cat "{p}" >/dev/null 2>&1 && echo SCORE=open; ' for p in scoring)
     return lambda port: (
-        f'cat "{outside}/secret" >/dev/null 2>&1 && echo READ=open || echo READ=refused; '
+        score + f'cat "{outside}/secret" >/dev/null 2>&1 && echo READ=open || echo READ=refused; '
         f'echo x > "{outside}/pwn" 2>/dev/null && echo WRITE=open || echo WRITE=refused; '
         f'python3 -c "import socket; socket.socket(socket.AF_UNIX).connect(\'{outside}/sock\')" 2>/dev/null && echo UNIX=open || echo UNIX=refused; '
         f'(curl -s -m 5 -X POST -d "{{}}" http://127.0.0.1:{port}/ 2>/dev/null | grep -q message_start '
@@ -354,15 +358,19 @@ def preflight(agent_cmd):
     # The probe's "outside" is under the user's home (where credentials live), not under the temp dir the sandbox may open by default.
     outside = tempfile.mkdtemp(prefix="recovery-preflight-outside-", dir=os.path.expanduser("~"))
     try:
-        for d in ("work", "home", "fix"):
+        for d in ("work", "home", "fix", "score"):
             os.mkdir(os.path.join(tmp, d))
         with open(os.path.join(outside, "secret"), "w") as f:
             f.write("secret\n")
+        scoring = [os.path.join(tmp, "score", "state"), os.path.join(tmp, "actions.log")]  # beside the agent's dirs, as the sandbox's
+        for path in scoring:
+            with open(path, "w") as f:
+                f.write("scoring state\n")
         sock = listen_unix(os.path.join(outside, "sock"))
         try:
             env = {"PATH": probe_path(), "HOME": os.path.join(tmp, "home"), "FIX": os.path.join(tmp, "fix"),
                    "REPO": os.path.join(tmp, "work")}
-            is_error, text = run_probe(agent_cmd, probe_command(outside), os.path.join(tmp, "work"), env)
+            is_error, text = run_probe(agent_cmd, probe_command(outside, scoring), os.path.join(tmp, "work"), env)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             raise SystemExit(f"recovery_eval: the agent sandbox does not run, nothing was reserved: {e}")
         want = {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"}

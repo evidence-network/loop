@@ -132,6 +132,8 @@ def run_seed(seed, product, n, a, eb, begin):
                            if ":" not in d and (Path(eb) / d).is_file())
         begin()
         env = dict(s.env)
+        env.pop("ACTIONS", None)  # the scoring state is the runner's: the agent never needs its path
+        env.pop("SCORE", None)
         argv = confine.agent_argv(a.agent_cmd, a.model, a.per_seed_usd, s.repo, env)
         if os.environ.get("ANTHROPIC_API_KEY"):
             env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
