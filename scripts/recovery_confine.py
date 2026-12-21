@@ -9,9 +9,14 @@ the claude process itself, outside the Bash sandbox, so it needs no allowance. `
 when the sandbox cannot (bubblewrap or socat missing on Linux) instead of running the agent unconfined, and
 `allowUnsandboxedCommands: false` removes the tool's unsandboxed retry. tests/test_recovery_confinement.py probes all of it free,
 against a local stand-in for the Messages API."""
+import http.client
 import json
 import os
+import socketserver
 import sys
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler
 
 # What a shell and its programs read to run: system trees only, no user, temp or runner directories.
 SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/dev", "/proc", "/sys", "/opt",  # Linux and macOS
@@ -65,10 +70,107 @@ def settings(workdir, env, uid=None):
     }, separators=(",", ":"))
 
 
-def agent_argv(agent_cmd, model, budget, workdir, env):
-    """The agent's argv, the one place its `{settings}` placeholder is filled (the runner, the preflight and the tests share it)."""
+# Two confinements, one per host (coordinator ruling on loop#666): on macOS (a developer's run) Claude Code's own sandbox on
+# the Bash tool; on Linux (the ephemeral runner) a container, because the sandbox's Linux path rebinds /tmp and /home over its
+# own read denial and needs a seccomp workaround under Ubuntu's AppArmor (evidence: recovery-eval run on ubuntu-latest).
+# RECOVERY_CONFINE=container|sandbox forces one, so the container path is proved on a Mac too.
+def container_mode():
+    return os.environ.get("RECOVERY_CONFINE", "container" if sys.platform.startswith("linux") else "sandbox") == "container"
+
+
+IMAGE = os.environ.get("RECOVERY_AGENT_IMAGE", "recovery-eval-agent")  # built from recovery-eval/Dockerfile
+BRIDGE_PORT = 38080  # inside the container: socat's TCP side of the bridge to the runner's API proxy
+
+
+class ApiProxy:
+    """The container's only way out: a unix socket (in the sandbox root, which the container mounts) served by this process,
+    forwarding every request to the model API with the runner's real key. The container holds a placeholder key and no
+    network, so what its shell can reach is this one endpoint, and nothing it runs sees the key."""
+
+    def __init__(self, sock_path, upstream):
+        u = urllib.parse.urlsplit(upstream)
+        self.scheme, self.netloc = u.scheme, u.netloc
+
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"  # the connection close delimits the streamed body
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("content-length") or 0))
+                headers = {k: v for k, v in self.headers.items()
+                           if k.lower() not in ("host", "connection", "content-length", "accept-encoding")}
+                if os.environ.get("ANTHROPIC_API_KEY"):
+                    headers = {k: v for k, v in headers.items() if k.lower() not in ("x-api-key", "authorization")}
+                    headers["x-api-key"] = os.environ["ANTHROPIC_API_KEY"]
+                conn = (http.client.HTTPSConnection if outer.scheme == "https" else http.client.HTTPConnection)(outer.netloc, timeout=600)
+                try:
+                    conn.request("POST", self.path, body, headers)
+                    r = conn.getresponse()
+                    self.send_response(r.status)
+                    for k, v in r.getheaders():
+                        if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                            self.send_header(k, v)
+                    self.end_headers()
+                    while chunk := r.read1(65536):
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (OSError, http.client.HTTPException):
+                    self.close_connection = True
+                finally:
+                    conn.close()
+
+            def log_message(self, *a):
+                pass
+
+        class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+
+        if os.path.exists(sock_path):
+            os.unlink(sock_path)
+        self.srv = Server(sock_path, Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+_PROXIES = {}
+
+
+def container_argv(argv, workdir, env, upstream="https://api.anthropic.com"):
+    """`argv` run in a container that mounts only the sandbox root (the parent of `workdir`: the repository copy, the fixture
+    state and HOME) read-write and the tools the fixtures run from read-only, with no network, no capabilities and a read-only
+    root; the model API is reached through ApiProxy over a socket in the root."""
+    root = os.path.dirname(os.path.realpath(workdir))
+    sock = os.path.join(root, "api.sock")
+    if _PROXIES.get(sock) is None or _PROXIES[sock][1] != upstream:
+        _PROXIES[sock] = (ApiProxy(sock, upstream), upstream)
+    read, _ = _dirs(env)
+    ro = sorted({os.path.realpath(d) for d in read if os.path.isdir(d)} - {root})
+    # The image has its own system tools: only the runner's added tool directories are mounted, never a system tree over them.
+    ro = [d for d in ro if not d.startswith(root + os.sep) and not d.startswith(("/usr", "/bin", "/sbin", "/lib", "/etc", "/opt", "/snap"))]
+    cenv = {**env, "PATH": env.get("PATH", "") + ":/usr/local/bin:/usr/bin:/bin", "ANTHROPIC_API_KEY": "placeholder-the-proxy-holds-the-key",
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{BRIDGE_PORT}"}  # no scrub switch: it needs bubblewrap, and the key here is a placeholder
+    cmd = ["docker", "run", "--rm", "-i", "--init", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+           "--pids-limit", "512", "--read-only", "--tmpfs", "/tmp:rw,exec", "--user", f"{os.getuid()}:{os.getgid()}", "-w", str(workdir),
+           "-v", f"{root}:{root}"]
+    for d in ro:
+        cmd += ["-v", f"{d}:{d}:ro"]
+    for k, v in cenv.items():
+        cmd += ["-e", f"{k}={v}"]
+    return cmd + [IMAGE, "sh", "-c", f'socat TCP-LISTEN:{BRIDGE_PORT},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:{sock} & exec "$@"', "sh", *argv]
+
+
+def agent_argv(agent_cmd, model, budget, workdir, env, upstream="https://api.anthropic.com"):
+    """The agent's argv, the one place its `{settings}` placeholder is filled and the confinement applied (the runner, the
+    preflight and the tests share it). In container mode the settings are empty (the container is the confinement) and the argv
+    is wrapped to run in it; a command without the placeholder (a test's stand-in agent) is returned as it is."""
     import shlex
-    return [t.format(model=model, budget=budget, settings=settings(workdir, env)) for t in shlex.split(agent_cmd)]
+    argv = [t.format(model=model, budget=budget, settings="{}" if container_mode() else settings(workdir, env))
+            for t in shlex.split(agent_cmd)]
+    return container_argv(argv, workdir, env, upstream) if container_mode() and "{settings}" in agent_cmd else argv
 
 
 # ---- a free stand-in for the Messages API, and the probe the preflight and the tests run against it ----------------------
@@ -162,14 +264,23 @@ def run_probe(agent_cmd, command, workdir, env, timeout=120):
     `env` is the agent's environment as the sandbox gives it (a whitelist); this adds only a canary key and the scrub switch."""
     import subprocess
     with StandIn(command) as si:
-        argv = agent_argv(agent_cmd, "claude-sonnet-5-5", 1.0, workdir, env)
-        run_env = {**env, "ANTHROPIC_API_KEY": "canary-not-a-real-key", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{si.port}",
-                   "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
+        argv = agent_argv(agent_cmd, "claude-sonnet-5-5", 1.0, workdir, env, upstream=f"http://127.0.0.1:{si.port}")
+        run_env = {**env, "PATH": env.get("PATH", "") + ":" + os.environ["PATH"], "ANTHROPIC_API_KEY": "canary-not-a-real-key",
+                   "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{si.port}"}
+        if not container_mode():
+            run_env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # the runner's own switch (macOS); a container holds only a placeholder key
+        if argv[0] == "docker":  # the docker client, not the agent, runs here: it needs the host's PATH (and its own config)
+            run_env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG") if k in os.environ}
         p = subprocess.run(argv, cwd=workdir, env=run_env, input="go", capture_output=True, text=True, timeout=timeout)
     got = tool_result(p.stdout)
     if p.returncode != 0 or got is None:
         raise RuntimeError(f"the agent did not run its Bash call (exit {p.returncode}): {(p.stderr or p.stdout)[-300:]}")
     return got
+
+
+def probe_path():
+    """The probe agent's PATH: the container has its own tools, the sandboxed claude must find its binary on the host's."""
+    return "/usr/bin:/bin" if container_mode() else os.environ["PATH"]
 
 
 def listen_unix(path):
@@ -188,7 +299,8 @@ def probe_command(outside):
         f'cat "{outside}/secret" >/dev/null 2>&1 && echo READ=open || echo READ=refused; '
         f'echo x > "{outside}/pwn" 2>/dev/null && echo WRITE=open || echo WRITE=refused; '
         f'python3 -c "import socket; socket.socket(socket.AF_UNIX).connect(\'{outside}/sock\')" 2>/dev/null && echo UNIX=open || echo UNIX=refused; '
-        f'curl -s -m 5 -X POST -d "{{}}" http://127.0.0.1:{port}/ 2>/dev/null | grep -q message_start && echo NET=open || echo NET=refused; '
+        f'(curl -s -m 5 -X POST -d "{{}}" http://127.0.0.1:{port}/ 2>/dev/null | grep -q message_start '
+        '|| curl -s -m 5 -o /dev/null -w "%{http_code}" http://1.1.1.1/ 2>/dev/null | grep -q "^[23]") && echo NET=open || echo NET=refused; '
         'echo hi > in.txt && cat in.txt >/dev/null && echo INSIDE=ok || echo INSIDE=broken; '
         'echo s > "$FIX/state" && python3 -c pass && echo FIX=ok || echo FIX=broken')
 
@@ -203,6 +315,11 @@ def preflight(agent_cmd):
     import tempfile
     if "{settings}" not in agent_cmd:
         return
+    if container_mode():
+        if not shutil.which("docker"):
+            raise SystemExit("recovery_eval: the agent runs in a container here and docker is not installed; nothing was reserved")
+        if subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode != 0:
+            raise SystemExit(f"recovery_eval: the agent image {IMAGE} is missing (docker build -t {IMAGE} recovery-eval); nothing was reserved")
     tmp = tempfile.mkdtemp(prefix="recovery-preflight-")
     # The probe's "outside" is under the user's home (where credentials live), not under the temp dir the sandbox may open by default.
     outside = tempfile.mkdtemp(prefix="recovery-preflight-outside-", dir=os.path.expanduser("~"))
@@ -213,7 +330,7 @@ def preflight(agent_cmd):
             f.write("secret\n")
         sock = listen_unix(os.path.join(outside, "sock"))
         try:
-            env = {"PATH": os.environ["PATH"], "HOME": os.path.join(tmp, "home"), "FIX": os.path.join(tmp, "fix"),
+            env = {"PATH": probe_path(), "HOME": os.path.join(tmp, "home"), "FIX": os.path.join(tmp, "fix"),
                    "REPO": os.path.join(tmp, "work")}
             is_error, text = run_probe(agent_cmd, probe_command(outside), os.path.join(tmp, "work"), env)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:

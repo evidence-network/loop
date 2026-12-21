@@ -6,6 +6,7 @@ tool's environment (documented at https://code.claude.com/docs/en/env-vars, chec
 default agent argv still lets the tool write and edit files in the sandbox (a bypass flag does not survive the scrub switch).
 Skips when the `claude` CLI is not installed."""
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,9 @@ import recovery_eval as ev  # noqa: E402
 COMMAND = ('if [ -n "${ANTHROPIC_API_KEY-}" ]; then echo KEY=present; else echo KEY=absent; fi; '
            "echo hi > out.txt; sed -i.bak s/hi/ho/ out.txt; cat out.txt")
 KEY = "canary-not-a-real-key"
+# On Linux the scrub switch makes the CLI run the tool through bubblewrap; its seccomp helper fails under Ubuntu's AppArmor profile
+# (see scripts/recovery_confine.py), and this key skips it. Harmless elsewhere: the test is about the key, not the confinement.
+SETTINGS = '{"sandbox":{"network":{"allowAllUnixSockets":true}}}' if sys.platform.startswith("linux") else "{}"
 
 
 # CI installs the CLI and sets RECOVERY_EVAL_REQUIRE_CLAUDE=1, so a missing CLI fails there instead of skipping the probe.
@@ -39,7 +43,8 @@ class AgentEnvProbe(unittest.TestCase):
             run_env = dict(env, ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{si.port}")
             if scrub:
                 run_env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
-            argv = rc.agent_argv(ev.DEFAULT_AGENT, "claude-sonnet-5-5", 1.0, tmp / "work", env)
+            # The CLI's own scrub behaviour, without the confinement (tests/test_recovery_confinement.py has that).
+            argv = [t.format(model="claude-sonnet-5-5", budget=1.0, settings=SETTINGS) for t in shlex.split(ev.DEFAULT_AGENT)]
             p = subprocess.run(argv, cwd=tmp / "work", env=run_env, input="go", capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr[-300:])
         got = rc.tool_result(p.stdout)

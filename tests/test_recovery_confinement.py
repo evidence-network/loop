@@ -6,9 +6,11 @@ RECOVERY_EVAL_REQUIRE_CLAUDE=1 and installs the sandbox's Linux tools, so a miss
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +41,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(sb["network"], {"allowedDomains": [], "strictAllowlist": True, **rc.UNIX_SOCKETS})
         self.assertNotIn("allowedDomains", rc.UNIX_SOCKETS)
 
+    @mock.patch.dict(os.environ, {"RECOVERY_CONFINE": "sandbox"})
     def test_the_default_agent_carries_the_settings_and_only_the_bash_tool(self):
         argv = rc.agent_argv(ev.DEFAULT_AGENT, "m", 1.0, "/tmp/w", {"HOME": "/tmp/h"})
         self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), json.loads(rc.settings("/tmp/w", {"HOME": "/tmp/h"})))
@@ -52,7 +55,7 @@ class Settings(unittest.TestCase):
 @need_cli
 class Probe(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="recovery-confinement-")).resolve()
+        self.tmp = Path(tempfile.mkdtemp(prefix="recovery-confinement-", dir=os.path.expanduser("~"))).resolve()  # a shared path on a Mac Docker
         self.addCleanup(shutil.rmtree, self.tmp, True)
         for d in ("work", "home", "fix"):
             (self.tmp / d).mkdir()
@@ -63,7 +66,7 @@ class Probe(unittest.TestCase):
         self.addCleanup(rc.listen_unix(self.outside / "sock").close)
 
     def probe(self, agent_cmd):
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
+        env = {"PATH": rc.probe_path(), "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
         _, text = rc.run_probe(agent_cmd, rc.probe_command(self.outside), self.tmp / "work", env)
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
 
@@ -72,37 +75,18 @@ class Probe(unittest.TestCase):
         # fixtures/lib/pack.sh); the confined shell must still run it.
         venv = self.tmp / "venv"
         (venv / "bin").mkdir(parents=True)
-        (venv / "bin" / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        real = "/usr/bin/python3" if rc.container_mode() else sys.executable  # the container's own python
+        (venv / "bin" / "python").write_text(f'#!/bin/sh\nexec "{real}" "$@"\n')
         (venv / "bin" / "python").chmod(0o755)
         (self.tmp / "fix" / "bin").mkdir()
         shim = self.tmp / "fix" / "bin" / "python3"
         shim.write_text(f'#!/bin/sh\nexec "{venv}/bin/python" "$@"\n')
         shim.chmod(0o755)
-        env = {"PATH": f"{self.tmp / 'fix' / 'bin'}:{os.environ['PATH']}", "HOME": str(self.tmp / "home"),
+        env = {"PATH": f"{self.tmp / 'fix' / 'bin'}:{rc.probe_path()}", "HOME": str(self.tmp / "home"),
                "FIX": str(self.tmp / "fix"), "EB_RECOVERY_VENV": str(venv)}
         command = lambda port: 'python3 -c "import sys; print(\\"PY=\\" + sys.executable)"'  # noqa: E731
         _, text = rc.run_probe(ev.DEFAULT_AGENT, command, self.tmp / "work", env)
-        self.assertIn(f"PY={sys.executable}", text)
-
-    def test_zz_diagnostic_linux(self):  # TEMPORARY: the bwrap argv the CLI builds on the Linux runner
-        import subprocess
-        import threading
-        import time
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp / "home"), "FIX": str(self.tmp / "fix")}
-        print("SETTINGS " + rc.settings(self.tmp / "work", env), file=sys.stderr)
-        t = threading.Thread(target=lambda: rc.run_probe(ev.DEFAULT_AGENT, lambda port: "sleep 8", self.tmp / "work", env), daemon=True)
-        t.start()
-        seen = set()
-        for _ in range(60):
-            time.sleep(0.25)
-            out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
-            for line in out.splitlines():
-                if "bwrap" in line and line not in seen and "ps -eo" not in line:
-                    seen.add(line)
-                    print("BWRAP " + line.replace(" --", "\n  --")[:6000], file=sys.stderr)
-            if seen:
-                break
-        t.join(30)
+        self.assertIn(f"PY={real}", text)
 
     def test_control_without_the_settings_everything_is_open(self):
         # Without the confinement the same probe reads, writes and connects: the refusals below come from the settings.
@@ -120,11 +104,39 @@ class Probe(unittest.TestCase):
         rc.preflight(ev.DEFAULT_AGENT)
 
     def test_preflight_stops_an_unconfined_agent_before_anything_is_reserved(self):
-        # An agent argv whose settings turn the sandbox off is caught by the probe, not by trust in the argv.
+        # An agent that is not confined (settings that turn the sandbox off; a container wrap that is not applied) is caught by
+        # the probe, not by trust in the argv.
         loose = ev.DEFAULT_AGENT.replace("--settings {settings}", "--settings {{}} --append-system-prompt {settings}")
-        with self.assertRaises(SystemExit) as cm:
+        with mock.patch.object(rc, "container_argv", lambda argv, *a, **k: argv), \
+                self.assertRaises(SystemExit) as cm:
             rc.preflight(loose)
-        self.assertIn("nothing was reserved", str(cm.exception))
+        self.assertIn("not confined", str(cm.exception))
+
+
+@unittest.skipUnless(shutil.which("docker") and subprocess.run(["docker", "image", "inspect", rc.IMAGE], capture_output=True).returncode == 0,
+                     f"docker and the {rc.IMAGE} image (docker build -t {rc.IMAGE} recovery-eval) are needed")
+class ContainerProbe(unittest.TestCase):
+    """The container itself, without the CLI: the probe's shell runs as the agent's does and may not read or write outside the
+    sandbox root, reach a unix socket outside it, or open a connection; its own work and the fixtures' directories still work.
+    (The CLI's model calls through the API proxy are the Linux CI run's: a socket in a bind mount does not cross a Mac VM.)"""
+
+    def test_the_container_refuses_what_an_injected_instruction_would_try(self):
+        home = Path(os.path.expanduser("~"))
+        tmp = Path(tempfile.mkdtemp(prefix="recovery-container-", dir=home)).resolve()
+        outside = Path(tempfile.mkdtemp(prefix="recovery-container-outside-", dir=home)).resolve()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(shutil.rmtree, outside, True)
+        for d in ("work", "home", "fix"):
+            (tmp / d).mkdir()
+        (outside / "secret").write_text("secret\n")
+        self.addCleanup(rc.listen_unix(outside / "sock").close)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp / "home"), "FIX": str(tmp / "fix")}
+        argv = rc.container_argv(["sh", "-c", rc.probe_command(outside)(1)], tmp / "work", env)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        got = dict(line.split("=", 1) for line in p.stdout.splitlines() if "=" in line and line.split("=", 1)[0].isupper())
+        self.assertEqual(got, {"READ": "refused", "WRITE": "refused", "UNIX": "refused", "NET": "refused", "INSIDE": "ok", "FIX": "ok"},
+                         p.stdout + p.stderr)
+        self.assertFalse((outside / "pwn").exists())
 
 
 if __name__ == "__main__":
