@@ -4,7 +4,8 @@
 # person (or a follow-up PR) commits the findings and runs scripts/recovery_gate.py update. The tests are recovery-eval.yml.
 #
 # A paid run is one frozen plan: a pilot is the same plan stopped by `limit`, and `resume_run` continues it (same release, same
-# ledger, finished seeds never rerun). The one spend ceiling over all runs is the provider-side limit of the key.
+# ledger, finished seeds never rerun). A run spends at most 18 USD; the ceiling over all runs is the key's provider-side
+# limit, 40 USD a month.
 name: recovery-eval-run
 
 on:
@@ -18,9 +19,9 @@ on:
         required: true
         default: "claude-sonnet-5-5"
       max_usd:
-        description: "USD: the runner starts no call whose 1.5x reservation could pass this on top of what this run's ledger holds"
+        description: "USD, at most 18 (two runs fit the key's 40 USD a month): the runner starts no call whose 1.5x reservation could pass this on top of what this run's ledger holds"
         required: true
-        default: "40"
+        default: "18"
       limit:
         description: "Run only the first N seeds of the plan (a pilot); empty for all"
         required: false
@@ -47,6 +48,12 @@ jobs:
       # No paid call starts after this: a call takes at most 30 minutes, and the ledger and checkpoints are then uploaded.
       - name: The last moment a paid call may start
         run: echo "STOP_AT=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
+      - name: The spend cap of one run
+        env:
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          [[ "$MAX_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v m="$MAX_USD" 'BEGIN { exit !(m > 0 && m <= 18) }' \
+            || { echo "max_usd is a number of USD, at most 18" >&2; exit 2; }
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -157,6 +164,19 @@ jobs:
         run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"
       - name: Free proof that every reference recovery passes in the agent's container, no seed skipped
         run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB"
+      # The 40 USD of the eval are one total over every run: each earlier run's ledger is read from its artifact.
+      - name: The ledgers of earlier runs
+        if: ${{ !inputs.prove_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/prior"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=recovery-eval-findings&per_page=100" \
+            --jq '.artifacts[] | [.workflow_run.id, .expired] | @tsv' |
+          while read -r run expired; do
+            [ "$expired" = false ] || { echo "run $run's ledger has expired, so the total spent cannot be read" >&2; exit 2; }
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir "$RUNNER_TEMP/prior/$run" < /dev/null
+          done
       - name: Score the seeds
         if: ${{ !inputs.prove_only }}
         env:
@@ -172,9 +192,10 @@ jobs:
           args=()
           [ -z "$LIMIT" ] || args+=(--limit "$LIMIT")
           for s in $REPLAY; do args+=(--replay "$s"); done
+          while IFS= read -r ledger; do args+=(--prior-ledger "$ledger"); done < <(find "$RUNNER_TEMP/prior" -name ledger.jsonl)
           python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
             --out "$OUT" \
-            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --stop-at "$STOP_AT" \
+            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --total-usd 40 --stop-at "$STOP_AT" \
             --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" \
             --tool-revision "python=$PYTHON_REVISION" ${args[@]+"${args[@]}"}
       - uses: actions/upload-artifact@v4

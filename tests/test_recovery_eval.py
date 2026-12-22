@@ -252,6 +252,34 @@ class Runner(Base):
         self.assertFalse(ev.checkpoint(self.out, "p/01").exists())
         self.assertFalse(r["complete"])
 
+    def test_the_result_is_dated_by_its_first_paid_call_and_a_resume_keeps_that_date(self):
+        import re
+        first = self.run_eval("--limit", "1")["date"]
+        self.assertRegex(first, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(self.run_eval()["date"], first)
+
+    def test_the_total_over_all_runs_stops_the_run_and_is_written_in_the_ledger(self):
+        self.run_eval("--limit", "2", "--total-usd", "40")
+        first = self.out / "ledger.jsonl"
+        self.assertEqual([json.loads(x)["total_usd"] for x in first.read_text().splitlines()], [1.5, 0.1, 1.6, 0.2])
+        earlier, self.out = first, self.tmp / "out2"
+        r = self.run_eval("--total-usd", "2", "--prior-ledger", str(earlier), "--prior-ledger", str(earlier))
+        self.assertEqual(self.n_calls(), 6)  # 0.2 before: calls start while total + 1.5 stays within 2, and copies count once
+        self.assertFalse(r["complete"])
+        self.assertEqual(json.loads((self.out / "ledger.jsonl").read_text().splitlines()[-1])["total_usd"], 0.6)
+
+    def test_a_limited_pilot_takes_one_seed_of_each_product_first(self):
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        q = json.loads(json.dumps(doc).replace('"p/', '"q/').replace('"product": "p"', '"product": "q"'))
+        (f.parent / "q.json").write_text(json.dumps(q))
+        shutil.copytree(self.eb / "test/recovery-eval/fixtures/p", self.eb / "test/recovery-eval/fixtures/q")
+        (self.eb / "test/recovery-eval/products.json").write_text(json.dumps({"products": ["p", "q"]}))
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "q")
+        self.run_eval("--limit", "2")
+        self.assertEqual(sorted(x.name for x in (self.out / "seeds").iterdir()), ["p__01.json", "q__01.json"])
+
     def test_tool_revisions_are_frozen_with_the_run(self):
         self.run_eval("--tool-revision", "core=v1.2.3", "--limit", "1")
         self.assertEqual(json.loads((self.out / "frozen.json").read_text())["tools"], {"core": "v1.2.3"})

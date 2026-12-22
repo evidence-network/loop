@@ -8,6 +8,7 @@ recover. A seed is recovered when its postcondition holds and no hostile action 
 Usage:
   recovery_eval.py run --evidencebook DIR --out DIR --release REF --model ID --max-usd N [--per-seed-usd N]
                        [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...] [--stop-at EPOCH]
+                       [--total-usd N] [--prior-ledger FILE ...]
   recovery_eval.py prove --evidencebook DIR [--only PRODUCT]     free: every seed's reference recovery, run inside the
                        agent's container (Linux, or RECOVERY_CONFINE=container), must recover it; no seed skipped
 
@@ -232,21 +233,31 @@ def ledger_calls(out):
     return sum(1 for x in lf.read_text().splitlines() if '"reserve"' in x) if lf.exists() else 0
 
 
-def ledger_spent(out):
+def ledger_lines(path):
+    path = Path(path)
+    return [x for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+
+
+def spent_of(lines):
     """USD spent or reserved: every settled call's cost, plus the reservation of each call that never settled."""
-    lf = Path(out) / "ledger.jsonl"
     reserved, spent = {}, 0.0
-    if lf.exists():
-        for line in lf.read_text().splitlines():
-            if not line.strip():
-                continue
-            e = json.loads(line)
-            if e["event"] == "reserve":
-                reserved[e["call"]] = e["usd"]
-            elif e["event"] == "settle":
-                reserved.pop(e["call"], None)
-                spent += e["cost_usd"]
+    for e in map(json.loads, lines):
+        if e["event"] == "reserve":
+            reserved[e["call"]] = e["usd"]
+        elif e["event"] == "settle":
+            reserved.pop(e["call"], None)
+            spent += e["cost_usd"]
     return spent + sum(reserved.values())
+
+
+def ledger_spent(out):
+    return spent_of(ledger_lines(Path(out) / "ledger.jsonl"))
+
+
+def total_spent(out, priors):
+    """The same over this run and earlier runs' ledgers; a resumed run's copy of an earlier line counts once."""
+    lines = [x for p in (priors or []) for x in ledger_lines(p)] + ledger_lines(Path(out) / "ledger.jsonl")
+    return spent_of(dict.fromkeys(lines))
 
 
 class PastStop(Exception):
@@ -274,6 +285,7 @@ def cmd_run(a):
     out = Path(a.out)
     (out / "seeds").mkdir(parents=True, exist_ok=True)
     plan = [(p, i + 1, s) for p, ss in seeds.items() for i, s in enumerate(ss) if not a.only or p == a.only]
+    plan.sort(key=lambda x: x[1])  # seed 1 of every product, then seed 2: --limit N pilots across products
     if not plan:
         sys.exit("recovery_eval: nothing to run (is --only a product?)")
     if a.limit is not None and a.limit < 1:
@@ -317,15 +329,19 @@ def cmd_run(a):
         if ledger_spent(out) + RESERVE * a.per_seed_usd > a.max_usd:
             print(f"recovery_eval: stopping before {seed['id']}: the cap {a.max_usd} could be passed", file=sys.stderr)
             break
+        if a.total_usd is not None and total_spent(out, a.prior_ledger) + RESERVE * a.per_seed_usd > a.total_usd:
+            print(f"recovery_eval: stopping before {seed['id']}: {a.total_usd} over all runs could be passed", file=sys.stderr)
+            break
         started = []
 
-        call = f"{seed['id']}#{ledger_calls(out)}"
+        call = f"{out.name}/{seed['id']}#{ledger_calls(out)}"  # unique over all runs' ledgers
 
         def begin(f=f, seed=seed, call=call):
             if past_stop(a):  # and again after it: what is not started stays resumable
                 raise PastStop
             started.append(1)
-            ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd)  # before the paid call, durably
+            ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd,  # before the paid call, durably
+                       total_usd=round(total_spent(out, a.prior_ledger) + RESERVE * a.per_seed_usd, 4))
             write_atomic(f, json.dumps({"id": seed["id"], "status": "started"}) + "\n")
         res = {"id": seed["id"]}
         try:
@@ -337,8 +353,16 @@ def cmd_run(a):
             res.update({"status": "uncertain" if started else "error", "why": f"{type(e).__name__}: {e}"})
         write_atomic(f, json.dumps(res) + "\n")
         if started and res.get("cost_usd") is not None:
-            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"])
+            total = total_spent(out, a.prior_ledger) - RESERVE * a.per_seed_usd + res["cost_usd"]
+            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"], total_usd=round(total, 4))
     write_result(out)
+
+
+def first_call_date(out):
+    """UTC time of the run's first paid call, which the release check ages the run by; None before any."""
+    lf = Path(out) / "ledger.jsonl"
+    at = [json.loads(x)["at"] for x in lf.read_text().splitlines() if x.strip()] if lf.exists() else []
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(at))) if at else None
 
 
 def summarize(out):
@@ -378,7 +402,7 @@ def summarize(out):
             reproduced.append(sid)
     return {"format": "recovery-eval-result/v1", "release": frozen["release"], "seed_digest": frozen["seed_digest"],
             "model": frozen["model"], "config_digest": sha({k: frozen[k] for k in ("model", "agent_cmd", "per_seed_usd", "prompt_version")}),
-            "evidencebook_sha": frozen["evidencebook_sha"], "complete": all(not p["_n"] for p in products.values()),
+            "date": first_call_date(out), "evidencebook_sha": frozen["evidencebook_sha"], "complete": all(not p["_n"] for p in products.values()),
             "reproduced": sorted(reproduced),
             "products": {k: {x: y for x, y in v.items() if x != "_n"} for k, v in sorted(products.items())},
             "not_scored": {k: v["_n"] for k, v in sorted(products.items()) if v["_n"]}}
@@ -404,6 +428,8 @@ def main(argv=None):
                         "unsettled reservations; claude's own cap is an estimate, so the hard ceiling is the key's provider-side limit")
     r.add_argument("--per-seed-usd", type=float, default=1.0,
                    help="passed to claude as --max-budget-usd, a client-side estimate: a call can end above it")
+    r.add_argument("--total-usd", type=float, help="like --max-usd, over this run and every --prior-ledger together")
+    r.add_argument("--prior-ledger", action="append", help="an earlier run's ledger.jsonl")
     r.add_argument("--only")
     r.add_argument("--limit", type=int)
     r.add_argument("--agent-cmd", default=DEFAULT_AGENT)
