@@ -161,6 +161,11 @@ jobs:
           venv eb-recovery-eval-ard-venv cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets
           venv eb-recovery-eval-otel-venv 'capsule-evidence[otel]'
           venv eb-recovery-eval-uv-venv uv
+          # pack_compile checks live and admission packs with the engine of the commit under test (actionstate#2669):
+          # the Go command is on PATH above, the Python loader goes into the pack venv. Installed after the freeze, since it
+          # comes from the checkout, and as a copy, since the agent's container does not mount the checkout.
+          "$cache/eb-recovery-eval-venv/bin/pip" install -q "$EB/engine/python"
+          echo "CAPSULE_ENGINE=$(command -v capsule-engine)" >> "$GITHUB_ENV"
           "$cache/eb-recovery-eval-otel-venv/bin/pip" download -q -d "$cache/eb-recovery-eval-wheels" -r "$OUT/env/eb-recovery-eval-otel-venv.txt"
           # What a fixture installs from the index while it injects a failure (otel seed 04's older app environment) resolves
           # as of the pilot: the uv on PATH excludes anything published later. Offline installs take the wheels as they are.
