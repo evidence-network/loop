@@ -109,7 +109,7 @@ class CiSh(unittest.TestCase):
             self.assertIn(f"::add-mask::{header.split()[-1]}", p.stdout)
             self.assertNotIn("app-token", (d / "env").read_text() if (d / "env").exists() else "")
 
-    def harvest_with(self, body, harvest_exit, retry=False, view_exit=0):
+    def harvest_with(self, body, harvest_exit, retry=False, view_exit=0, dispatch_exit=0):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             bin_ = d / "bin"
@@ -120,7 +120,7 @@ class CiSh(unittest.TestCase):
             said = "echo 'live_harvest: origin already has live-harvest/2026-11-06-live-9'\n" if retry else ""
             (bin_ / "python3").write_text(f"#!/bin/sh\n{said}exit {4 if retry else harvest_exit}\n")
             (d / "body").write_text(body)
-            (bin_ / "gh").write_text(f'#!/bin/sh\n[ "$1 $2" = "pr view" ] && {{ cat "{d}/body"; exit {view_exit}; }}\nexit 0\n')
+            (bin_ / "gh").write_text(f'#!/bin/sh\n[ "$1 $2" = "pr view" ] && {{ cat "{d}/body"; exit {view_exit}; }}\nexit {dispatch_exit}\n')
             for f in bin_.iterdir():
                 f.chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "GITHUB_ENV": str(d / "env"), "LIVE_VM": "vm",
@@ -146,8 +146,15 @@ class CiSh(unittest.TestCase):
             self.assertEqual((code, state), (0, []))
         self.assertEqual(self.harvest_with("- Gate: the baseline moved to this run\n", 0)[:2], (0, []))
 
-    def test_an_unreadable_gate_verdict_fails_the_run(self):
-        for body, view_exit in (("no verdict here\n", 0), ("boom\n", 1)):
+    def test_a_regression_wins_over_a_failed_check_dispatch(self):
+        for retry in (False, True):
+            code, state, notes = self.harvest_with("- Gate: REGRESSION: mesh step 05: PASS -> FAIL\n", 1, retry=retry, dispatch_exit=1)
+            self.assertEqual((code, state), (1, ["LIVE_STATE=regression"]))
+            self.assertIn("could not dispatch", notes)
+            self.assertIn("mesh step 05", notes)
+
+    def test_an_unreadable_or_unknown_gate_verdict_fails_the_run(self):
+        for body, view_exit in (("no verdict here\n", 0), ("boom\n", 1), ("- Gate: UNKNOWN\n", 0)):
             code, state, _ = self.harvest_with(body, 1, view_exit=view_exit)
             self.assertEqual((code, state), (1, ["LIVE_STATE=harvest-failed"]))
 

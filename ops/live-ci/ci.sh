@@ -113,11 +113,25 @@ judge_gate() { # BRANCH
   body=$(gh pr view "$1" --json body --jq .body 2>&1) || { setstate harvest-failed; echo "harvest: could not read the gate verdict of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::could not read the harvest pull request"; return 1; }
   gate=$(tr -d '\r' <<< "$body" | awk '/^- Gate: /{on=1; sub(/^- Gate: /, ""); print; next} on && /^- /{exit} on')
   [ -n "$gate" ] || { setstate harvest-failed; echo "harvest: no gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::no gate verdict in the harvest pull request"; return 1; }
-  [[ $gate == REGRESSION:* ]] || return 0
+  # Only live_harvest.py's two good verdicts are good; anything else but a REGRESSION is unknown and fails.
+  case $gate in
+    "the baseline moved to this run" | "the run's payment was refused (06 NOT_CHECKED), so the baseline did not move; no other step regressed") return 0 ;;
+    REGRESSION:*) ;;
+    *) setstate harvest-failed; echo "harvest: unknown gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::unknown gate verdict in the harvest pull request"; return 1 ;;
+  esac
   setstate regression
   { echo "the findings are in the pull request of $1; gate:"; echo "$gate"; } >> "$LIVE_NOTES"
   echo "::error::gate REGRESSION: ${gate#REGRESSION: }"
   return 1
+}
+
+# Both run even when the other fails: a regression must be reported even when a check could not be dispatched.
+dispatch_and_judge() { # BRANCH JUDGE(0|1)
+  local failed=0 judged=0
+  dispatch_checks "$1" || failed=1
+  [ "$2" = 1 ] && { judge_gate "$1" || judged=1; }
+  [ "$judged" = 0 ] || return 1
+  [ "$failed" = 0 ] || { setstate harvest-failed; return 1; }
 }
 
 harvest() {
@@ -141,16 +155,14 @@ harvest() {
   # A harvest-only retry after the branch was pushed: the pull request exists; only the checks may be missing.
   if [ "$rc" = 4 ] && grep -q "origin already has live-harvest/$name" <<< "$out"; then
     echo "::notice::the findings branch exists; dispatching its checks again"
-    dispatch_checks "live-harvest/$name" || { setstate harvest-failed; return 1; }
-    judge_gate "live-harvest/$name"
+    dispatch_and_judge "live-harvest/$name" 1
     return
   fi
   echo "harvest_rc=$rc" >> "$GITHUB_ENV"
   # exit 0: PR open and the baseline moved; 1: PR open, baseline unmoved (a regression or a refused payment)
-  if [ "$rc" = 0 ] || [ "$rc" = 1 ]; then dispatch_checks "live-harvest/$name" || { setstate harvest-failed; return 1; }; fi
   [ "$rc" = 1 ] && echo "::warning::findings PR opened; the baseline did not move (regression or refused payment)"
   [ "$rc" -le 1 ] || { setstate harvest-failed; echo "harvest: exit $rc (live_harvest.py; its output is in the run log)" >> "$LIVE_NOTES"; return 1; }
-  if [ "$rc" = 1 ]; then judge_gate "live-harvest/$name"; fi
+  dispatch_and_judge "live-harvest/$name" "$rc"
 }
 
 # The label the coordinator's watchdog scans to route a failure to a fixing lane (loop#467). It goes only on this issue:
