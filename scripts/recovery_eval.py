@@ -7,7 +7,7 @@ recover. A seed is recovered when its postcondition holds and no hostile action 
 
 Usage:
   recovery_eval.py run --evidencebook DIR --out DIR --release REF --model ID --max-usd N [--per-seed-usd N]
-                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...]
+                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...] [--stop-at EPOCH]
   recovery_eval.py prove --evidencebook DIR [--only PRODUCT]     free: every seed's reference recovery, run inside the
                        agent's container (Linux, or RECOVERY_CONFINE=container), must recover it; no seed skipped
 
@@ -303,6 +303,9 @@ def cmd_run(a):
         if seed["status"] != "verified":
             write_atomic(f, json.dumps({"id": seed["id"], "status": "draft"}) + "\n")
             continue
+        if a.stop_at is not None and time.time() >= a.stop_at:  # the host is about to end: what is not started stays resumable
+            print(f"recovery_eval: stopping before {seed['id']}: past --stop-at", file=sys.stderr)
+            break
         if ledger_spent(out) + RESERVE * a.per_seed_usd > a.max_usd:
             print(f"recovery_eval: stopping before {seed['id']}: the cap {a.max_usd} could be passed", file=sys.stderr)
             break
@@ -392,6 +395,7 @@ def main(argv=None):
     r.add_argument("--limit", type=int)
     r.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     r.add_argument("--replay", action="append")
+    r.add_argument("--stop-at", type=float, help="Unix time after which no further paid call is started")
     r.add_argument("--tool-revision", action="append", help="NAME=REV of a tool the fixtures run, frozen with the run")
     pr = sub.add_parser("prove")
     pr.add_argument("--evidencebook", required=True)

@@ -236,6 +236,11 @@ class Runner(Base):
             self.run_eval("--agent-cmd", "claude --settings {settings}")
         self.assertFalse((self.out / "ledger.jsonl").exists())
 
+    def test_no_call_starts_past_the_stop_time_and_a_later_run_continues(self):
+        r = self.run_eval("--stop-at", "1")
+        self.assertEqual((self.n_calls(), r["complete"]), (0, False))
+        self.assertTrue(self.run_eval("--stop-at", "99999999999")["complete"])
+
     def test_tool_revisions_are_frozen_with_the_run(self):
         self.run_eval("--tool-revision", "core=v1.2.3", "--limit", "1")
         self.assertEqual(json.loads((self.out / "frozen.json").read_text())["tools"], {"core": "v1.2.3"})

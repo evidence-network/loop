@@ -44,6 +44,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
+      # No paid call starts after this: a call takes at most 30 minutes, and the ledger and checkpoints are then uploaded.
+      - name: The last moment a paid call may start
+        run: echo "STOP_AT=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -136,7 +139,15 @@ jobs:
           venv eb-recovery-eval-otel-venv 'capsule-evidence[otel]'
           venv eb-recovery-eval-uv-venv uv
           "$cache/eb-recovery-eval-otel-venv/bin/pip" download -q -d "$cache/eb-recovery-eval-wheels" -r "$OUT/env/eb-recovery-eval-otel-venv.txt"
-          echo "$cache/eb-recovery-eval-uv-venv/bin" >> "$GITHUB_PATH"
+          # What a fixture installs from the index while it injects a failure (otel seed 04's older app environment) resolves
+          # as of the pilot: the uv on PATH excludes anything published later. Offline installs take the wheels as they are.
+          [ -f "$OUT/env/uv-exclude-newer.txt" ] || date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/env/uv-exclude-newer.txt"
+          shim="$cache/eb-recovery-eval-uv-shim"
+          mkdir -p "$shim"
+          printf '#!/bin/sh\n[ -n "$UV_OFFLINE" ] || export UV_EXCLUDE_NEWER=%s\nexec %s "$@"\n' \
+            "$(cat "$OUT/env/uv-exclude-newer.txt")" "$cache/eb-recovery-eval-uv-venv/bin/uv" > "$shim/uv"
+          chmod +x "$shim/uv"
+          echo "$shim" >> "$GITHUB_PATH"
           echo "PYTHON_REVISION=$(cat "$OUT"/env/*.txt | sha256sum | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: The agent's container image (it runs the agent with only its sandbox directory mounted and no network; the runner's preflight refuses to start a paid call without it)
         run: |
@@ -148,7 +159,6 @@ jobs:
         run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB"
       - name: Score the seeds
         if: ${{ !inputs.prove_only }}
-        timeout-minutes: 300  # leaves the job time to upload the ledger and checkpoints, which a later run resumes
         env:
           RELEASE: ${{ inputs.release }}
           MODEL: ${{ inputs.model }}
@@ -164,7 +174,7 @@ jobs:
           for s in $REPLAY; do args+=(--replay "$s"); done
           python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
             --out "$OUT" \
-            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" \
+            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --stop-at "$STOP_AT" \
             --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" \
             --tool-revision "python=$PYTHON_REVISION" ${args[@]+"${args[@]}"}
       - uses: actions/upload-artifact@v4
