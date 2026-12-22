@@ -34,7 +34,7 @@ STATE=$LIVE_HOME/.loop-live-ci
 umask 022
 mkdir -p "$STATE"
 clean() { sed -e "s#$LIVE_HOME#~#g" -e "s#$LAB_DIR#\$LAB_DIR#g"; }
-# The log itself is never printed (paths, names). A refusal at the lab step is named by a fixed phrase of ours, so the failure issue
+# The log itself is never printed (paths, names). A refusal at the lab step, including every exit-5 refusal of the lab roll (loop#671), is named by a fixed phrase of ours, so the failure issue
 # says why without a trip to the host; any other line stays on the host.
 reasons() { # LOG
   local log=$1 k
@@ -42,6 +42,21 @@ reasons() { # LOG
            "did not install in|reason: lab.sh tools: a step's pinned tool did not install" \
            "lab.sh running failed|reason: lab.sh running failed (a node or the test witness is down, or a node runs another build)" \
            "lab.sh check exited|reason: lab.sh check itself failed" \
+           "lab roll not started|reason: lab roll not started: too little of the run's time limit was left (the lab is on its previous build)" \
+           "lab.sh stage exited|reason: lab roll: lab.sh stage failed before touching the lab (a disk floor, a fetch or a build; the lab is on its previous build; the detail is in the host's live-stage.log)" \
+           "lab.sh stage printed no staged build|reason: lab roll: lab.sh stage printed no staged build (the lab is on its previous build)" \
+           "lab.sh put-staged exited|reason: lab roll: lab.sh put-staged failed (the lab is on its previous build)" \
+           "lab roll failed and rolled back|reason: lab roll failed and rolled back (every node is on its previous build)" \
+           "lab roll refused before|reason: lab roll refused before it changed anything (the lab is on its previous build)" \
+           "rollback did not finish|reason: lab roll failed and its rollback did not finish (a person must look)" \
+           "lab roll timed out|reason: lab roll timed out (the lab's state is unknown; a person must look)" \
+           "lab roll exited|reason: lab roll exited with an unexpected code (the lab's state is unknown; a person must look)" \
+           "lab roll done|reason: lab roll done, but the check or env file afterwards failed (the lab runs the staged build; a person must look)" \
+           "lab.sh put-src exited|reason: lab.sh put-src failed (this commit's lab/ and scripts/ did not reach the second host)" \
+           "lab.sh running exited|reason: lab.sh running itself failed" \
+           "resolve_deps failed|reason: resolve_deps could not resolve the floating dependencies (a repository or branch could not be reached or read)" \
+           "live_daily: LOOP_DEPS |reason: the caller's dependency snapshot (LOOP_DEPS) is not readable" \
+           "set LAB_DIR|reason: LAB_DIR is not set in the lab env file" \
            "LOOP_LIVE_ENV|reason: the lab env file could not be read or sourced"; do
     grep -qF -- "${k%%|*}" "$log" 2> /dev/null && { echo "${k#*|}"; return 0; }
   done
