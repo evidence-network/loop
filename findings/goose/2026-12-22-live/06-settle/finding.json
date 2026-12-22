@@ -1,0 +1,51 @@
+{
+  "asserts": "the buyer's payer leg and the seller's payee leg, each signed by its Goose node, carry the payment_hash of a real Lightning payment as their payment reference; the payment is final by the payer's preimage (checked on the host that paid, only the outcome kept); its value band is derived from the amount; it carries a fee paid to a third party (fee_msat > 0); the payer's amount equals the payee's credit plus fee; and each node's own signed settlement disclosure on lightning equals the count of payments recorded between the two lab wallets since the nodes' profiles started",
+  "detail": "exchange deal-fb0e14e7be09e9a8, payment_hash 5344beafa84a12ba2ea122c32a49687675ae01d652868cb00fc7b5906e7cee1f (goose-2 pays goose-1): one real Lightning payment of 1000 msat from lab wallet lab-1 to lab-2 inside the lab payment guard, the lab wallets standing in as the Goose nodes' controllers (the nodes hold no wallet). These held: legs, legs_signed, reference, finality, band, rail_fee, exchange_match, ledger_count:goose-1, ledger_count:goose-2. Band {\"currency\": \"BTC\", \"decade\": -8}. Outside this step's assertion: the deal's price (50 USD at scale 2) against the wallets' msat amount: x-deal-v1 takes a 3-letter currency and the node's pinned admission pack gives a BTC deal no GO, so the deal is priced in USD and no rate ties it to the payment: evidence-network/loop#349. Outside this step's assertion: a public ledger's count of the payments (Lightning has none; the nodes' own signed disclosures are compared with the lab wallets' payment log): evidence-network/loop#247. Spend: one payment, made by the run that paid (lab/goose.sh pay), never by this step.",
+  "finished": "2026-12-22T22:49:16Z",
+  "name": "settle",
+  "not_checked": [],
+  "pinned": {
+    "capsule-engine": {
+      "ref": "2507a56e6bd82289c5ff4269587c704fa4814eea",
+      "repository": "action-state-group/capsule-engine"
+    },
+    "goose-g1": {
+      "ref": "62e2255f2c2d5ba59f58a5deba0c703c4f09b611",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "exchange.json",
+      "sha256": "31daf3318d5b3034a556d29a1d2df66df9c038a89f4e1247fd41196cd030ddf2"
+    },
+    {
+      "path": "buyer-leg.json",
+      "sha256": "905866d1e6faeedc7c80ef2a9fe3dc5c54b649b6404d6ce8fa9425ae87e9daa2"
+    },
+    {
+      "path": "seller-leg.json",
+      "sha256": "faa334bfcdc909f17ab376ea1b7a2eb7d7d69218d2aa1d67537a7cb3eb0dabe2"
+    },
+    {
+      "path": "lightning.json",
+      "sha256": "8f5ffc0e210bf4e463c82dc4f5942e021cba66d1110d9ebde97125faf1c6aafd"
+    },
+    {
+      "path": "disclosure-goose-1.json",
+      "sha256": "569bedb37a0da4d75eab948bd02df066f911f65eed1e038507c845b2d4408f78"
+    },
+    {
+      "path": "disclosure-goose-2.json",
+      "sha256": "236e30d6aea3625cafade1c061935f6900fb8c039140b8a0704dc110e60e84ca"
+    },
+    {
+      "path": "checks.json",
+      "sha256": "0a0a64078cf6fb7a801e56e06fe0ee77bb648b3b1c4c2864b9f3ff12d1c154ff"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-22T22:49:16Z",
+  "step": "06"
+}

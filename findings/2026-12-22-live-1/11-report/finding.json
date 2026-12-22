@@ -1,0 +1,26 @@
+{
+  "asserts": "the report page renders only from step 08's manifest, step 10's Results and the deal and settlement records they cite, every number on it has a denominator, none of its data is a score, and its byte digest is sealed in the reporting node's book",
+  "detail": "run 2026-12-22-live-1: no page rendered. Did not hold: the page does not embed the capsule-viewer page runtime the setup staged at 25735c111c47 (runtime sha256 594fdd79bed6).  On live, step 10's Results are under the live judge key: the judge key is held on the lab host by the lab operator account that also runs the nodes: same operator, not an independent judge.",
+  "finished": "2026-12-22T22:44:06Z",
+  "name": "report",
+  "not_checked": [],
+  "pinned": {
+    "capsule-viewer": {
+      "ref": "25735c111c47388cb8c21b5274e02893856ce79c",
+      "repository": "action-state-group/capsule-viewer"
+    },
+    "capsulectl": {
+      "ref": "62e2255f2c2d5ba59f58a5deba0c703c4f09b611",
+      "repository": "action-state-group/evidencebook"
+    },
+    "capsulectl-book": {
+      "ref": "62e2255f2c2d5ba59f58a5deba0c703c4f09b611",
+      "repository": "action-state-group/evidencebook"
+    }
+  },
+  "population": "live",
+  "proof": [],
+  "result": "FAIL",
+  "started": "2026-12-22T21:44:13Z",
+  "step": "11"
+}
