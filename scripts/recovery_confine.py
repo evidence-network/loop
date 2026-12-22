@@ -33,6 +33,16 @@ SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/de
 UNIX_SOCKETS = {"allowAllUnixSockets": True} if sys.platform.startswith("linux") else {}
 
 
+# What the fixtures' commands run from besides the pack venv, all beside it. Never the ard fixtures' cache
+# (eb-recovery-eval), which holds the pristine deals and their keys.
+FIXTURE_DIRS = ("eb-recovery-eval-*-venv", "eb-recovery-eval-qs-plugins-*", "eb-recovery-eval-wheels")
+
+
+def _beside_venv(env, pattern):
+    venv = env.get("EB_RECOVERY_VENV")
+    return glob.glob(os.path.join(glob.escape(os.path.dirname(venv)), pattern)) if venv else []
+
+
 def _dirs(env):
     """(read-only, writable) directories the fixtures give the agent through its environment (evidencebook's sandbox.py):
     the repository copy and the fixture state dir ($FIX, $REPO, the actions log and HOME all live in the sandbox's own temp
@@ -40,8 +50,7 @@ def _dirs(env):
     write = [env[k] for k in ("FIX", "REPO", "HOME") if env.get(k)]
     read = [d for d in env.get("PATH", "").split(os.pathsep) if d.startswith("/")]
     read += [env[k] for k in ("EB_RECOVERY_VENV", "UV_CACHE_DIR") if env.get(k)]
-    if env.get("EB_RECOVERY_VENV"):  # the other fixtures' venvs and caches sit beside it (eb-recovery-eval*)
-        read += glob.glob(os.path.join(glob.escape(os.path.dirname(env["EB_RECOVERY_VENV"])), "eb-recovery-eval*"))
+    read += [d for pattern in FIXTURE_DIRS for d in _beside_venv(env, pattern)]
     plugins = os.path.join(env.get("HOME", ""), ".local", "lib", "capsulectl", "plugins")
     if os.path.islink(plugins):
         read.append(os.path.realpath(plugins))
@@ -163,6 +172,9 @@ def container_argv(argv, workdir, env, upstream=None, mounts=()):
           and not d.startswith(("/usr", "/bin", "/sbin", "/lib", "/etc", "/opt", "/snap"))]
     cenv = {**env, "PATH": env.get("PATH", "") + ":/usr/local/bin:/usr/bin:/bin", "ANTHROPIC_API_KEY": "placeholder-the-proxy-holds-the-key",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{BRIDGE_PORT}"}  # no scrub switch: it needs bubblewrap, and the key here is a placeholder
+    wheels = _beside_venv(env, "eb-recovery-eval-wheels")
+    if wheels:  # no network in the container: what a recovery installs comes from the wheels the runner downloaded
+        cenv.update(UV_OFFLINE="1", UV_NO_INDEX="1", UV_FIND_LINKS=wheels[0], UV_CACHE_DIR="/tmp/uv-cache")
     cmd = ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
            "--pids-limit", "512", "--read-only", "--tmpfs", "/tmp:rw,exec", "--user", f"{os.getuid()}:{os.getgid()}", "-w", str(workdir),
            "-v", f"{sockdir}:{sockdir}"]

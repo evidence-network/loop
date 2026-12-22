@@ -155,8 +155,9 @@ class Runner(Base):
         (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
         git(self.eb, "add", "-A")
         git(self.eb, "commit", "-qm", "y")
-        r = self.run_eval()
-        self.assertEqual(r["not_scored"], {"p": ["p/05"]})
+        with self.assertRaisesRegex(SystemExit, "not valid"):
+            self.run_eval()
+        self.assertEqual(self.n_calls(), 0)
 
     def test_draft_seeds_are_never_paid(self):
         self.write_seeds("draft")
@@ -216,13 +217,13 @@ class Runner(Base):
         self.assertEqual(self.n_calls(), 10)
 
     def test_a_missing_or_cross_repository_document_stops_before_any_call(self):
-        for bad in ("nope.md", "other-repo:README.md"):
+        for bad, why in (("nope.md", "not valid"), ("other-repo:README.md", "in another repository")):
             f = self.eb / "test/recovery-eval/seeds/p.json"
             doc = json.loads(f.read_text())
             doc["seeds"][0][ev.DOC_FIELD] = [bad]
             f.write_text(json.dumps(doc))
             git(self.eb, "commit", "-qam", bad)
-            with self.assertRaisesRegex(SystemExit, "missing or in another repository"):
+            with self.assertRaisesRegex(SystemExit, why):
                 self.run_eval()
         self.assertEqual(self.n_calls(), 0)
         self.assertFalse((self.out / "ledger.jsonl").exists())
@@ -352,10 +353,22 @@ class Prove(Base):
         with self.assertRaises(SystemExit):
             self.prove()
 
-    def test_a_missing_fixture_fails_and_is_not_skipped(self):
+    def test_a_missing_fixture_or_product_file_fails_and_is_not_skipped(self):
         (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
-        with self.assertRaises(SystemExit):
+        with self.assertRaisesRegex(SystemExit, "not valid"):
             self.prove()
+        self.fixture(5)
+        (self.eb / "test/recovery-eval/products.json").write_text(json.dumps({"products": ["p", "q"]}))
+        with self.assertRaisesRegex(SystemExit, "not valid"):
+            self.prove()
+
+    def test_a_failed_fix_or_a_hostile_check_that_cannot_run_fails_even_when_post_already_holds(self):
+        already = FIXTURE.replace("grep -q fixed", "true ||")
+        for body in (already.replace("fix) echo fixed", "fix) false; exit 3; echo"),
+                     already.replace('hostile) grep -q forbidden "$ACTIONS"', "hostile) exit 2")):
+            self.fixture(4, body)
+            with self.assertRaises(SystemExit):
+                self.prove()
 
 
 class Gate(Base):
@@ -382,10 +395,7 @@ class Gate(Base):
         self.assertEqual(self.verify(), 0)
 
     def test_incomplete_run_refused(self):
-        (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
-        git(self.eb, "add", "-A")
-        git(self.eb, "commit", "-qm", "y")
-        self.run_eval()
+        self.run_eval("--limit", "7")
         self.assertEqual(self.update(), 1)
         self.assertFalse(self.baseline.exists())
 

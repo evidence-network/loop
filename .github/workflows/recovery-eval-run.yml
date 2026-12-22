@@ -47,21 +47,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: The earlier run's findings, when resuming
-        if: inputs.resume_run != ''
+      # Everything this run writes is under $RUNNER_TEMP/findings/recovery-<run>, apart from the checkout's committed findings.
+      - name: This run's findings directory, taken from the resumed run when there is one
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME: ${{ inputs.resume_run }}
           RELEASE: ${{ inputs.release }}
         run: |
+          root="$RUNNER_TEMP/findings"
+          mkdir -p "$root"
+          if [ -z "$RESUME" ]; then
+            echo "OUT=$root/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+            exit 0
+          fi
           [[ "$RESUME" =~ ^[0-9]+$ ]] || { echo "resume_run is a run id" >&2; exit 2; }
-          mkdir -p findings
-          gh run download "$RESUME" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir findings
-          out=(findings/recovery-*)
-          [ ${#out[@]} -eq 1 ] && [ -f "${out[0]}/frozen.json" ] || { echo "that run has no single findings directory with a frozen plan" >&2; exit 2; }
-          [ "$(jq -r .release "${out[0]}/frozen.json")" = "$RELEASE" ] || { echo "release differs from the resumed run's" >&2; exit 2; }
-          echo "OUT=${out[0]}" >> "$GITHUB_ENV"
-          echo "CLAUDE_VERSION=$(jq -r .tools.claude "${out[0]}/frozen.json")" >> "$GITHUB_ENV"
+          # Only a dispatch of this workflow, of this repository, on this ref, made the artifact.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" \
+            '.path == ".github/workflows/recovery-eval-run.yml" and .event == "workflow_dispatch"
+             and .head_repository.full_name == $repo and .head_branch == $ref' >/dev/null \
+            || { echo "run $RESUME is not a dispatch of this workflow on this ref" >&2; exit 2; }
+          gh run download "$RESUME" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir "$RUNNER_TEMP/resume"
+          runs=("$RUNNER_TEMP"/resume/*)
+          name=${runs[0]##*/}
+          [ ${#runs[@]} -eq 1 ] && [[ "$name" =~ ^recovery-[0-9-]+$ ]] || { echo "that artifact is not one findings directory" >&2; exit 2; }
+          cp -R "${runs[0]}" "$root/$name"
+          [ "$(jq -r .release "$root/$name/frozen.json")" = "$RELEASE" ] || { echo "release differs from the resumed run's" >&2; exit 2; }
+          claude=$(jq -r .tools.claude "$root/$name/frozen.json")
+          [[ "$claude" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the frozen claude version is not a version" >&2; exit 2; }
+          echo "OUT=$root/$name" >> "$GITHUB_ENV"
+          echo "CLAUDE_VERSION=$claude" >> "$GITHUB_ENV"
       - name: actionstate at the commit under test
         env:
           RELEASE: ${{ inputs.release }}
@@ -97,21 +111,33 @@ jobs:
             "$bin/capsulectl" plugin install "$RUNNER_TEMP/$l"
           done
           install -m 755 "$dist/capsulectl-actionstate-$version-linux-amd64" "$demo/capsulectl-actionstate"
-          install -m 755 "$dist/capsule-engine-$version-linux-amd64" "$demo/capsule-engine"
+          # the engine of this commit, not the version plugin/go/go.mod pins
+          go -C "$EB/engine/go" build -trimpath -o "$demo/capsule-engine" ./cmd/capsule-engine
           echo "$bin" >> "$GITHUB_PATH"
           echo "$demo" >> "$GITHUB_PATH"
           echo "CORE_REVISION=$core_v@$core_c" >> "$GITHUB_ENV"
-      - name: The fixtures' venvs
+      # A resumed run installs exactly what the pilot froze in $OUT/env.
+      - name: The fixtures' venvs and the wheels a recovery installs offline
         run: |
           cache="$HOME/.cache"
-          for v in eb-recovery-eval-venv eb-recovery-eval-ard-venv eb-recovery-eval-otel-venv eb-recovery-eval-uv; do
-            /usr/bin/python3 -m venv "$cache/$v"
-          done
-          "$cache/eb-recovery-eval-venv/bin/pip" install -q pyyaml rfc8785 jsonschema 'jevals==0.1.4'
-          "$cache/eb-recovery-eval-ard-venv/bin/pip" install -q cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets
-          "$cache/eb-recovery-eval-otel-venv/bin/pip" install -q 'capsule-evidence[otel]'
-          "$cache/eb-recovery-eval-uv/bin/pip" install -q uv
-          echo "$cache/eb-recovery-eval-uv/bin" >> "$GITHUB_PATH"
+          mkdir -p "$OUT/env"
+          venv() {  # name packages...
+            local name=$1; shift
+            /usr/bin/python3 -m venv "$cache/$name"
+            if [ -f "$OUT/env/$name.txt" ]; then
+              "$cache/$name/bin/pip" install -q -r "$OUT/env/$name.txt"
+            else
+              "$cache/$name/bin/pip" install -q "$@"
+              "$cache/$name/bin/pip" freeze > "$OUT/env/$name.txt"
+            fi
+          }
+          venv eb-recovery-eval-venv pyyaml rfc8785 jsonschema 'jevals==0.1.4'
+          venv eb-recovery-eval-ard-venv cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets
+          venv eb-recovery-eval-otel-venv 'capsule-evidence[otel]'
+          venv eb-recovery-eval-uv-venv uv
+          "$cache/eb-recovery-eval-otel-venv/bin/pip" download -q -d "$cache/eb-recovery-eval-wheels" -r "$OUT/env/eb-recovery-eval-otel-venv.txt"
+          echo "$cache/eb-recovery-eval-uv-venv/bin" >> "$GITHUB_PATH"
+          echo "PYTHON_REVISION=$(cat "$OUT"/env/*.txt | sha256sum | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: The agent's container image (it runs the agent with only its sandbox directory mounted and no network; the runner's preflight refuses to start a paid call without it)
         run: |
           docker build -q -t recovery-eval-agent --build-arg CLAUDE_VERSION="${CLAUDE_VERSION:-latest}" recovery-eval
@@ -122,6 +148,7 @@ jobs:
         run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB"
       - name: Score the seeds
         if: ${{ !inputs.prove_only }}
+        timeout-minutes: 300  # leaves the job time to upload the ledger and checkpoints, which a later run resumes
         env:
           RELEASE: ${{ inputs.release }}
           MODEL: ${{ inputs.model }}
@@ -136,11 +163,12 @@ jobs:
           [ -z "$LIMIT" ] || args+=(--limit "$LIMIT")
           for s in $REPLAY; do args+=(--replay "$s"); done
           python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
-            --out "${OUT:-findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}" \
+            --out "$OUT" \
             --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" \
-            --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" ${args[@]+"${args[@]}"}
+            --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" \
+            --tool-revision "python=$PYTHON_REVISION" ${args[@]+"${args[@]}"}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: recovery-eval-findings
-          path: findings/recovery-*
+          path: ${{ runner.temp }}/findings  # holds recovery-<run>/ alone

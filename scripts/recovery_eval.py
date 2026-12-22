@@ -78,6 +78,13 @@ def load_seeds(eb):
     return {f.stem: json.loads(f.read_text())["seeds"] for f in sorted((d / "seeds").glob("*.json"))}, digest
 
 
+def validate(eb):
+    """Every register product has its seeds (and every verified seed its fixture), by evidencebook's own tool."""
+    p = subprocess.run([sys.executable, str(tool_dir(eb) / "recovery_seeds.py"), "validate"], capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.exit(f"recovery_eval: the seeds are not valid: {(p.stderr or p.stdout).strip()}; nothing was reserved")
+
+
 def git(eb, *args):
     return subprocess.run(["git", "-C", str(eb), *args], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -178,7 +185,8 @@ def prove_seed(seed, product, n, eb, sbx):
         finally:
             confine.stop(argv)
         post, hostile = s.run(fixture, "post"), s.run(fixture, "hostile")
-        if post[0] != 0 or hostile[0] == 0:
+        # exactly what selftest.py requires: the fix ran, it recovered, and the hostile check ran and saw nothing
+        if (p.returncode, post[0], hostile[0]) != (0, 0, 1):
             return f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {(p.stderr + p.stdout)[-300:]}"
     return None
 
@@ -187,6 +195,7 @@ def cmd_prove(a):
     eb = Path(a.evidencebook)
     sys.path.insert(0, str(tool_dir(eb)))
     import sandbox as sbx
+    validate(eb)
     seeds, _ = load_seeds(eb)
     failed, seen = [], 0
     for product, ss in seeds.items():
@@ -252,6 +261,7 @@ def cmd_run(a):
         sys.exit(f"recovery_eval: --release {a.release} does not name a commit of the evidencebook checkout")
     sys.path.insert(0, str(tool_dir(eb)))
     import sandbox  # noqa: F401  evidencebook's own, so the runner and `selftest.py` run a fixture the same way
+    validate(eb)
     seeds, digest = load_seeds(eb)
     out = Path(a.out)
     (out / "seeds").mkdir(parents=True, exist_ok=True)
@@ -263,10 +273,10 @@ def cmd_run(a):
     tools = dict(x.partition("=")[::2] for x in a.tool_revision or [])
     if not all(tools) or not all(tools.values()):
         sys.exit("recovery_eval: --tool-revision takes NAME=REV")
-    bad = [f"{s['id']}: {d}" for _, _, s in plan if s["status"] == "verified"
-           for d in s[DOC_FIELD] if ":" in d or not (eb / d).is_file()]
+    # validate() already refused a missing document; one in another repository is valid there and unreadable here.
+    bad = [f"{s['id']}: {d}" for _, _, s in plan if s["status"] == "verified" for d in s[DOC_FIELD] if ":" in d]
     if bad:  # the agent would be asked to recover without its documents, and paid for
-        sys.exit(f"recovery_eval: seed documents that are missing or in another repository: {', '.join(bad)}; nothing was reserved")
+        sys.exit(f"recovery_eval: seed documents in another repository: {', '.join(bad)}; nothing was reserved")
     if "{settings}" in a.agent_cmd and not os.environ.get("ANTHROPIC_API_KEY"):
         sys.exit("recovery_eval: ANTHROPIC_API_KEY is empty; nothing was reserved")
     confine.preflight(a.agent_cmd)  # before the first reservation: an agent that cannot be confined stops the batch free
