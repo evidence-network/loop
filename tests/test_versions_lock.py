@@ -50,13 +50,6 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(check_versions_lock.main(["check_versions_lock.py", str(ROOT / "versions.lock")]), 0)
         self.assertIn("pins ok", out.getvalue())
 
-    def test_the_capsule_viewer_row_floats_on_main_of_its_own_repository(self):
-        """loop#562: step 11 builds its page with the viewer at the run's commit, so the row must float."""
-        rows = {f[0]: f[1:] for f in (l.split() for l in (ROOT / "versions.lock").read_text().splitlines() if not l.startswith("#")) if f}
-        self.assertEqual(rows["capsule-viewer"], ["action-state-group/capsule-viewer", "main"])
-        self.assertEqual(self.errs(lock("capsule-viewer action-state-group/capsule-viewer main")), [])
-        self.assertTrue(self.errs(lock("capsule-viewer someone-else/capsule-viewer main")))
-
     def test_full_shas_and_released_versions_are_pins(self):
         for ref in (SHA, "0.1.5", "v0.1.5", "v0.1.0-rc23", "crates/evidencebook-v0.0.7", "capsulectl/v0.1.0-rc23"):
             with self.subTest(ref=ref):
@@ -189,7 +182,6 @@ class ReportNamesTheRunsDependenciesTest(unittest.TestCase):
             for d in snap:
                 self.assertEqual(names[d["name"]], {"name": d["name"], "repository": d["repository"], "sha": d["sha"]})
             self.assertEqual(names["capsulectl"]["sha"], test_deps.fake_sha("action-state-group/evidencebook", "main"))  # a floating row: the resolved commit
-            self.assertEqual(names["capsule-viewer"]["sha"], test_deps.fake_sha("action-state-group/capsule-viewer", "main"))  # loop#562
             self.assertEqual(names["reporter"]["sha"], "4d00c42c9856fc892f7309ee9b434dca1bb69202")  # a fixed row: its pin
             self.assertEqual(check_reports.check(out)[0], [])
 
