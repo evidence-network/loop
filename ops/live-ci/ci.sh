@@ -105,6 +105,21 @@ dispatch_checks() { # BRANCH
   return $failed
 }
 
+# The gate verdict of a harvest, read from its pull request (live_harvest.py writes it only there). A REGRESSION is the loop
+# getting worse: the run turns red and the failure issue is opened or kept open (loop#680); a refused payment alone is not one.
+# A verdict that cannot be read fails too, so a run is never closed as good unread.
+judge_gate() { # BRANCH
+  local body gate
+  body=$(gh pr view "$1" --json body --jq .body 2>&1) || { setstate harvest-failed; echo "harvest: could not read the gate verdict of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::could not read the harvest pull request"; return 1; }
+  gate=$(tr -d '\r' <<< "$body" | awk '/^- Gate: /{on=1; sub(/^- Gate: /, ""); print; next} on && /^- /{exit} on')
+  [ -n "$gate" ] || { setstate harvest-failed; echo "harvest: no gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::no gate verdict in the harvest pull request"; return 1; }
+  [[ $gate == REGRESSION:* ]] || return 0
+  setstate regression
+  { echo "the findings are in the pull request of $1; gate:"; echo "$gate"; } >> "$LIVE_NOTES"
+  echo "::error::gate REGRESSION: ${gate#REGRESSION: }"
+  return 1
+}
+
 harvest() {
   local out name rc auth
   # The App token pushes the branch and opens the pull request, so the pull request starts its own checks (loop#395).
@@ -127,13 +142,15 @@ harvest() {
   if [ "$rc" = 4 ] && grep -q "origin already has live-harvest/$name" <<< "$out"; then
     echo "::notice::the findings branch exists; dispatching its checks again"
     dispatch_checks "live-harvest/$name" || { setstate harvest-failed; return 1; }
-    return 0
+    judge_gate "live-harvest/$name"
+    return
   fi
   echo "harvest_rc=$rc" >> "$GITHUB_ENV"
   # exit 0: PR open and the baseline moved; 1: PR open, baseline unmoved (a regression or a refused payment)
   if [ "$rc" = 0 ] || [ "$rc" = 1 ]; then dispatch_checks "live-harvest/$name" || { setstate harvest-failed; return 1; }; fi
   [ "$rc" = 1 ] && echo "::warning::findings PR opened; the baseline did not move (regression or refused payment)"
   [ "$rc" -le 1 ] || { setstate harvest-failed; echo "harvest: exit $rc (live_harvest.py; its output is in the run log)" >> "$LIVE_NOTES"; return 1; }
+  if [ "$rc" = 1 ]; then judge_gate "live-harvest/$name"; fi
 }
 
 # The label the coordinator's watchdog scans to route a failure to a fixing lane (loop#467). It goes only on this issue:
@@ -158,7 +175,9 @@ report_failure() { # STATE
   local n body step notes=""
   step=$(failed_step)
   [ -s "$LIVE_NOTES" ] && notes=$(head -c 1500 "$LIVE_NOTES")
-  body="The daily live run on $(date -u +%F) did not complete: state \`$1\`. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+  local what="did not complete"
+  [ "$1" = regression ] && what="completed with a gate regression"
+  body="The daily live run on $(date -u +%F) $what: state \`$1\`. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
 Failed workflow step: ${step:-not recorded (see the run)}.${notes:+
 Exit codes and last lines the run recorded:
 \`\`\`

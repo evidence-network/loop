@@ -105,9 +105,56 @@ class CiSh(unittest.TestCase):
             header = "AUTHORIZATION: basic " + base64.b64encode(b"x-access-token:app-token").decode()
             self.assertIn(f"harvest GH_TOKEN=app-token HEADER={header} KEY=http.https://github.com/.extraheader", calls)
             self.assertEqual(calls.count("gh GH_TOKEN=job-token workflow run"), 9)
-            self.assertNotIn("gh GH_TOKEN=app-token", calls)
+            self.assertNotIn("gh GH_TOKEN=app-token workflow", calls)
             self.assertIn(f"::add-mask::{header.split()[-1]}", p.stdout)
             self.assertNotIn("app-token", (d / "env").read_text() if (d / "env").exists() else "")
+
+    def harvest_with(self, body, harvest_exit, retry=False, view_exit=0):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            bin_ = d / "bin"
+            bin_.mkdir()
+            (bin_ / "gcloud").write_text("#!/bin/sh\necho 'name=2026-11-06-live-9 x'\nexit 0\n")
+            (bin_ / "timeout").write_text("#!/bin/sh\nshift\nexec \"$@\"\n")
+            (bin_ / "git").write_text("#!/bin/sh\nexit 0\n")
+            said = "echo 'live_harvest: origin already has live-harvest/2026-11-06-live-9'\n" if retry else ""
+            (bin_ / "python3").write_text(f"#!/bin/sh\n{said}exit {4 if retry else harvest_exit}\n")
+            (d / "body").write_text(body)
+            (bin_ / "gh").write_text(f'#!/bin/sh\n[ "$1 $2" = "pr view" ] && {{ cat "{d}/body"; exit {view_exit}; }}\nexit 0\n')
+            for f in bin_.iterdir():
+                f.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "GITHUB_ENV": str(d / "env"), "LIVE_VM": "vm",
+                   "LIVE_PROJECT": "p", "LIVE_ZONE": "z", "LIVE_LAB_USER": "u", "GH_TOKEN": "t", "RUNNER_TEMP": str(d)}
+            p = subprocess.run(["bash", "-c", f"source {CI} && harvest"], env=env, capture_output=True, text=True, cwd=d)
+            envf, notes = d / "env", d / "live-fail-notes"
+            state = [l for l in envf.read_text().splitlines() if l.startswith("LIVE_STATE=")][-1:] if envf.exists() else []
+            return p.returncode, state, notes.read_text() if notes.exists() else ""
+
+    def test_a_gate_regression_turns_the_run_red_and_a_refusal_alone_does_not(self):
+        regressed = ("x\r\n\r\n- Steps: s\r\n- Gate: REGRESSION: mesh step 05: PASS -> NOT_CHECKED\r\n"
+                     "mesh step 11: PASS -> FAIL\r\n- Proof bytes: p\r\n")
+        mixed = "- Gate: REGRESSION: mesh step 06: PASS -> NOT_CHECKED\nmesh step 12: PASS -> FAIL\n- Proof bytes: p\n"
+        for retry in (False, True):
+            for body in (regressed, mixed):
+                with self.subTest(retry=retry, body=body):
+                    code, state, notes = self.harvest_with(body, 1, retry=retry)
+                    self.assertEqual((code, state), (1, ["LIVE_STATE=regression"]))
+                    self.assertIn("mesh step 1", notes)
+                    self.assertNotIn("Proof bytes", notes)
+            refused = "- Gate: the run's payment was refused (06 NOT_CHECKED), so the baseline did not move; no other step regressed\n"
+            code, state, _ = self.harvest_with(refused, 1, retry=retry)
+            self.assertEqual((code, state), (0, []))
+        self.assertEqual(self.harvest_with("- Gate: the baseline moved to this run\n", 0)[:2], (0, []))
+
+    def test_an_unreadable_gate_verdict_fails_the_run(self):
+        for body, view_exit in (("no verdict here\n", 0), ("boom\n", 1)):
+            code, state, _ = self.harvest_with(body, 1, view_exit=view_exit)
+            self.assertEqual((code, state), (1, ["LIVE_STATE=harvest-failed"]))
+
+    def test_the_failure_issue_names_a_regression(self):
+        code, _, log = self.run_ci("report_failure regression", 0, "")
+        self.assertEqual(code, 0)
+        self.assertIn("completed with a gate regression", log)
 
     def test_every_dispatched_workflow_is_dispatchable(self):
         for line in CI.read_text().splitlines():
