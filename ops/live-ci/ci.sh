@@ -105,6 +105,35 @@ dispatch_checks() { # BRANCH
   return $failed
 }
 
+# The gate verdict of a harvest, read from its pull request (live_harvest.py writes it only there). A REGRESSION is the loop
+# getting worse: the run turns red and the failure issue is opened or kept open (loop#680); a refused payment alone is not one.
+# A verdict that cannot be read fails too, so a run is never closed as good unread.
+judge_gate() { # BRANCH
+  local body gate
+  body=$(gh pr view "$1" --json body --jq .body 2>&1) || { setstate harvest-failed; echo "harvest: could not read the gate verdict of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::could not read the harvest pull request"; return 1; }
+  [ "$(grep -c '^- Gate: ' <<< "$body")" = 1 ] || { setstate harvest-failed; echo "harvest: not exactly one gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::not exactly one gate verdict in the harvest pull request"; return 1; }
+  gate=$(tr -d '\r' <<< "$body" | awk '/^- Gate: /{on=1; sub(/^- Gate: /, ""); print; next} on && /^- /{exit} on')
+  # Only live_harvest.py's two good verdicts are good; anything else but a REGRESSION is unknown and fails.
+  case $gate in
+    "the baseline moved to this run" | "the run's payment was refused (06 NOT_CHECKED), so the baseline did not move; no other step regressed") return 0 ;;
+    REGRESSION:*) ;;
+    *) setstate harvest-failed; echo "harvest: unknown gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::unknown gate verdict in the harvest pull request"; return 1 ;;
+  esac
+  setstate regression
+  { echo "the findings are in the pull request of $1; gate:"; echo "$gate"; } >> "$LIVE_NOTES"
+  echo "::error::gate REGRESSION: ${gate#REGRESSION: }"
+  return 1
+}
+
+# Both run even when the other fails: a regression must be reported even when a check could not be dispatched.
+dispatch_and_judge() { # BRANCH JUDGE(0|1)
+  local failed=0 judged=0
+  dispatch_checks "$1" || failed=1
+  [ "$2" = 1 ] && { judge_gate "$1" || judged=1; }
+  [ "$judged" = 0 ] || return 1
+  [ "$failed" = 0 ] || { setstate harvest-failed; return 1; }
+}
+
 harvest() {
   local out name rc auth
   # The App token pushes the branch and opens the pull request, so the pull request starts its own checks (loop#395).
@@ -126,14 +155,14 @@ harvest() {
   # A harvest-only retry after the branch was pushed: the pull request exists; only the checks may be missing.
   if [ "$rc" = 4 ] && grep -q "origin already has live-harvest/$name" <<< "$out"; then
     echo "::notice::the findings branch exists; dispatching its checks again"
-    dispatch_checks "live-harvest/$name" || { setstate harvest-failed; return 1; }
-    return 0
+    dispatch_and_judge "live-harvest/$name" 1
+    return
   fi
   echo "harvest_rc=$rc" >> "$GITHUB_ENV"
   # exit 0: PR open and the baseline moved; 1: PR open, baseline unmoved (a regression or a refused payment)
-  if [ "$rc" = 0 ] || [ "$rc" = 1 ]; then dispatch_checks "live-harvest/$name" || { setstate harvest-failed; return 1; }; fi
   [ "$rc" = 1 ] && echo "::warning::findings PR opened; the baseline did not move (regression or refused payment)"
   [ "$rc" -le 1 ] || { setstate harvest-failed; echo "harvest: exit $rc (live_harvest.py; its output is in the run log)" >> "$LIVE_NOTES"; return 1; }
+  dispatch_and_judge "live-harvest/$name" "$rc"
 }
 
 # The label the coordinator's watchdog scans to route a failure to a fixing lane (loop#467). It goes only on this issue:
@@ -158,7 +187,9 @@ report_failure() { # STATE
   local n body step notes=""
   step=$(failed_step)
   [ -s "$LIVE_NOTES" ] && notes=$(head -c 1500 "$LIVE_NOTES")
-  body="The daily live run on $(date -u +%F) did not complete: state \`$1\`. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+  local what="did not complete"
+  [ "$1" = regression ] && what="completed with a gate regression"
+  body="The daily live run on $(date -u +%F) $what: state \`$1\`. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
 Failed workflow step: ${step:-not recorded (see the run)}.${notes:+
 Exit codes and last lines the run recorded:
 \`\`\`
