@@ -379,8 +379,13 @@ class ViewerFetchTest(Tmp):
         self.assertNotIn("does not require", r.stderr)
 
     def test_a_viewer_module_nothing_requires_stops_the_setup(self):
-        r, _, _ = self.viewer_setup("module example.com/x\n\ngo 1.21\n")
-        self.assertIn("does not require github.com/action-state-group/actionstate/report/viewer/go", r.stderr)
+        m = "github.com/action-state-group/actionstate/report/viewer/go"
+        for extra in ("", f"// {m}\n", f"replace {m} => ./x\n"):
+            with self.subTest(extra=extra):
+                shutil.rmtree(self.tmp / "remote", ignore_errors=True)
+                shutil.rmtree(self.tmp / "tools", ignore_errors=True)
+                r, _, _ = self.viewer_setup(f"module example.com/x\n\ngo 1.21\n\n{extra}")
+                self.assertIn(f"does not require {m}", r.stderr)
 
 
 if __name__ == "__main__":

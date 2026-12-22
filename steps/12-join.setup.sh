@@ -131,7 +131,7 @@ mod_dir="$(module_dir "$src/repo" report/go capsulectl-book)" || {
 cd "$src/repo/$mod_dir"
 cp go.mod "$src/go.mod"; cp go.sum "$src/go.sum"
 # A replacement nothing requires is silently ignored (loop#678): the page would be built by the pinned release, not the staged runtime.
-awk -v m="$VIEWER" '{for (i = 1; i <= NF; i++) if ($i == m) found = 1} END {exit !found}' "$src/go.mod" || {
+go mod edit -json "$src/go.mod" | python3 -c 'import json,sys; sys.exit(sys.argv[1] not in [r["Path"] for r in json.load(sys.stdin).get("Require") or []])' "$VIEWER" || {
   echo "12-join.setup: $book_repo $commit $mod_dir/go.mod does not require $VIEWER" >&2; exit 1; }
 go mod edit -modfile="$src/go.mod" -replace "$CORE=$src/cli" -replace "$VIEWER=$src_viewer/go"
 # Build with the run-local modfile; -mod=mod lets go.sum grow for the replaced module's own dependencies.
