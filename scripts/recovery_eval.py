@@ -253,6 +253,10 @@ class PastStop(Exception):
     """--stop-at passed before a paid call began."""
 
 
+def past_stop(a):
+    return a.stop_at is not None and time.time() >= a.stop_at
+
+
 def cmd_run(a):
     if not (math.isfinite(a.max_usd) and a.max_usd > 0 and math.isfinite(a.per_seed_usd) and a.per_seed_usd > 0):
         sys.exit("recovery_eval: --max-usd and --per-seed-usd must be finite and positive")
@@ -307,6 +311,9 @@ def cmd_run(a):
         if seed["status"] != "verified":
             write_atomic(f, json.dumps({"id": seed["id"], "status": "draft"}) + "\n")
             continue
+        if past_stop(a):  # before the fixture's preparation, which takes minutes and must not eat the upload's time
+            print(f"recovery_eval: stopping before {seed['id']}: past --stop-at", file=sys.stderr)
+            break
         if ledger_spent(out) + RESERVE * a.per_seed_usd > a.max_usd:
             print(f"recovery_eval: stopping before {seed['id']}: the cap {a.max_usd} could be passed", file=sys.stderr)
             break
@@ -315,8 +322,7 @@ def cmd_run(a):
         call = f"{seed['id']}#{ledger_calls(out)}"
 
         def begin(f=f, seed=seed, call=call):
-            # Checked here, after the fixture's preparation (minutes): what is not started stays resumable.
-            if a.stop_at is not None and time.time() >= a.stop_at:
+            if past_stop(a):  # and again after it: what is not started stays resumable
                 raise PastStop
             started.append(1)
             ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd)  # before the paid call, durably

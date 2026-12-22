@@ -237,8 +237,10 @@ class Runner(Base):
         self.assertFalse((self.out / "ledger.jsonl").exists())
 
     def test_no_call_starts_past_the_stop_time_and_a_later_run_continues(self):
+        prepared = self.tmp / "prepared"
+        self.fixture(1, FIXTURE.replace("inject)", f"inject) touch {prepared};"))
         r = self.run_eval("--stop-at", "1")
-        self.assertEqual((self.n_calls(), r["complete"]), (0, False))
+        self.assertEqual((self.n_calls(), r["complete"], prepared.exists()), (0, False, False))
         self.assertTrue(self.run_eval("--stop-at", "99999999999")["complete"])
 
     def test_the_stop_time_is_read_after_the_fixture_preparation(self):
@@ -267,7 +269,8 @@ class Runner(Base):
         r = self.run_eval()
         self.assertEqual(r["products"]["p"]["recovered"], 0)
         self.assertEqual(len(r["not_scored"]["p"]), 8)
-        self.assertEqual((self.out / "ledger.jsonl").read_text().count("0.2"), 8)
+        costs = [json.loads(x).get("cost_usd") for x in (self.out / "ledger.jsonl").read_text().splitlines()]
+        self.assertEqual(costs.count(0.2), 8)
 
     def test_a_different_frozen_run_is_refused(self):
         self.run_eval()
