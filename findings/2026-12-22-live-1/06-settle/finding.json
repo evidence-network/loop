@@ -1,0 +1,55 @@
+{
+  "asserts": "each paid exchange's settlement is referenced by the payment_hash its payer sealed with the exchange id, no hash under two exchanges, and is final by preimage (sha256 of the payer's preimage equals the payment_hash); one value band per side per exchange, from the capsules adapter's band(); each payment carries a fee paid to a third party (fee_msat > 0); the payer's amount equals the payee's credit plus fee; and each node's settlements with a counterparty equal that counterparty's checkpoint-signed settlement bundle (counterparty_count)",
+  "detail": "node stevenmih-1: window from 2026-12-22T19:50:00Z: 255 settlement records before it and 0 without a timestamp left out; node stevenmih-1: 2 settlement legs and 2 wallet-reported settlement observations recorded, 2 with a preimage that hashes to its payment_hash; node stevenmih-2: window from 2026-12-22T19:50:00Z: 283 settlement records before it and 0 without a timestamp left out; node stevenmih-2: 3 settlement legs and 1 wallet-reported settlement observations recorded, 1 with a preimage that hashes to its payment_hash; node stevenmih-3: window from 2026-12-22T19:50:00Z: 228 settlement records before it and 0 without a timestamp left out; node stevenmih-3: 3 settlement legs and 1 wallet-reported settlement observations recorded, 1 with a preimage that hashes to its payment_hash; band: stevenmih-1 provider BTC decade -8, stevenmih-1 provider BTC decade -8, stevenmih-2 payer BTC decade -8, stevenmih-3 payer BTC decade -8; counterparty_count:stevenmih-1:stevenmih-2: stevenmih-1's 145 settlements against stevenmih-2's signed bundle (sha256 d60b4f59d529): INCONCLUSIVE over the whole books only for 3 settlements and 13 unpaired payments before the window from 2026-12-22T19:50:00Z that no peer owns (out of the window, set aside), 65 paired, 0 unpaired in the window; the 1 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-1:stevenmih-3: stevenmih-1's 145 settlements against stevenmih-3's signed bundle (sha256 dd4dfda279a2): INCONCLUSIVE over the whole books only for 3 settlements and 12 unpaired payments before the window from 2026-12-22T19:50:00Z that no peer owns (out of the window, set aside), 52 paired, 0 unpaired in the window; the 1 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-2:stevenmih-1: stevenmih-2's 78 settlements against stevenmih-1's signed bundle (sha256 a67244ca47fa): INCONCLUSIVE over the whole books only for 3 settlements and 13 unpaired payments before the window from 2026-12-22T19:50:00Z that no peer owns (out of the window, set aside; 5 of the unpaired payments are recorded only in stevenmih-1's book, which dates them before the window), 65 paired, 0 unpaired in the window; the 1 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-2:stevenmih-3: stevenmih-2's 78 settlements against stevenmih-3's signed bundle (sha256 86940ab5316f): INCONCLUSIVE over the whole books only for 3 settlements and 0 unpaired payments before the window from 2026-12-22T19:50:00Z that no peer owns (out of the window, set aside), 2 paired, 0 unpaired in the window; the 0 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-3:stevenmih-1: stevenmih-3's 61 settlements against stevenmih-1's signed bundle (sha256 6873ba7f339d): INCONCLUSIVE over the whole books only for 0 settlements and 12 unpaired payments before the window from 2026-12-22T19:50:00Z that no peer owns (out of the window, set aside; 5 of the unpaired payments are recorded only in stevenmih-1's book, which dates them before the window), 52 paired, 0 unpaired in the window; the 1 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-3:stevenmih-2: stevenmih-3's 61 settlements against stevenmih-2's signed bundle (sha256 b3e8cc671751): PASS over the whole books, 2 paired, 0 unpaired; the 0 payments the books pair between them in the window are exactly the bundle's; exchange_match: 2 payments paired: the payer's amount equals the payee's credit plus fee; finality: 2 of 2 payment hashes final by the payer's preimage; rail_fee: each of 2 payments carries a wallet provider's fee (fee_msat > 0); reference: 2 payments, each referenced by one payment_hash under one exchange in each book; the peer's price, read from the payer's terms_accepted records for 2 exchanges (price.json): 500 msat per million input tokens and 1500 msat per million output tokens. Spend: none; this step reads settlements and never pays, with or without LOOP_LIVE_SPEND (the live run's spend is recorded by the run that pays). Outside this step's assertion: a public ledger's count of each node's settlements (Lightning has none; the counterparty's signed book stands in): evidence-network/loop#247.",
+  "finished": "2026-12-22T21:35:27Z",
+  "name": "settle",
+  "not_checked": [],
+  "pinned": {
+    "capsules": {
+      "ref": "7d505272615a9925443e253f605a1915001305ad",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "lexe-wallet": {
+      "ref": "9f830c181b4042a81069df50752cf19d035a5047",
+      "repository": "Mesh-LLM/lexe-wallet-plugin"
+    },
+    "mesh-llm": {
+      "ref": "b1a53ce82810cd9738d69ac0b744cc7e59af1532",
+      "repository": "ethanyzhang/mesh-llm"
+    },
+    "pay-lightning": {
+      "ref": "6bdec5fd0c91ac1c68c458c80ab4bf552b864c75",
+      "repository": "Mesh-LLM/ln-payments-plugin"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "stevenmih-1/recorded.json",
+      "sha256": "c51f7735e5a05657a1df930215f4414fe76de6bc0fd82a17d54371bc9edeb8c2"
+    },
+    {
+      "path": "stevenmih-2/recorded.json",
+      "sha256": "38b12edf7e12f59bb7f9d048077ba8fa0fd89c40d3d214e07b88af7998c54ba2"
+    },
+    {
+      "path": "stevenmih-3/recorded.json",
+      "sha256": "48c7dcba7e6c70f71066bdc607e725c2a230fd4e5cd8bb7b19c1b3593d3dec77"
+    },
+    {
+      "path": "checks.json",
+      "sha256": "cc4c0342a3f8c5d8b3b4be3665330b2f818a75138f4eba5acf87c451efc7d3a7"
+    },
+    {
+      "path": "counterparty.json",
+      "sha256": "0243726ecb59a4c6ca31136de09430e6fdb7ddb62f64a3d9e69a24e9e0b91ea0"
+    },
+    {
+      "path": "price.json",
+      "sha256": "7b58d738370dcf5113df1a1dd4255698c4ce4a036a03050d3734f4d0437abc2d"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-22T21:35:15Z",
+  "step": "06"
+}
