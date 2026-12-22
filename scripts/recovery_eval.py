@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import math
+import math
 import os
 import subprocess
 import sys
@@ -250,6 +251,11 @@ def ledger_spent(out):
     return spent + sum(reserved.values())
 
 
+def rounded_up(v):
+    """To 4 places, never below v: the next run is told this as what was spent."""
+    return math.ceil(round(v * 1e4, 6)) / 1e4
+
+
 def usd(text):
     v = float(text)
     if not 0 <= v < float("inf"):
@@ -338,7 +344,7 @@ def cmd_run(a):
                 raise PastStop
             started.append(1)
             ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd,  # before the paid call, durably
-                       total_usd=round(a.spent_before + ledger_spent(out) + RESERVE * a.per_seed_usd, 4))
+                       total_usd=rounded_up(a.spent_before + ledger_spent(out) + RESERVE * a.per_seed_usd))
             write_atomic(f, json.dumps({"id": seed["id"], "status": "started"}) + "\n")
         res = {"id": seed["id"]}
         try:
@@ -351,7 +357,7 @@ def cmd_run(a):
         write_atomic(f, json.dumps(res) + "\n")
         if started and res.get("cost_usd") is not None:
             total = a.spent_before + ledger_spent(out) - RESERVE * a.per_seed_usd + res["cost_usd"]
-            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"], total_usd=round(total, 4))
+            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"], total_usd=rounded_up(total))
     write_result(out)
 
 

@@ -59,6 +59,11 @@ jobs:
       # No paid call starts after this: a call takes at most 30 minutes, and the ledger and checkpoints are then uploaded.
       - name: The last moment a paid call may start
         run: echo "STOP_AT=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
+      - name: A paid run is dispatched, never re-run
+        if: ${{ !inputs.prove_only && github.run_attempt != 1 }}
+        run: |
+          echo "a re-run repeats the old spent_before: dispatch the workflow again with the total spent by now" >&2
+          exit 2
       - name: The spend cap of one run
         env:
           MAX_USD: ${{ inputs.max_usd }}

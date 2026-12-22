@@ -267,6 +267,11 @@ class Runner(Base):
         self.assertEqual(sorted(r["runner"]), sorted(["scripts/recovery_eval.py", "scripts/recovery_confine.py",
                                                       "recovery-eval", ".github/workflows/recovery-eval-run.yml"]))
 
+    def test_the_carried_total_is_never_rounded_below_what_was_spent(self):
+        import recovery_eval
+        self.assertEqual(recovery_eval.rounded_up(38.50004), 38.5001)
+        self.assertEqual(recovery_eval.rounded_up(0.1 + 0.2), 0.3)
+
     def test_a_limited_pilot_takes_one_seed_of_each_product_first(self):
         f = self.eb / "test/recovery-eval/seeds/p.json"
         doc = json.loads(f.read_text())
