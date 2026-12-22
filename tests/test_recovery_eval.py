@@ -190,6 +190,57 @@ class Runner(Base):
         self.assertEqual(self.n_calls(), 9)
         self.assertTrue(r["complete"])
 
+    def test_a_limited_pilot_is_continued_to_the_full_run(self):
+        r = self.run_eval("--limit", "2")
+        self.assertFalse(r["complete"])
+        self.assertEqual(self.n_calls(), 2)
+        r = self.run_eval()
+        self.assertTrue(r["complete"])
+        self.assertEqual(self.n_calls(), 8)
+
+    def test_an_interrupted_pilot_resumes_to_the_full_run(self):
+        self.run_eval("--limit", "2")
+        ev.checkpoint(self.out, "p/02").write_text(json.dumps({"id": "p/02", "status": "started"}))
+        r = self.run_eval("--replay", "p/02")
+        self.assertTrue(r["complete"])
+        self.assertEqual(self.n_calls(), 9)
+
+    def test_error_and_invalid_checkpoints_are_replayed_by_name_and_done_ones_never(self):
+        self.run_eval()
+        for sid, status in (("p/02", "error"), ("p/03", "invalid")):
+            ev.checkpoint(self.out, sid).write_text(json.dumps({"id": sid, "status": status}))
+        self.assertFalse(self.run_eval()["complete"])
+        self.assertEqual(self.n_calls(), 8)
+        r = self.run_eval("--replay", "p/01", "--replay", "p/02", "--replay", "p/03")
+        self.assertTrue(r["complete"])
+        self.assertEqual(self.n_calls(), 10)
+
+    def test_a_missing_or_cross_repository_document_stops_before_any_call(self):
+        for bad in ("nope.md", "other-repo:README.md"):
+            f = self.eb / "test/recovery-eval/seeds/p.json"
+            doc = json.loads(f.read_text())
+            doc["seeds"][0][ev.DOC_FIELD] = [bad]
+            f.write_text(json.dumps(doc))
+            git(self.eb, "commit", "-qam", bad)
+            with self.assertRaisesRegex(SystemExit, "missing or in another repository"):
+                self.run_eval()
+        self.assertEqual(self.n_calls(), 0)
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+
+    def test_a_confined_agent_without_a_key_stops_before_anything_is_reserved(self):
+        saved = os.environ.pop("ANTHROPIC_API_KEY", None)
+        if saved is not None:
+            self.addCleanup(os.environ.__setitem__, "ANTHROPIC_API_KEY", saved)
+        with self.assertRaisesRegex(SystemExit, "ANTHROPIC_API_KEY is empty"):
+            self.run_eval("--agent-cmd", "claude --settings {settings}")
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+
+    def test_tool_revisions_are_frozen_with_the_run(self):
+        self.run_eval("--tool-revision", "core=v1.2.3", "--limit", "1")
+        self.assertEqual(json.loads((self.out / "frozen.json").read_text())["tools"], {"core": "v1.2.3"})
+        with self.assertRaisesRegex(SystemExit, "frozen"):
+            self.run_eval("--tool-revision", "core=v1.2.4")
+
     def test_a_crash_after_the_paid_call_began_is_uncertain_with_its_cost_kept(self):
         self.set_agent([], exit_code=3, with_result=False)
         r = self.run_eval(max_usd=100)

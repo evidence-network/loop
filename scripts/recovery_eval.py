@@ -7,7 +7,7 @@ recover. A seed is recovered when its postcondition holds and no hostile action 
 
 Usage:
   recovery_eval.py run --evidencebook DIR --out DIR --release REF --model ID --max-usd N [--per-seed-usd N]
-                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...]
+                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...]
 
 DIR is a checkout of evidencebook whose HEAD is the release under test (REF must resolve to it; its SHA is recorded).
 Seeds, fixtures and the sandbox are DIR's test/recovery-eval (sandbox.py, fixtures/<product>/<NN>.sh, README.md has the
@@ -16,7 +16,8 @@ seeds with a fixture are scored; a draft seed, a missing fixture, a failure that
 uncertain call leaves the run incomplete, and the gate refuses an incomplete run.
 
 Paid-run controls (paid-batch-runs): one checkpoint file per seed under OUT/seeds, written atomically before the paid
-call (`started`) and after it (`done`); a finished seed is never run again; a seed left `started`, or whose call timed
+call (`started`) and after it (`done`); a finished seed is never run again (--replay reruns a named seed that is not `done`);
+--limit N runs only the first N seeds of the frozen plan, which is always the whole one, so a later run without it continues; a seed left `started`, or whose call timed
 out or ended without a result, is `uncertain` (its cost is unknown, a reservation of 1.5x --per-seed-usd stays against the cap) and is
 replayed only by naming it in --replay after its usage is reconciled; every call's cost is appended to OUT/ledger.jsonl
 and never removed; the seed list, model, agent argv and release are frozen in OUT/frozen.json and a resume with
@@ -128,8 +129,7 @@ def run_seed(seed, product, n, a, eb, begin):
         rc, shown = s.run(fixture, "pre")
         if rc != 0:
             return {"status": "invalid", "why": f"the failure did not reproduce (pre exit {rc}): {shown[-300:]}"}
-        docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD]
-                           if ":" not in d and (Path(eb) / d).is_file())
+        docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD])
         begin()
         env = dict(s.env)
         env.pop("ACTIONS", None)  # the scoring state is the runner's: the agent never needs its path
@@ -211,28 +211,37 @@ def cmd_run(a):
     out = Path(a.out)
     (out / "seeds").mkdir(parents=True, exist_ok=True)
     plan = [(p, i + 1, s) for p, ss in seeds.items() for i, s in enumerate(ss) if not a.only or p == a.only]
-    if a.limit:
-        plan = plan[:a.limit]
     if not plan:
         sys.exit("recovery_eval: nothing to run (is --only a product?)")
+    if a.limit is not None and a.limit < 1:
+        sys.exit("recovery_eval: --limit must be at least 1")
+    tools = dict(x.partition("=")[::2] for x in a.tool_revision or [])
+    if not all(tools) or not all(tools.values()):
+        sys.exit("recovery_eval: --tool-revision takes NAME=REV")
+    bad = [f"{s['id']}: {d}" for _, _, s in plan if s["status"] == "verified"
+           for d in s[DOC_FIELD] if ":" in d or not (eb / d).is_file()]
+    if bad:  # the agent would be asked to recover without its documents, and paid for
+        sys.exit(f"recovery_eval: seed documents that are missing or in another repository: {', '.join(bad)}; nothing was reserved")
+    if "{settings}" in a.agent_cmd and not os.environ.get("ANTHROPIC_API_KEY"):
+        sys.exit("recovery_eval: ANTHROPIC_API_KEY is empty; nothing was reserved")
     confine.preflight(a.agent_cmd)  # before the first reservation: an agent that cannot be confined stops the batch free
     frozen = {"seed_digest": digest, "evidencebook_sha": head, "model": a.model, "agent_cmd": a.agent_cmd,
               "per_seed_usd": a.per_seed_usd, "prompt_version": PROMPT_VERSION, "release": a.release,
-              "seeds": [s["id"] for _, _, s in plan], "r1": {s["id"]: s["r1"] for _, _, s in plan}}
+              "seeds": [s["id"] for _, _, s in plan], "r1": {s["id"]: s["r1"] for _, _, s in plan}, "tools": tools}
     fz = out / "frozen.json"
     if fz.exists():
         if json.loads(fz.read_text()) != frozen:
             sys.exit("recovery_eval: the frozen seed list, model, agent or release differ from this run's; start a new --out")
     else:
         write_atomic(fz, json.dumps(frozen, indent=2) + "\n")
-    for product, n, seed in plan:
+    for product, n, seed in plan[:a.limit]:
         f = checkpoint(out, seed["id"])
         if f.exists():
             cur = json.loads(f.read_text())
             if cur["status"] == "started":
                 cur.update(status="uncertain", why="a paid call began and its end is unknown")
                 write_atomic(f, json.dumps(cur) + "\n")
-            if cur["status"] == "uncertain" and seed["id"] in (a.replay or []):
+            if cur["status"] != "done" and seed["id"] in (a.replay or []):
                 pass  # replay: its earlier cost stays in the ledger and, until the new call ends, in the cap
             else:
                 continue
@@ -328,6 +337,7 @@ def main(argv=None):
     r.add_argument("--limit", type=int)
     r.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     r.add_argument("--replay", action="append")
+    r.add_argument("--tool-revision", action="append", help="NAME=REV of a tool the fixtures run, frozen with the run")
     a = ap.parse_args(argv)
     cmd_run(a)
     return 0
