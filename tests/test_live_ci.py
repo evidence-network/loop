@@ -154,7 +154,8 @@ class CiSh(unittest.TestCase):
             self.assertIn("mesh step 05", notes)
 
     def test_an_unreadable_or_unknown_gate_verdict_fails_the_run(self):
-        for body, view_exit in (("no verdict here\n", 0), ("boom\n", 1), ("- Gate: UNKNOWN\n", 0)):
+        for body, view_exit in (("no verdict here\n", 0), ("boom\n", 1), ("- Gate: UNKNOWN\n", 0),
+                                ("- Gate: the baseline moved to this run\n- Steps: s\n- Gate: REGRESSION: x\n", 0)):
             code, state, _ = self.harvest_with(body, 1, view_exit=view_exit)
             self.assertEqual((code, state), (1, ["LIVE_STATE=harvest-failed"]))
 

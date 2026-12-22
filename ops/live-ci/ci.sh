@@ -111,8 +111,8 @@ dispatch_checks() { # BRANCH
 judge_gate() { # BRANCH
   local body gate
   body=$(gh pr view "$1" --json body --jq .body 2>&1) || { setstate harvest-failed; echo "harvest: could not read the gate verdict of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::could not read the harvest pull request"; return 1; }
+  [ "$(grep -c '^- Gate: ' <<< "$body")" = 1 ] || { setstate harvest-failed; echo "harvest: not exactly one gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::not exactly one gate verdict in the harvest pull request"; return 1; }
   gate=$(tr -d '\r' <<< "$body" | awk '/^- Gate: /{on=1; sub(/^- Gate: /, ""); print; next} on && /^- /{exit} on')
-  [ -n "$gate" ] || { setstate harvest-failed; echo "harvest: no gate verdict in the pull request of $1: exit 1" >> "$LIVE_NOTES"; echo "::error::no gate verdict in the harvest pull request"; return 1; }
   # Only live_harvest.py's two good verdicts are good; anything else but a REGRESSION is unknown and fails.
   case $gate in
     "the baseline moved to this run" | "the run's payment was refused (06 NOT_CHECKED), so the baseline did not move; no other step regressed") return 0 ;;
