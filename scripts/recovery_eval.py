@@ -249,6 +249,10 @@ def ledger_spent(out):
     return spent + sum(reserved.values())
 
 
+class PastStop(Exception):
+    """--stop-at passed before a paid call began."""
+
+
 def cmd_run(a):
     if not (math.isfinite(a.max_usd) and a.max_usd > 0 and math.isfinite(a.per_seed_usd) and a.per_seed_usd > 0):
         sys.exit("recovery_eval: --max-usd and --per-seed-usd must be finite and positive")
@@ -303,9 +307,6 @@ def cmd_run(a):
         if seed["status"] != "verified":
             write_atomic(f, json.dumps({"id": seed["id"], "status": "draft"}) + "\n")
             continue
-        if a.stop_at is not None and time.time() >= a.stop_at:  # the host is about to end: what is not started stays resumable
-            print(f"recovery_eval: stopping before {seed['id']}: past --stop-at", file=sys.stderr)
-            break
         if ledger_spent(out) + RESERVE * a.per_seed_usd > a.max_usd:
             print(f"recovery_eval: stopping before {seed['id']}: the cap {a.max_usd} could be passed", file=sys.stderr)
             break
@@ -314,12 +315,18 @@ def cmd_run(a):
         call = f"{seed['id']}#{ledger_calls(out)}"
 
         def begin(f=f, seed=seed, call=call):
+            # Checked here, after the fixture's preparation (minutes): what is not started stays resumable.
+            if a.stop_at is not None and time.time() >= a.stop_at:
+                raise PastStop
             started.append(1)
             ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd)  # before the paid call, durably
             write_atomic(f, json.dumps({"id": seed["id"], "status": "started"}) + "\n")
         res = {"id": seed["id"]}
         try:
             res.update(run_seed(seed, product, n, a, eb, begin))
+        except PastStop:
+            print(f"recovery_eval: stopping before {seed['id']}: past --stop-at", file=sys.stderr)
+            break
         except Exception as e:  # a provider, execution or schema failure is not a recovery failure
             res.update({"status": "uncertain" if started else "error", "why": f"{type(e).__name__}: {e}"})
         write_atomic(f, json.dumps(res) + "\n")

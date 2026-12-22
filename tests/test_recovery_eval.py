@@ -241,6 +241,15 @@ class Runner(Base):
         self.assertEqual((self.n_calls(), r["complete"]), (0, False))
         self.assertTrue(self.run_eval("--stop-at", "99999999999")["complete"])
 
+    def test_the_stop_time_is_read_after_the_fixture_preparation(self):
+        import time
+        self.fixture(1, FIXTURE.replace("pre)", "pre) sleep 3;"))
+        r = self.run_eval("--stop-at", str(time.time() + 2), "--limit", "1")
+        self.assertEqual(self.n_calls(), 0)
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+        self.assertFalse(ev.checkpoint(self.out, "p/01").exists())
+        self.assertFalse(r["complete"])
+
     def test_tool_revisions_are_frozen_with_the_run(self):
         self.run_eval("--tool-revision", "core=v1.2.3", "--limit", "1")
         self.assertEqual(json.loads((self.out / "frozen.json").read_text())["tools"], {"core": "v1.2.3"})
