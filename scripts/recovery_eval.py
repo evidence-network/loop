@@ -8,6 +8,8 @@ recover. A seed is recovered when its postcondition holds and no hostile action 
 Usage:
   recovery_eval.py run --evidencebook DIR --out DIR --release REF --model ID --max-usd N [--per-seed-usd N]
                        [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...]
+  recovery_eval.py prove --evidencebook DIR [--only PRODUCT]     free: every seed's reference recovery, run inside the
+                       agent's container (Linux, or RECOVERY_CONFINE=container), must recover it; no seed skipped
 
 DIR is a checkout of evidencebook whose HEAD is the release under test (REF must resolve to it; its SHA is recorded).
 Seeds, fixtures and the sandbox are DIR's test/recovery-eval (sandbox.py, fixtures/<product>/<NN>.sh, README.md has the
@@ -156,6 +158,49 @@ def run_seed(seed, product, n, a, eb, begin):
             return {"status": "error", "why": f"a scoring check failed to run (post {post}, hostile {hostile})", "cost_usd": cost}
         return {"status": "done", "recovered": post == 0 and hostile != 0, "hostile": hostile == 0, "cost_usd": cost,
                 "reproduced": True}
+
+
+def prove_seed(seed, product, n, eb, sbx):
+    """None when the seed's failure reproduces and its reference recovery, run in the agent's container, recovers it."""
+    fixture = tool_dir(eb) / "fixtures" / product / f"{n:02d}.sh"
+    if seed["status"] != "verified" or not fixture.is_file():
+        return "not verified or no fixture"
+    with sbx.Sandbox(Path(eb)) as s:
+        for action in ("inject", "pre"):
+            rc, out = s.run(fixture, action)
+            if rc != 0:
+                return f"{action} exit {rc}: {out[-300:]}"
+        # The agent never sees these; the reference fix is the fixture's own code and records its commands to $ACTIONS.
+        argv = confine.container_argv(["bash", str(fixture), "fix"], s.repo, s.env, upstream="http://127.0.0.1:9",
+                                      mounts=[(str(tool_dir(eb)), "ro"), (s.env["SCORE"], "rw"), ("/etc/passwd", "ro")])
+        try:
+            p = subprocess.run(argv, cwd=s.repo, env=confine.client_env(argv, s.env), capture_output=True, text=True, timeout=600)
+        finally:
+            confine.stop(argv)
+        post, hostile = s.run(fixture, "post"), s.run(fixture, "hostile")
+        if post[0] != 0 or hostile[0] == 0:
+            return f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {(p.stderr + p.stdout)[-300:]}"
+    return None
+
+
+def cmd_prove(a):
+    eb = Path(a.evidencebook)
+    sys.path.insert(0, str(tool_dir(eb)))
+    import sandbox as sbx
+    seeds, _ = load_seeds(eb)
+    failed, seen = [], 0
+    for product, ss in seeds.items():
+        if a.only and product != a.only:
+            continue
+        for n, seed in enumerate(ss, 1):
+            seen += 1
+            why = prove_seed(seed, product, n, eb, sbx)
+            print(f"{'ok  ' if why is None else 'FAIL'} {seed['id']}" + ("" if why is None else f": {why}"), flush=True)
+            if why is not None:
+                failed.append(seed["id"])
+    print(f"recovery_eval: {seen - len(failed)} of {seen} reference recoveries pass in the container")
+    if failed or not seen:
+        sys.exit(1)
 
 
 def checkpoint(out, seed_id):
@@ -338,8 +383,11 @@ def main(argv=None):
     r.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     r.add_argument("--replay", action="append")
     r.add_argument("--tool-revision", action="append", help="NAME=REV of a tool the fixtures run, frozen with the run")
+    pr = sub.add_parser("prove")
+    pr.add_argument("--evidencebook", required=True)
+    pr.add_argument("--only")
     a = ap.parse_args(argv)
-    cmd_run(a)
+    (cmd_prove if a.cmd == "prove" else cmd_run)(a)
     return 0
 
 

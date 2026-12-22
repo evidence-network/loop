@@ -322,6 +322,42 @@ class Runner(Base):
         self.assertEqual((self.tmp / "argv").read_text().splitlines(), ["two words"])
 
 
+class Prove(Base):
+    """The free proof of the reference recoveries: here the container is replaced by running the same command on the host."""
+
+    def setUp(self):
+        super().setUp()
+        self.seen = []
+        real_argv, real_env = ev.confine.container_argv, ev.confine.client_env
+
+        def argv(cmd, workdir, env, upstream=None, mounts=()):
+            self.seen.append(mounts)
+            return cmd
+
+        ev.confine.container_argv, ev.confine.client_env = argv, lambda cmd, env: env
+        self.addCleanup(setattr, ev.confine, "container_argv", real_argv)
+        self.addCleanup(setattr, ev.confine, "client_env", real_env)
+
+    def prove(self):
+        ev.main(["prove", "--evidencebook", str(self.eb)])
+
+    def test_every_reference_recovery_passes_and_nothing_is_paid(self):
+        self.prove()
+        self.assertEqual(len(self.seen), 8)
+        self.assertEqual(self.n_calls(), 0)
+        self.assertIn(str(self.eb / "test/recovery-eval"), [m[0] for m in self.seen[0]])
+
+    def test_a_fix_that_does_not_recover_fails(self):
+        self.fixture(4, FIXTURE.replace("fix) echo fixed", "fix) echo still-broken"))
+        with self.assertRaises(SystemExit):
+            self.prove()
+
+    def test_a_missing_fixture_fails_and_is_not_skipped(self):
+        (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
+        with self.assertRaises(SystemExit):
+            self.prove()
+
+
 class Gate(Base):
     def setUp(self):
         super().setUp()

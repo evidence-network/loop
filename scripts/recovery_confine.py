@@ -9,6 +9,7 @@ the claude process itself, outside the Bash sandbox, so it needs no allowance. `
 when the sandbox cannot (bubblewrap or socat missing on Linux) instead of running the agent unconfined, and
 `allowUnsandboxedCommands: false` removes the tool's unsandboxed retry. tests/test_recovery_confinement.py probes all of it free,
 against a local stand-in for the Messages API."""
+import glob
 import http.client
 import json
 import os
@@ -39,6 +40,8 @@ def _dirs(env):
     write = [env[k] for k in ("FIX", "REPO", "HOME") if env.get(k)]
     read = [d for d in env.get("PATH", "").split(os.pathsep) if d.startswith("/")]
     read += [env[k] for k in ("EB_RECOVERY_VENV", "UV_CACHE_DIR") if env.get(k)]
+    if env.get("EB_RECOVERY_VENV"):  # the other fixtures' venvs and caches sit beside it (eb-recovery-eval*)
+        read += glob.glob(os.path.join(glob.escape(os.path.dirname(env["EB_RECOVERY_VENV"])), "eb-recovery-eval*"))
     plugins = os.path.join(env.get("HOME", ""), ".local", "lib", "capsulectl", "plugins")
     if os.path.islink(plugins):
         read.append(os.path.realpath(plugins))
@@ -139,7 +142,7 @@ class ApiProxy:
 _PROXIES = {}
 
 
-def container_argv(argv, workdir, env, upstream=None):
+def container_argv(argv, workdir, env, upstream=None, mounts=()):
     """`argv` run in a container that mounts only `workdir`, the fixture state and HOME read-write and the tools the fixtures run
     from read-only, with no network, no capabilities and a read-only root; the model API is reached through ApiProxy over a socket
     in a directory of its own."""
@@ -167,6 +170,8 @@ def container_argv(argv, workdir, env, upstream=None):
         cmd += ["-v", f"{d}:{d}"]
     for d in ro:
         cmd += ["-v", f"{d}:{d}:ro"]
+    for m in mounts:  # (host path, "ro" or "rw"): only the free proof of the reference recoveries adds any; never an agent's run
+        cmd += ["-v", f"{m[0]}:{m[0]}:{m[1]}"]
     for k, v in cenv.items():
         cmd += ["-e", f"{k}={v}"]
     return cmd + [IMAGE, "sh", "-c", f'socat TCP-LISTEN:{BRIDGE_PORT},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:{sock} & exec "$@"', "sh", *argv]

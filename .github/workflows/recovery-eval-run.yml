@@ -1,29 +1,43 @@
 # The paid half of the R4.4 agent-recovery eval (loop#665; seeds and fixtures: evidencebook#2428, test/recovery-eval), by hand
-# only: it scores the seeds with the agent on the fixtures of the evidencebook ref named by `release` (asg-rules standing
-# rule 3), and uploads findings/recovery-<run>; a person (or a follow-up PR) commits the findings and runs
-# scripts/recovery_gate.py update. The tests are recovery-eval.yml.
+# only: it builds the products' tools from the actionstate commit named by `release` (asg-rules standing rule 3), proves free
+# that every reference recovery passes in the agent's container, scores the seeds, and uploads findings/recovery-<run>; a
+# person (or a follow-up PR) commits the findings and runs scripts/recovery_gate.py update. The tests are recovery-eval.yml.
+#
+# A paid run is one frozen plan: a pilot is the same plan stopped by `limit`, and `resume_run` continues it (same release, same
+# ledger, finished seeds never rerun). The one spend ceiling over all runs is the provider-side limit of the key.
 name: recovery-eval-run
 
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: "The release or commit of the products under test (recorded in the result)"
+        description: "The actionstate commit under test, its full 40-character SHA (recorded in the result)"
         required: true
       model:
         description: "Model id of the agent"
         required: true
         default: "claude-sonnet-5-5"
       max_usd:
-        description: "USD: the runner starts no call whose 1.5x reservation could pass this on top of what it spent or reserved (an estimate; the key's own spend limit is the hard ceiling)"
+        description: "USD: the runner starts no call whose 1.5x reservation could pass this on top of what this run's ledger holds"
         required: true
-        default: "25"
-      only:
-        description: "Run one product only (a seed file name without .json); empty for all"
+        default: "40"
+      limit:
+        description: "Run only the first N seeds of the plan (a pilot); empty for all"
         required: false
+      resume_run:
+        description: "The run id of an earlier run of this workflow to continue (its findings artifact, plan and ledger)"
+        required: false
+      replay:
+        description: "Seed ids (space separated) whose unfinished checkpoint to run again"
+        required: false
+      prove_only:
+        description: "Stop after the free proof of the reference recoveries"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read  # download the resumed run's artifact
 
 jobs:
   run:
@@ -33,36 +47,98 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: evidencebook at the release under test
+      - name: The earlier run's findings, when resuming
+        if: inputs.resume_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume_run }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [[ "$RESUME" =~ ^[0-9]+$ ]] || { echo "resume_run is a run id" >&2; exit 2; }
+          mkdir -p findings
+          gh run download "$RESUME" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir findings
+          out=(findings/recovery-*)
+          [ ${#out[@]} -eq 1 ] && [ -f "${out[0]}/frozen.json" ] || { echo "that run has no single findings directory with a frozen plan" >&2; exit 2; }
+          [ "$(jq -r .release "${out[0]}/frozen.json")" = "$RELEASE" ] || { echo "release differs from the resumed run's" >&2; exit 2; }
+          echo "OUT=${out[0]}" >> "$GITHUB_ENV"
+          echo "CLAUDE_VERSION=$(jq -r .tools.claude "${out[0]}/frozen.json")" >> "$GITHUB_ENV"
+      - name: actionstate at the commit under test
         env:
           RELEASE: ${{ inputs.release }}
         run: |
-          git clone https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
+          [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]] || { echo "release is the full 40-character SHA" >&2; exit 2; }
+          git clone https://github.com/action-state-group/actionstate.git "$RUNNER_TEMP/evidencebook"
           git -C "$RUNNER_TEMP/evidencebook" checkout --detach "$RELEASE"
           echo "EB=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
-      - name: The products' tools (released capsulectl and its book plugin) and the pack fixtures' venv
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ runner.temp }}/evidencebook/plugin/go/go.mod
+          cache: false
+      - name: The products' tools, built from that commit
+        env:
+          RELEASE: ${{ inputs.release }}
         run: |
-          python3 scripts/get_release_tools.py --dest "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/capsulectl" plugin install "$RUNNER_TEMP/tools/capsulectl-book"
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-          python3 -m venv "$HOME/.cache/eb-recovery-eval-venv"
-          "$HOME/.cache/eb-recovery-eval-venv/bin/pip" install -q pyyaml rfc8785
+          bin="$HOME/.cache/eb-recovery-eval-tools/bin"
+          demo="$HOME/ard-demo/bin"
+          plugins="$HOME/.local/lib/capsulectl/plugins"
+          mkdir -p "$bin" "$demo" "$plugins"
+          version="eval-${RELEASE:0:12}"
+          dist="$RUNNER_TEMP/dist"
+          bash "$EB/plugin/go/scripts/release-build.sh" "$version" "$RELEASE" "$dist"
+          core=github.com/action-state-group/capsule-evidence/capsulectl
+          core_v=$(go -C "$EB/plugin/go" list -m -f '{{.Version}}' "$core")
+          core_c=$(go -C "$EB/plugin/go" mod download -json "$core@$core_v" | jq -er .Origin.Hash)
+          go -C "$EB/plugin/go" build -trimpath -ldflags "-X $core/cli.CLIVersion=$core_v -X $core/cli.CLICommit=$core_c" \
+            -o "$bin/capsulectl" "$core/cmd/capsulectl"
+          tar -xzf "$dist/standard-history-$version.tar.gz" -C "$plugins"
+          tar -xzf "$dist/deal-view-$version.tar.gz" -C "$plugins"
+          for l in capsulectl-book capsulectl-deal; do
+            install -m 755 "$dist/$l-$version-linux-amd64" "$RUNNER_TEMP/$l"
+            "$bin/capsulectl" plugin install "$RUNNER_TEMP/$l"
+          done
+          install -m 755 "$dist/capsulectl-actionstate-$version-linux-amd64" "$demo/capsulectl-actionstate"
+          install -m 755 "$dist/capsule-engine-$version-linux-amd64" "$demo/capsule-engine"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "$demo" >> "$GITHUB_PATH"
+          echo "CORE_REVISION=$core_v@$core_c" >> "$GITHUB_ENV"
+      - name: The fixtures' venvs
+        run: |
+          cache="$HOME/.cache"
+          for v in eb-recovery-eval-venv eb-recovery-eval-ard-venv eb-recovery-eval-otel-venv eb-recovery-eval-uv; do
+            /usr/bin/python3 -m venv "$cache/$v"
+          done
+          "$cache/eb-recovery-eval-venv/bin/pip" install -q pyyaml rfc8785 jsonschema 'jevals==0.1.4'
+          "$cache/eb-recovery-eval-ard-venv/bin/pip" install -q cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets
+          "$cache/eb-recovery-eval-otel-venv/bin/pip" install -q 'capsule-evidence[otel]'
+          "$cache/eb-recovery-eval-uv/bin/pip" install -q uv
+          echo "$cache/eb-recovery-eval-uv/bin" >> "$GITHUB_PATH"
       - name: The agent's container image (it runs the agent with only its sandbox directory mounted and no network; the runner's preflight refuses to start a paid call without it)
-        run: docker build -q -t recovery-eval-agent recovery-eval
+        run: |
+          docker build -q -t recovery-eval-agent --build-arg CLAUDE_VERSION="${CLAUDE_VERSION:-latest}" recovery-eval
+          echo "CLAUDE_VERSION=$(docker run --rm recovery-eval-agent claude --version | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: The known-good deal the ard fixtures copy
+        run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"
+      - name: Free proof that every reference recovery passes in the agent's container, no seed skipped
+        run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB"
       - name: Score the seeds
+        if: ${{ !inputs.prove_only }}
         env:
           RELEASE: ${{ inputs.release }}
           MODEL: ${{ inputs.model }}
           MAX_USD: ${{ inputs.max_usd }}
-          ONLY: ${{ inputs.only }}
+          LIMIT: ${{ inputs.limit }}
+          REPLAY: ${{ inputs.replay }}
           # The key is the repository's dedicated, spend-limited secret; only the agent's process gets it (the runner
           # passes it through the sandbox environment, which carries no other credential).
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
         run: |
-          only=()
-          [ -z "$ONLY" ] || only=(--only "$ONLY")
-          python3 -B scripts/recovery_eval.py run --evidencebook "$EB" --out "findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" ${only[@]+"${only[@]}"}
+          args=()
+          [ -z "$LIMIT" ] || args+=(--limit "$LIMIT")
+          for s in $REPLAY; do args+=(--replay "$s"); done
+          python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
+            --out "${OUT:-findings/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}" \
+            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" \
+            --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" ${args[@]+"${args[@]}"}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
