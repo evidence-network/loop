@@ -230,7 +230,10 @@ class EntrySh(unittest.TestCase):
                              ("lab roll done (the roll's own check passed), but lab.sh check then exited 1 (see /x/build.json)", "check or env file afterwards failed"),
                              ("lab roll done, but sourcing LOOP_LIVE_ENV afterwards failed", "check or env file afterwards failed"),
                              ("lab.sh put-src exited 1: this commit's lab/ did not reach /x", "put-src failed"),
-                             ("lab.sh running exited 3", "lab.sh running itself failed")):
+                             ("lab.sh running exited 3", "lab.sh running itself failed"),
+                             ("resolve_deps: cannot resolve the floating dependencies: /x/secret is gone", "could not resolve the floating dependencies"),
+                             ("LOOP_DEPS /x/deps.json is not readable", "dependency snapshot (LOOP_DEPS) is not readable"),
+                             ("set LAB_DIR (or LOOP_LIVE_ENV)", "LAB_DIR is not set")):
             (state / "log").write_text(f"live_daily: {line}\n")
             out = self.call("status")[1]
             self.assertIn(reason, out)

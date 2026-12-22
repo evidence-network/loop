@@ -54,6 +54,9 @@ reasons() { # LOG
            "lab roll done|reason: lab roll done, but the check or env file afterwards failed (the lab runs the staged build; a person must look)" \
            "lab.sh put-src exited|reason: lab.sh put-src failed (this commit's lab/ and scripts/ did not reach the second host)" \
            "lab.sh running exited|reason: lab.sh running itself failed" \
+           "cannot resolve the floating dependencies|reason: resolve_deps could not resolve the floating dependencies (a repository or branch could not be reached or read)" \
+           "LOOP_DEPS|reason: the caller's dependency snapshot (LOOP_DEPS) is not readable" \
+           "set LAB_DIR|reason: LAB_DIR is not set in the lab env file" \
            "LOOP_LIVE_ENV|reason: the lab env file could not be read or sourced"; do
     grep -qF -- "${k%%|*}" "$log" 2> /dev/null && { echo "${k#*|}"; return 0; }
   done
