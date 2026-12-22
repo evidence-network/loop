@@ -31,10 +31,21 @@ on:
       replay:
         description: "Seed ids (space separated) whose unfinished checkpoint to run again"
         required: false
+      spent_before:
+        description: "USD that earlier runs spent of the eval's 40 in total (the last total_usd of their ledgers; a resumed run's own ledger not included). Required unless prove_only"
+        required: false
+      only:
+        description: "Score one product alone (a changed product's rerun)"
+        required: false
       prove_only:
         description: "Stop after the free proof of the reference recoveries"
         type: boolean
         default: false
+
+# One paid run at a time, on any branch: each counts from the total the one before it ended with.
+concurrency:
+  group: recovery-eval
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -164,19 +175,6 @@ jobs:
         run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"
       - name: Free proof that every reference recovery passes in the agent's container, no seed skipped
         run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB"
-      # The 40 USD of the eval are one total over every run: each earlier run's ledger is read from its artifact.
-      - name: The ledgers of earlier runs
-        if: ${{ !inputs.prove_only }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/prior"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=recovery-eval-findings&per_page=100" \
-            --jq '.artifacts[] | [.workflow_run.id, .expired] | @tsv' |
-          while read -r run expired; do
-            [ "$expired" = false ] || { echo "run $run's ledger has expired, so the total spent cannot be read" >&2; exit 2; }
-            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir "$RUNNER_TEMP/prior/$run" < /dev/null
-          done
       - name: Score the seeds
         if: ${{ !inputs.prove_only }}
         env:
@@ -185,17 +183,20 @@ jobs:
           MAX_USD: ${{ inputs.max_usd }}
           LIMIT: ${{ inputs.limit }}
           REPLAY: ${{ inputs.replay }}
+          ONLY: ${{ inputs.only }}
+          SPENT_BEFORE: ${{ inputs.spent_before }}
           # The key is the repository's dedicated, spend-limited secret; only the agent's process gets it (the runner
           # passes it through the sandbox environment, which carries no other credential).
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
         run: |
           args=()
           [ -z "$LIMIT" ] || args+=(--limit "$LIMIT")
+          [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 40" >&2; exit 2; }
           for s in $REPLAY; do args+=(--replay "$s"); done
-          while IFS= read -r ledger; do args+=(--prior-ledger "$ledger"); done < <(find "$RUNNER_TEMP/prior" -name ledger.jsonl)
+          [ -z "$ONLY" ] || args+=(--only "$ONLY")
           python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
             --out "$OUT" \
-            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --total-usd 40 --stop-at "$STOP_AT" \
+            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --total-usd 40 --spent-before "$SPENT_BEFORE" --stop-at "$STOP_AT" \
             --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" \
             --tool-revision "python=$PYTHON_REVISION" ${args[@]+"${args[@]}"}
       - uses: actions/upload-artifact@v4

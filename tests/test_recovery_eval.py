@@ -259,14 +259,13 @@ class Runner(Base):
         self.assertEqual(self.run_eval()["date"], first)
 
     def test_the_total_over_all_runs_stops_the_run_and_is_written_in_the_ledger(self):
-        self.run_eval("--limit", "2", "--total-usd", "40")
-        first = self.out / "ledger.jsonl"
-        self.assertEqual([json.loads(x)["total_usd"] for x in first.read_text().splitlines()], [1.5, 0.1, 1.6, 0.2])
-        earlier, self.out = first, self.tmp / "out2"
-        r = self.run_eval("--total-usd", "2", "--prior-ledger", str(earlier), "--prior-ledger", str(earlier))
-        self.assertEqual(self.n_calls(), 6)  # 0.2 before: calls start while total + 1.5 stays within 2, and copies count once
+        r = self.run_eval("--total-usd", "40", "--spent-before", "38.3")
+        self.assertEqual(self.n_calls(), 3)  # a call starts only while 38.3 + spent + 1.5 stays within 40
         self.assertFalse(r["complete"])
-        self.assertEqual(json.loads((self.out / "ledger.jsonl").read_text().splitlines()[-1])["total_usd"], 0.6)
+        lines = [json.loads(x) for x in (self.out / "ledger.jsonl").read_text().splitlines()]
+        self.assertEqual([x["total_usd"] for x in lines], [39.8, 38.4, 39.9, 38.5, 40.0, 38.6])
+        self.assertEqual(sorted(r["runner"]), sorted(["scripts/recovery_eval.py", "scripts/recovery_confine.py",
+                                                      "recovery-eval", ".github/workflows/recovery-eval-run.yml"]))
 
     def test_a_limited_pilot_takes_one_seed_of_each_product_first(self):
         f = self.eb / "test/recovery-eval/seeds/p.json"
