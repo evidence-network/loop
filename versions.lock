@@ -99,6 +99,9 @@ capsulectl-book action-state-group/evidencebook main
 # v0.1.1 (2026-11-27, commit 129a80f3) is the first release that is not a pre-release, and the core capsulectl/v0.1.1
 # builds with. A mesh baseline pin, moved with a live run under it, like capsulectl (loop#503).
 capsule-cli action-state-group/capsule-cli main
+# capsule-viewer: no step builds with it since evidencebook holds the viewer itself (report/viewer/, loop#678). The row stays because
+# step 11 findings committed before that name it in `pinned`, and steps/finding.py checks a `pinned` name against this file.
+capsule-viewer action-state-group/capsule-viewer main
 # step 01 seal
 # The sealer (Python, PyPI capsule-emit 0.16.0) and the second-language Class 1
 # verifier (the AAC Go module's cross_language command).
