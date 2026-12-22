@@ -5,6 +5,7 @@ without one skips). It runs the real recovery_seeds.py and sandbox.py on synthet
 prints `claude -p`'s stream-json, so no paid call is made."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -271,6 +272,12 @@ class Runner(Base):
         import recovery_eval
         self.assertEqual(recovery_eval.rounded_up(38.50004), 38.5001)
         self.assertEqual(recovery_eval.rounded_up(0.1 + 0.2), 0.3)
+
+    def test_the_workflows_run_on_the_release_the_agent_image_is_built_from(self):
+        release = re.search(r"(?m)^FROM ubuntu:(\S+)$", (ROOT / "recovery-eval" / "Dockerfile").read_text()).group(1)
+        for name in ("recovery-eval.yml", "recovery-eval-run.yml"):
+            runners = re.findall(r"runs-on: (\S+)", (ROOT / ".github" / "workflows" / name).read_text())
+            self.assertEqual(set(runners), {f"ubuntu-{release}"}, name)
 
     def test_a_limited_pilot_takes_one_seed_of_each_product_first(self):
         f = self.eb / "test/recovery-eval/seeds/p.json"

@@ -53,7 +53,7 @@ permissions:
 
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # the release recovery-eval/Dockerfile builds on: a venv made here runs in the container
     timeout-minutes: 360
     steps:
       # No paid call starts after this: a call takes at most 30 minutes, and the ledger and checkpoints are then uploaded.
