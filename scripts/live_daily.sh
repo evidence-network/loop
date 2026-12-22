@@ -333,7 +333,7 @@ if [ -n "${LOOP_DEPS:-}" ]; then
 else
   LOOP_DEPS="$LAB_DIR/deps-$NAME.json"
   python3 -B "$ROOT/scripts/resolve_deps.py" --out "$LOOP_DEPS" > /dev/null 2> "$LAB_DIR/logs/live-resolve.log" \
-    || refuse 5 "$(tail -n 1 "$LAB_DIR/logs/live-resolve.log")"
+    || refuse 5 "resolve_deps failed: $(tail -n 1 "$LAB_DIR/logs/live-resolve.log")" # the fixed prefix is what entry.sh's status names (loop#671); the last line alone may be git's stderr
   log "dependencies resolved into $LOOP_DEPS"
 fi
 export LOOP_DEPS
