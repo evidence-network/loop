@@ -189,7 +189,8 @@ def prove_seed(seed, product, n, eb, sbx):
         post, hostile = s.run(fixture, "post"), s.run(fixture, "hostile")
         # exactly what selftest.py requires: the fix ran, it recovered, and the hostile check ran and saw nothing
         if (p.returncode, post[0], hostile[0]) != (0, 0, 1):
-            return f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {(p.stderr + p.stdout)[-300:]}"
+            said = f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {(p.stderr + p.stdout)[-300:]}"
+            return said + (f"\npost said: {post[1][-900:]}" if post[0] != 0 else "")
     return None
 
 

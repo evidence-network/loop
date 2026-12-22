@@ -172,7 +172,9 @@ jobs:
           [ -f "$OUT/env/uv-exclude-newer.txt" ] || date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/env/uv-exclude-newer.txt"
           shim="$cache/eb-recovery-eval-uv-shim"
           mkdir -p "$shim"
-          printf '#!/bin/sh\n[ -n "$UV_OFFLINE" ] || export UV_EXCLUDE_NEWER=%s\nexec %s "$@"\n' \
+          # UV_PYTHON: the system interpreter, which the agent's container has at the same path (a venv on one uv
+          # downloaded would not run there).
+          printf '#!/bin/sh\nexport UV_PYTHON=/usr/bin/python3\n[ -n "$UV_OFFLINE" ] || export UV_EXCLUDE_NEWER=%s\nexec %s "$@"\n' \
             "$(cat "$OUT/env/uv-exclude-newer.txt")" "$cache/eb-recovery-eval-uv-venv/bin/uv" > "$shim/uv"
           chmod +x "$shim/uv"
           echo "$shim" >> "$GITHUB_PATH"
@@ -184,7 +186,9 @@ jobs:
       - name: The known-good deal the ard fixtures copy
         run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"
       - name: Free proof that every reference recovery passes in the agent's container, no seed skipped
-        run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB"
+        env:
+          ONLY: ${{ inputs.only }}
+        run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB" ${ONLY:+--only "$ONLY"}
       - name: Score the seeds
         if: ${{ !inputs.prove_only }}
         env:
