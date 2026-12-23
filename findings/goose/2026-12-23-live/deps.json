@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "dependencies": [
+    {
+      "name": "mesh-llm",
+      "repository": "ethanyzhang/mesh-llm",
+      "ref": "lab/asg-*",
+      "sha": "b1a53ce82810cd9738d69ac0b744cc7e59af1532",
+      "branch": "lab/asg-2026-12-22"
+    },
+    {
+      "name": "pay-lightning",
+      "repository": "Mesh-LLM/ln-payments-plugin",
+      "ref": "main",
+      "sha": "6bdec5fd0c91ac1c68c458c80ab4bf552b864c75",
+      "branch": "main"
+    },
+    {
+      "name": "lexe-wallet",
+      "repository": "Mesh-LLM/lexe-wallet-plugin",
+      "ref": "9f830c181b4042a81069df50752cf19d035a5047",
+      "sha": "9f830c181b4042a81069df50752cf19d035a5047",
+      "branch": null
+    },
+    {
+      "name": "capsules",
+      "repository": "Mesh-LLM/capsules-plugin",
+      "ref": "main",
+      "sha": "6e5df3167878b7e22e61641a11d56d4a346404f9",
+      "branch": "main"
+    },
+    {
+      "name": "evidence-request",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "52fb61398d160d478e382618b5f14112df2328f7",
+      "branch": "main"
+    },
+    {
+      "name": "capsules-evidence-request",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "52fb61398d160d478e382618b5f14112df2328f7",
+      "branch": "main"
+    },
+    {
+      "name": "evidencebook-crate",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "a389b4a967c60e61723736e7d5a7d662ac454eb0",
+      "branch": "main"
+    },
+    {
+      "name": "reporter",
+      "repository": "evidence-network/loop",
+      "ref": "4d00c42c9856fc892f7309ee9b434dca1bb69202",
+      "sha": "4d00c42c9856fc892f7309ee9b434dca1bb69202",
+      "branch": null
+    },
+    {
+      "name": "capsulectl",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "a389b4a967c60e61723736e7d5a7d662ac454eb0",
+      "branch": "main"
+    },
+    {
+      "name": "evidencebook",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "a389b4a967c60e61723736e7d5a7d662ac454eb0",
+      "branch": "main"
+    },
+    {
+      "name": "checkpointed-local-log",
+      "repository": "action-state-group/checkpointed-local-log",
+      "ref": "main",
+      "sha": "ac6fedfd53e5fb1d7b60b15e9cee35290359d40f",
+      "branch": "main"
+    },
+    {
+      "name": "aac-rust",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "52fb61398d160d478e382618b5f14112df2328f7",
+      "branch": "main"
+    },
+    {
+      "name": "capsulectl-book",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "a389b4a967c60e61723736e7d5a7d662ac454eb0",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-cli",
+      "repository": "action-state-group/capsule-cli",
+      "ref": "main",
+      "sha": "7aeb0fbe4064199acdbb64d6931e6c90ce9c92fa",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-viewer",
+      "repository": "action-state-group/capsule-viewer",
+      "ref": "main",
+      "sha": "b86836ace81f209a8c189445592f7f51602ed293",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-emit",
+      "repository": "action-state-group/capsule-emit",
+      "ref": "main",
+      "sha": "9f03272bb59c67d89990f53feb41d6183b552b7f",
+      "branch": "main"
+    },
+    {
+      "name": "aac-go",
+      "repository": "action-state-group/agent-action-capsule",
+      "ref": "main",
+      "sha": "52fb61398d160d478e382618b5f14112df2328f7",
+      "branch": "main"
+    },
+    {
+      "name": "inference-deals",
+      "repository": "action-state-group/evidencebook-skills",
+      "ref": "main",
+      "sha": "3859e838c8bdf20262c7889e3e575f9da803b1e8",
+      "branch": "main"
+    },
+    {
+      "name": "demo-mesh-llm",
+      "repository": "ethanyzhang/mesh-llm",
+      "ref": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "sha": "3f8da458b0228bb70df136cf424803ce59747e3f",
+      "branch": null
+    },
+    {
+      "name": "demo-capsules",
+      "repository": "Mesh-LLM/capsules-plugin",
+      "ref": "251f6eb25322d636df178db6b69b52d928e33514",
+      "sha": "251f6eb25322d636df178db6b69b52d928e33514",
+      "branch": null
+    },
+    {
+      "name": "goose-g1",
+      "repository": "action-state-group/evidencebook",
+      "ref": "main",
+      "sha": "a389b4a967c60e61723736e7d5a7d662ac454eb0",
+      "branch": "main"
+    },
+    {
+      "name": "capsule-engine",
+      "repository": "action-state-group/capsule-engine",
+      "ref": "main",
+      "sha": "2507a56e6bd82289c5ff4269587c704fa4814eea",
+      "branch": "main"
+    }
+  ]
+}

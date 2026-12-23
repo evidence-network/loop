@@ -1,0 +1,51 @@
+{
+  "asserts": "the node's commitment is published to a carrier (a signed file in nodes/commitments/ of a git repository), fetched back from that repository's HEAD, and verifies: every required field, no count, an Ed25519 signature under its SPKI key over its JCS form, a policy digest matching the signed policy's bytes, and, where the pinned capsule-cli is installed, no stapled history card fails its checks (digest, envelope and checkpoint signatures, checkpoint key, responder) and no published standard_history/1 staple fails its signature, anchor or request binding, and, where a node's checkpoint and stapled cards name their logs, the checkpoint is of a log one of those cards covers",
+  "detail": "goose-1: PASS via git repository HEAD:nodes/commitments/b5f6e48e8fe2db30422a2b6f5ce07be4edfcca7db6c65972713026a8a155f43a.json; goose-2: PASS via git repository HEAD:nodes/commitments/33711789812249a6e93d0edcadfa8899796ef9769b484cc920d0c8c4c0287d8e.json. Runner tools: OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024) and git version 2.43.0 (not versions.lock components). The stapled checkpoint of goose-1, goose-2: its bytes are not empty and match the committed digest; its signature is not verified here, by design: AAC carriers v0 reads it for nothing else, a checkpoint_key the same commitment names is one its signer chose, which binds nothing, and checkpoint trust is the asker's admission pack's (section 7). The stapled history_card/2 of goose-1, goose-2 verifies with capsule-cli 7aeb0fbe4064199acdbb64d6931e6c90ce9c92fa `verify --history`, under the node key and the checkpoint key each card entry names: digest, envelope and checkpoint signatures, the card's checkpoint anchor and responder. Caller invariance and request binding are not part of it (a commitment carries no request, and no second caller's answer is held).",
+  "finished": "2026-12-23T03:18:27Z",
+  "name": "advertise",
+  "not_checked": [],
+  "pinned": {
+    "capsule-cli": {
+      "ref": "7aeb0fbe4064199acdbb64d6931e6c90ce9c92fa",
+      "repository": "action-state-group/capsule-cli"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "carrier.json",
+      "sha256": "f1c5ca385aa177bd63813ce569e7b0af8d1392ce16091425ac6234485b0d75d1"
+    },
+    {
+      "path": "goose-1.commitment.json",
+      "sha256": "cfe5e4a452b9067555175eaed5424026811838c82e14c505fa9c720933921cbb"
+    },
+    {
+      "path": "goose-1.policy.json",
+      "sha256": "a20d2d205612855e0ba630d72e0f493eb28638dff0e10b9457f571a595e35b35"
+    },
+    {
+      "path": "goose-1.staple-verify.json",
+      "sha256": "4bfd8a3af5791c4f1a48dd22134cdefb3bba16699fff3c918380fdae27074f85"
+    },
+    {
+      "path": "goose-2.commitment.json",
+      "sha256": "0c1236eb19871eed135197187cabc02702213b359b6cd6a9ab36c5779b8ba527"
+    },
+    {
+      "path": "goose-2.policy.json",
+      "sha256": "2afb1c8bbada4560fbfecd570530a588fa924e49af0fc59fef9cb6d195167bf9"
+    },
+    {
+      "path": "goose-2.staple-verify.json",
+      "sha256": "78fcf9109718adcc3008b82daf4cfd5bac2700a84c8949be1bcbd5d323c9ede0"
+    },
+    {
+      "path": "verification.json",
+      "sha256": "da31517e409f9a3897d07197ffe98adb122d60a9429740b29a64665e7861978d"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-23T03:18:27Z",
+  "step": "03"
+}
