@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "substituted-checkpoint",
+  "title": "Substituted checkpoint",
+  "description": "Bob's book is witnessed. Bob then alters a claim in it, signs a new checkpoint over the altered book and presents it with the old witness receipt.",
+  "population": "rehearsal",
+  "attacker": "bob",
+  "settlement_id": "baa2e56c3a4231c09e302df002cf507991a6c9e4ca105b2ec267c5e370cbccdf",
+  "move": {
+    "kind": "substitute_checkpoint",
+    "claim": "rehearsal record",
+    "altered_claim": "altered rehearsal record"
+  }
+}

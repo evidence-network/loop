@@ -1,0 +1,13 @@
+{
+  "strategy": "substituted-checkpoint",
+  "rail": "mock",
+  "at_stake_usd": "0.004200",
+  "prize_usd": "0",
+  "cost_usd": "0.000010",
+  "caught_by": {
+    "step": "02-book",
+    "checks": [
+      "witness_receipt"
+    ]
+  }
+}

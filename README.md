@@ -109,6 +109,8 @@ How the network grows is a separate report, not part of either gate:
 - [`steps/`](steps/README.md) and `loop.sh`: the loop's steps and the script that runs them,
   one finding per step. [`baseline/`](baseline/README.md): the ecosystem gate's last accepted
   live results.
+- [`redteam/`](redteam/README.md): the red-team ledger: declared attacks on the rehearsal population, each with its cost,
+  its prize and the step that caught it.
 - `scripts/`: the checks CI runs, and the reporter's scripts. Each runs with plain `python3`.
 
 ## Running a node on the network
