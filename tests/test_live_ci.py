@@ -53,6 +53,21 @@ class CiSh(unittest.TestCase):
         self.assertEqual(self.run_ci("start_run", 11, "refused: a run already started")[:2], (0, "LIVE_STATE=skipped"))
         self.assertEqual(self.run_ci("start_run", 12, "refused: exchange")[:2], (1, "LIVE_STATE=failed"))
 
+    def test_a_skipped_run_cancels_itself_and_never_ends_green(self):
+        """A cancellation that works stops the step; here nothing stops it, so both a refused and an ineffective cancel fail."""
+        code, _, log = self.run_ci("CANCEL_WAIT=0 cancel_skipped", 0, "")
+        self.assertEqual((code, log.strip()), (1, "run cancel 1 -R o/r"))
+        code, _, log = self.run_ci("gh() { return 1; }; sleep() { echo slept >> \"$GH_LOG\"; }; cancel_skipped", 0, "")
+        self.assertEqual((code, log), (1, ""))
+
+    def test_the_workflow_neither_reports_nor_closes_a_skipped_run(self):
+        steps = (ROOT / ".github" / "workflows" / "live-daily.yml").read_text().split("\n      - ")
+        cond = {s.split("\n")[0]: line.split("if: ", 1)[1] for s in steps for line in s.split("\n") if line.startswith("        if: ")}
+        self.assertEqual(cond["name: Cancel a run that started nothing"], "env.LIVE_STATE == 'skipped'")
+        self.assertTrue(cond["name: Make the failure visible"].endswith("&& env.LIVE_STATE != 'skipped'"))
+        self.assertEqual(cond["name: Close the failure issue on a green run"], "success() && env.LIVE_STATE == 'done'")
+        self.assertIn("cancel_skipped", steps[-1])
+
     def test_wait_routes_the_hosts_exit_code(self):
         for rc, want in (("0", "done"), ("1", "done"), ("8", "done"), ("3", "skipped"), ("5", "failed"), ("7", "failed"), ("2", "failed")):
             with self.subTest(rc=rc):

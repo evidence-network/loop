@@ -173,6 +173,15 @@ PICKUP_LABEL="live-failure-pickup"
 # The wait steps ran out of time: no step failed, so the state itself is the note.
 out_of_time() { setstate timeout; echo "wait: no result after seven waits of 45 minutes: exit 22" >> "$LIVE_NOTES"; }
 
+# A skipped or refused run started nothing, so it must not end green (loop#691): the run cancels itself. When that fails or
+# has no effect the step fails, so the run is red; neither outcome opens or closes a failure issue.
+cancel_skipped() {
+  gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" || { echo "::error::the run started nothing and could not be cancelled"; return 1; }
+  sleep "${CANCEL_WAIT:-120}" # the runner stops this step when the cancellation arrives
+  echo "::error::the run started nothing and the cancellation did not take effect"
+  return 1
+}
+
 FAILURE_TITLE="loop-live-failed"
 
 open_failure_issue() { gh issue list --state open --search "\"$FAILURE_TITLE\" in:title" --json number --jq '.[0].number // empty'; }
