@@ -165,7 +165,8 @@ class Parse(unittest.TestCase):
 
 class OneLine(unittest.TestCase):
     def test_a_continued_command_stays_one_command(self):
-        self.assertEqual(ev.one_line("a \\\n  --b \\\n  c\nd"), "a    --b    c; d")
+        self.assertEqual(ev.one_line("a \\\n  --b \\\n  c\nd"), "a   --b   c; d")
+        self.assertEqual(ev.one_line("echo for\\\nbidden"), "echo forbidden")  # as the shell joins it
         self.assertEqual(ev.one_line("echo x\\\\\ny"), "echo x\\\\; y")  # an escaped backslash ends its line
 
 

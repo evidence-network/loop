@@ -259,7 +259,7 @@ def run_seed(seed, product, n, a, eb, begin):
 
 def one_line(command):
     """One recorded line of the actions log: a continued line is one command, any other newline ends one."""
-    return re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1 ", command).replace("\n", "; ")
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1", command).replace("\n", "; ")
 
 
 def prove_seed(seed, product, n, eb, sbx):
