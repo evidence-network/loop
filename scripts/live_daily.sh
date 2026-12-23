@@ -62,7 +62,7 @@
 #   LAB_DIR               the lab directory (lab/lab.sh); required, here or from LOOP_LIVE_ENV
 #   LIVE_TOOLS            the steps' LOOP_TOOLS: where lab.sh tools installs and the steps run them from (default
 #                         ~/.cache/evidence-network-loop-live, the daily run's own, so no other clone's tools change)
-#   LIVE_STEP_TIMEOUT     seconds each lab.sh call and step 10 or 11 may take (default 3600; loop.sh still limits each
+#   LIVE_STEP_TIMEOUT     seconds each lab.sh call (but exchange and the roll's) and step 10 or 11 may take (default 3600; loop.sh still limits each
 #                         stage 1 step to LOOP_STEP_TIMEOUT); one that runs over is killed and its step is a FAIL
 #   LAB_STAGE_DIR         where lab.sh stage builds (30 GiB free; the second host's loop-lab-remote environment holds the same path); with it, drift is
 #                         rolled away; without it, drift stops the run as before
@@ -390,7 +390,8 @@ cp "$LOOP_DEPS" "$OUT/deps.json" || refuse 2 "cannot keep the dependency snapsho
 # --- 4. the one paid exchange ---------------------------------------------------------------------------------------
 rm -f "$LAB_DIR/exchange/lab-2.headers.txt" "$LAB_DIR/exchange/lab-3.headers.txt"
 # entry.sh marked the day the run started. The exchange may pay on a later UTC date (a stage and roll can pass midnight):
-# each date the call can reach is marked before anything is paid, so no second run pays that day (loop#692).
+# each date the call can reach is marked before anything is paid, so no second run pays that day (loop#692). The reach is
+# the limit, its 30 s kill grace and 60 s of slack for the time between reading the clock and the call starting.
 utc_day() { date -u -d "@$1" +%F 2> /dev/null || date -u -r "$1" +%F; }
 take_day() { # UTC DATE
   local mark=${LOOP_LIVE_MARKER%/*}/started-$1
@@ -401,7 +402,7 @@ take_day() { # UTC DATE
 }
 if [ -n "${LOOP_LIVE_MARKER:-}" ]; then
   now_s=$(date -u +%s)
-  first=$(utc_day "$now_s") && last=$(utc_day $((now_s + EXCHANGE_TIMEOUT + 30))) || refuse 2 "cannot tell the exchange's UTC date: nothing is paid"
+  first=$(utc_day "$now_s") && last=$(utc_day $((now_s + EXCHANGE_TIMEOUT + 90))) || refuse 2 "cannot tell the exchange's UTC date: nothing is paid"
   take_day "$first"
   [ "$last" = "$first" ] || take_day "$last"
 fi

@@ -65,6 +65,7 @@ case "$cmd" in
   put-src) exit "${STUB_PUTSRC_RC:-0}" ;;
   tools) exit "${STUB_TOOLS_RC:-0}" ;;
   exchange)
+    [ -n "${STUB_MARKS:-}" ] && echo "marks-at-exchange=$(ls "$STUB_MARKS" | tr '\n' ' ')" >> "$STUB_LOG"
     [ -n "${STUB_HANG_EXCHANGE:-}" ] && sleep 60
     mkdir -p "$LAB_DIR/exchange"
     printf 'HTTP/1.1 %s\r\nx-mesh-served-by: x\r\n' "${STUB_PAID:-200 OK}" > "$LAB_DIR/exchange/lab-2.headers.txt"
@@ -529,10 +530,10 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual(self.marks(), ["started-2026-03-01"])
 
     def test_an_exchange_on_a_later_day_takes_that_days_mark_before_paying(self):
-        r = self.run_daily(PATH=self.fake_clock("2026-03-02T00:10:00"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        r = self.run_daily(PATH=self.fake_clock("2026-03-02T00:10:00"), LOOP_LIVE_MARKER=self.mark("2026-03-01"),
+                           STUB_MARKS=str(self.tmp / "marks"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
-        self.assertIn("exchange", self.cmds())
+        self.assertIn("marks-at-exchange=started-2026-03-01 started-2026-03-02 ", self.calls())
 
     def test_an_exchange_day_another_run_holds_pays_nothing(self):
         self.mark("2026-03-02")
@@ -545,14 +546,14 @@ class LiveDailyTest(unittest.TestCase):
         self.assert_untouched()
 
     def test_an_exchange_that_can_run_past_midnight_marks_the_next_day_first(self):
-        # 630 s before midnight reaches it (600 s limit, 30 s kill grace); the hung call is killed with the mark taken.
-        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:49:30"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        # 690 s before midnight reaches it (600 s limit, 30 s kill grace, 60 s slack); the hung call is killed with the mark taken.
+        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:48:30"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
         shutil.rmtree(self.tmp / "marks")
         for f in (self.lab / "out").glob("*"):
             f.unlink()
-        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:49:29"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:48:29"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.marks(), ["started-2026-03-01"])
         for f in (self.lab / "out").glob("*"):
