@@ -66,6 +66,7 @@ case "$cmd" in
   tools) exit "${STUB_TOOLS_RC:-0}" ;;
   exchange)
     [ -n "${STUB_MARKS:-}" ] && echo "marks-at-exchange=$(ls "$STUB_MARKS" | tr '\n' ' ')" >> "$STUB_LOG"
+    [ -n "${STUB_STALL_TO:-}" ] && echo "$STUB_STALL_TO" > "$STUB_ROOT/../now"
     [ -n "${STUB_HANG_EXCHANGE:-}" ] && sleep 60
     mkdir -p "$LAB_DIR/exchange"
     printf 'HTTP/1.1 %s\r\nx-mesh-served-by: x\r\n' "${STUB_PAID:-200 OK}" > "$LAB_DIR/exchange/lab-2.headers.txt"
@@ -514,10 +515,11 @@ class LiveDailyTest(unittest.TestCase):
         """A `date` on PATH that stands still at `when` (UTC); with -d or -r it formats as the real one does."""
         real = shutil.which("date")
         epoch = calendar.timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%S"))
-        at = f"-d @{epoch}" if subprocess.run([real, "-u", "-d", "@0"], capture_output=True).returncode == 0 else f"-r {epoch}"
+        at = '-d "@$now"' if subprocess.run([real, "-u", "-d", "@0"], capture_output=True).returncode == 0 else '-r "$now"'
+        (self.tmp / "now").write_text(f"{epoch}\n")
         bin_dir = self.tmp / "clock"
         bin_dir.mkdir(exist_ok=True)
-        (bin_dir / "date").write_text(f'#!/bin/sh\ncase "$*" in *"-d "*|*"-r "*) exec {real} "$@" ;; esac\nexec {real} {at} "$@"\n')
+        (bin_dir / "date").write_text(f'#!/bin/sh\ncase "$*" in *"-d "*|*"-r "*) exec {real} "$@" ;; esac\nread now < {self.tmp}/now\nexec {real} {at} "$@"\n')
         (bin_dir / "date").chmod(0o755)
         return f"{bin_dir}:{os.environ['PATH']}"
 
@@ -561,6 +563,14 @@ class LiveDailyTest(unittest.TestCase):
         r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:59:59"), LOOP_LIVE_MARKER=self.mark("2026-03-01"),
                            STUB_HANG_EXCHANGE="1", LIVE_EXCHANGE_TIMEOUT="1")
         self.assertIn("lab.sh exchange exited 124", r.stderr)
+        self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
+
+    def test_a_clock_that_jumps_past_the_window_during_the_exchange_marks_that_day(self):
+        # a suspended host: the call ends on a day the window before it did not reach
+        later = calendar.timegm(time.strptime("2026-03-02T00:05:00", "%Y-%m-%dT%H:%M:%S"))
+        r = self.run_daily(PATH=self.fake_clock("2026-03-01T12:00:00"), LOOP_LIVE_MARKER=self.mark("2026-03-01"),
+                           STUB_STALL_TO=str(later))
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
 
     def test_a_mark_that_cannot_be_written_pays_nothing(self):

@@ -408,6 +408,11 @@ if [ -n "${LOOP_LIVE_MARKER:-}" ]; then
 fi
 bounded_for "$EXCHANGE_TIMEOUT" 30 "$LAB_SH" exchange
 exchange_rc=$?
+# A host that stalled past the window above may have paid on a date not marked yet: LIVE_RUN is still held, so no other
+# run has started, and marking the date the call ended on closes it.
+if [ -n "${LOOP_LIVE_MARKER:-}" ]; then
+  : >> "${LOOP_LIVE_MARKER%/*}/started-$(utc_day "$(date -u +%s)")" || log "cannot mark the date the exchange ended on"
+fi
 status_line() { [ -s "$1" ] && tr -d '\r' < "$1" | awk 'toupper($1) ~ /^HTTP\// { s = $0 } END { print s }'; }
 paid_status=$(status_line "$LAB_DIR/exchange/lab-2.headers.txt")
 case "$paid_status" in
