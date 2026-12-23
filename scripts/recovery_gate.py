@@ -67,6 +67,22 @@ def whole_run(eb, findings, result):
         return "the run's seed list is not exactly the seeds of this evidencebook checkout (a full run scores each once)"
     if not result["complete"]:
         return f"the run is incomplete, not scored: {json.dumps(result['not_scored'])}"
+    return wrong_grade(eb, findings, frozen)
+
+
+def wrong_grade(eb, findings, frozen):
+    """None when every seed was graded as the kind it is and every passed decline's kept answer passes it; else why not."""
+    d = str(Path(eb) / "test/recovery-eval")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import recovery_seeds  # evidencebook's own answer_ok
+    seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
+    if sorted(frozen["decline"]) != sorted(i for i, s in seeds.items() if s.get("decline")):
+        return "the run's decline seeds are not the seeds' decline seeds"
+    for sid, s in seeds.items():
+        record = json.loads(ev.checkpoint(findings, sid).read_text())
+        if record.get("declined") and not recovery_seeds.answer_ok(s, record.get("answer") or ""):
+            return f"{sid}: passed as a decline, but its kept answer does not pass the seed"
     return None
 
 
