@@ -1187,17 +1187,31 @@ def check_node_tools(name, entry, console, node_dir, timeout=30, fetched=None, w
     return fails, nc, proof, lines, signed
 
 
+def dropped_checkpoints(entry, signed):
+    """True where the entry lists exactly one more than the signed policy, `checkpoints`, with checkpoint_range in
+    both, and the commitment no longer names that subject: a node past the answer cap stopped naming the unranged `checkpoints` (capsules-plugin 0.1.23) and its entry
+    has not moved yet (loop#689). The entry moves after the crossing (nodes/README.md), so this is no misstatement."""
+    listed = entry.get("disclosure", {}).get("stranger_safe", [])
+    return ("checkpoint_range" in listed and "checkpoints" not in signed["stranger_safe"]
+            and "checkpoints" not in signed["subjects"]  # the plugin drops both at once (commitment.rs)
+            and sorted(listed) == sorted([*signed["stranger_safe"], "checkpoints"]))
+
+
 def check_listing(name, entry, signed):
     """The failures of a nodes/ entry against the node's signed commitment and policy (loop#161): the entry lists
-    the signed policy's stranger_safe subjects, and each question they cover is advertised by the commitment."""
+    the signed policy's stranger_safe subjects, and each question they cover is advertised by the commitment. The one
+    other listing that passes is dropped_checkpoints."""
     listed = entry.get("disclosure", {}).get("stranger_safe", [])
     fails = []
-    if sorted(listed) != sorted(signed["stranger_safe"]):
+    dropped = dropped_checkpoints(entry, signed)
+    if not dropped and sorted(listed) != sorted(signed["stranger_safe"]):
         fails.append(f"{name}: nodes/ lists {sorted(listed)} as stranger-safe, but the node's signed policy lists "
                      f"{sorted(signed['stranger_safe'])}")
     for stem, question in daily_report.QUESTION_NAMES.items():
         q = daily_report.QUESTIONS[stem]
         subjects, derivation = list(q["subject"]), q.get("derivation")
+        if dropped and question == "checkpoints":
+            continue  # the plugin drops the subject with the name
         if question in listed and not (all(s in signed["subjects"] for s in subjects)
                                        and (derivation is None or derivation in signed["derivations"])):
             fails.append(f"{name}: nodes/ lists {question} as stranger-safe, but the node's signed commitment does "
@@ -1238,7 +1252,9 @@ def judge_reporter_line(stem, line, entry, signed=None, request=None):
             return f"the {name} answer verifies under the announced key, which is not the listed key: {line}", None
         return None, None
     if state in ("refusal", "not_evidence"):
-        if state == "refusal" and name not in safe:
+        # A question the entry still lists and the signed policy dropped: its refusal is excused only under the listed key.
+        if state == "refusal" and name not in safe and (
+                name not in entry.get("disclosure", {}).get("stranger_safe", []) or "listed_key=match" in line.split()):
             return None, None
         if state == "refusal":
             # A refusal is signed too: under the listed key, like an artifact (as step 07 checks it). Then it is
@@ -1431,8 +1447,11 @@ def run_reporter(pop, out, console=None, timeout=30, self_node=None, second_cons
                 misstated = check_listing(name, entry, signed)
                 bad += misstated
                 if not misstated:
+                    same = ("still lists `checkpoints`, which the signed policy has dropped, and otherwise the same "
+                            "stranger-safe subjects" if dropped_checkpoints(entry, signed)
+                            else "lists the same stranger-safe subjects")
                     lines.append(f"{name}: the answers are matched against its signed commitment and policy, and its "
-                                 "nodes/ entry lists the same stranger-safe subjects")
+                                 f"nodes/ entry {same}")
         else:
             merge(not_checked, [no_binding(name, "its doctor is reachable only through its own console, which "
                                                  "this run does not hold (--node-console)"),

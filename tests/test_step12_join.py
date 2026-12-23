@@ -1881,6 +1881,44 @@ class PluginToolsRunTest(Tmp):
         signed["derivations"].append("history_card/2")
         self.assertEqual(step.check_listing("alice", entry, signed), [])
 
+    def test_an_entry_still_listing_checkpoints_the_signed_policy_dropped_passes(self):
+        entry = {"disclosure": {"policy": "counterparties",
+                                "stranger_safe": ["checkpoint_range", "checkpoints", "history_card/2"]}}
+        signed = {"stranger_safe": ["checkpoint_range", "history_card/2"],
+                  "subjects": ["checkpoint_range", "full_history"], "derivations": ["history_card/2"]}
+        self.assertEqual(step.check_listing("alice", entry, signed), [])
+        # Before the drop, the same entry matches exactly.
+        before = {**signed, "stranger_safe": ["checkpoint_range", "checkpoints", "history_card/2"],
+                  "subjects": ["checkpoints", "checkpoint_range", "full_history"]}
+        self.assertEqual(step.check_listing("alice", entry, before), [])
+
+    def test_a_commitment_that_still_names_the_dropped_subject_fails(self):
+        entry = {"disclosure": {"stranger_safe": ["checkpoint_range", "checkpoints", "history_card/2"]}}
+        signed = {"stranger_safe": ["checkpoint_range", "history_card/2"],
+                  "subjects": ["checkpoints", "checkpoint_range", "full_history"], "derivations": ["history_card/2"]}
+        self.assertTrue(step.check_listing("alice", entry, signed))
+
+    def test_every_other_listing_difference_still_fails(self):
+        signed = {"stranger_safe": ["checkpoint_range", "history_card/2"],
+                  "subjects": ["checkpoint_range", "full_history"], "derivations": ["history_card/2"]}
+        for listed, safe in (
+                (["checkpoints", "history_card/2"], ["history_card/2"]),             # no checkpoint_range
+                (["history_card/2"], signed["stranger_safe"]),                       # neither
+                (["checkpoint_range", "checkpoints"], signed["stranger_safe"]),      # something missing
+                (["checkpoint_range", "checkpoints", "history_card/1", "history_card/2"], signed["stranger_safe"])):
+            entry = {"disclosure": {"policy": "counterparties", "stranger_safe": listed}}
+            self.assertTrue(step.check_listing("alice", entry, {**signed, "stranger_safe": safe}), listed)
+
+    def test_a_refusal_of_a_dropped_question_the_entry_lists_needs_the_listed_key(self):
+        entry = {"disclosure": {"stranger_safe": ["checkpoint_range", "checkpoints"]}}
+        signed = {"stranger_safe": ["checkpoint_range"]}
+        ok = "refusal reason=policy_declined listed_key=match"
+        self.assertEqual(step.judge_reporter_line("checkpoints", ok, entry, signed), (None, None))
+        for key in ("differs", "unknown"):
+            fail, _ = step.judge_reporter_line("checkpoints", f"refusal reason=policy_declined listed_key={key}",
+                                               entry, signed)
+            self.assertIn("not the listed key", fail)
+
     def test_a_signed_policy_other_than_the_listing_is_a_fail(self):
         r = self.run_one(join=signed_pair(stranger_safe=("checkpoints",)))
         self.assertEqual(r["result"], "FAIL", r["detail"])
