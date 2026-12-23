@@ -422,7 +422,7 @@ class LiveDailyTest(unittest.TestCase):
     def test_step_11_has_its_own_limit_capped_by_the_runs(self):
         # loop#695 stopgap: step 11 may outlast the ordinary step limit, but not its own, nor what the run has left
         for env, result in (({"LIVE_STEP_TIMEOUT": "5"}, "PASS"), ({"LIVE_REPORT_TIMEOUT": "2"}, "FAIL"),
-                            ({"LIVE_HARD_LIMIT": "901"}, "FAIL")):
+                            ({"LIVE_HARD_LIMIT": "931"}, "FAIL")):
             shutil.rmtree(self.lab / "out", ignore_errors=True)
             self.run_daily(STUB_SLEEP_11="8", **env)
             name = sorted((self.lab / "out").glob("*.tgz"))[-1].stem

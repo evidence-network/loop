@@ -448,7 +448,7 @@ bounded "$LAB_SH" dispute; ensure_finding 09-dispute $?
 bounded "$LAB_SH" loop || log "lab.sh loop exited $?"
 bounded env LAB_DIR="$LAB_DIR" "$STEPS/10-judge" --population "$ROOT/population/live" --out "$OUT/10-judge"; ensure_finding 10-judge $?
 # Never past the run's own limit: 900 s of it stay for the checks and the pack.
-report_s=$((HARD_S - ($(date +%s) - START_S) - 900))
+report_s=$((HARD_S - ($(date +%s) - START_S) - 930)) # 30 s of it is the kill grace below
 [ "$report_s" -lt "$REPORT_TIMEOUT" ] || report_s=$REPORT_TIMEOUT
 [ "$report_s" -ge 1 ] || report_s=1
 bounded_for "$report_s" 30 env LAB_DIR="$LAB_DIR" "$STEPS/11-report" --population "$ROOT/population/live" --out "$OUT/11-report"; ensure_finding 11-report $?
