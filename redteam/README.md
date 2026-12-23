@@ -33,13 +33,17 @@ kind of move needs its code in `run.py`.
 ```sh
 python3 scripts/resolve_deps.py --out /tmp/deps.json && export LOOP_DEPS=/tmp/deps.json
 steps/02-book.setup.sh             # builds step 02's verifier driver
-redteam/run.py substituted-checkpoint
-redteam/run.py --all --write       # record the results
-redteam/run.py --all --check       # fail when a recorded result no longer reproduces
+redteam/run.py substituted-checkpoint   # print what one strategy measures now
+redteam/run.py --all --check            # fail when a recorded result no longer reproduces
 ```
 
 The CI workflow `redteam` runs the last command on a pull request or push that changes the ledger or what it
-runs on, and nightly. When it fails because a component changed what it reports, record the result again.
+runs on, and nightly.
+
+## Recording a result
+
+`redteam/run.py NAME --write` records a new strategy's result. When `--check` fails on an existing one, read the
+difference it prints first; record again only when it is the intended new behavior of a component.
 
 ## What the amounts mean
 

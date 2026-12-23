@@ -54,7 +54,9 @@ def load(path):
             raise Broken(f"{path}: {why}")
 
     need(isinstance(s, dict) and set(s) == FIELDS, f"members must be exactly {sorted(FIELDS)}")
-    need(s["format"] == 1, "format must be 1")
+    need(type(s["format"]) is int and s["format"] == 1, "format must be 1")
+    need(all(isinstance(s[k], str) and s[k].strip() for k in ("title", "description")),
+         "title and description must be non-empty text")
     need(s["name"] == Path(path).stem, "name must be the file's name")
     need(s["population"] == "rehearsal", "population must be rehearsal")
     move = s["move"]

@@ -48,6 +48,9 @@ class StrategyFileTest(unittest.TestCase):
         move = self.entry["move"]
         self.refused("members must be exactly", extra=1)
         self.refused("format", format=2)
+        self.refused("format", format=True)
+        self.refused("title and description", title=" ")
+        self.refused("title and description", description=None)
         self.refused("name", name="other")
         self.refused("population", population="live")
         self.refused("move.kind", move={**move, "kind": "pay"})
