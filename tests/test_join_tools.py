@@ -106,7 +106,7 @@ class SetupPermissionsTest(Tmp):
         import finding
         self.repo, self.tag = finding.need("capsulectl-book")
         self.cli_repo, self.cli = finding.need("capsule-cli")
-        self.viewer_repo, self.viewer = finding.need("capsule-viewer")
+        self.viewer_repo, self.viewer = self.repo, self.tag  # the viewer is evidencebook's report/viewer/ (loop#678)
         self.bin = self.tmp / "tools" / "bin"
         self.bin.mkdir(parents=True)
         for name in ("capsulectl", "capsulectl-book"):
@@ -342,20 +342,22 @@ class ViewerFetchTest(Tmp):
         run("commit", "-q", "-m", "second")
         return run("rev-parse", "HEAD"), run("rev-parse", "HEAD~1")
 
-    def test_the_viewers_release_tags_are_fetched_for_the_staging_script(self):
-        book, _ = self.repo("action-state-group/evidencebook", {"capsulectl/go.mod": "module example.com/x\n\ngo 1.21\n", "capsulectl/go.sum": ""})
-        cli, _ = self.repo("action-state-group/capsule-cli", {"README": "x\n"})
+    def viewer_setup(self, go_mod):
+        """The setup on a fixture evidencebook whose report/viewer stages a stub runtime; (result, stub output, parent commit)."""
         out = self.tmp / "stub.out"
         stub = ("#!/bin/sh\n"
                 f"git rev-parse -q --verify 'ts/v0.1.0^{{commit}}' >> {out} || echo no-tag >> {out}\n"
                 "mkdir -p go/pageruntime\n: > go/pageruntime/evidence-graph.iife.js\n"
                 "echo 'const Commit = \"0000000000000000000000000000000000000000\"' > go/pageruntime/pageruntime.go\n")
-        viewer, parent = self.repo("action-state-group/capsule-viewer", {"scripts/pageruntime.sh": stub}, tag="ts/v0.1.0")
+        book, parent = self.repo("action-state-group/evidencebook", {
+            "report/go/go.mod": go_mod, "report/go/go.sum": "", "report/go/cmd/capsulectl-book/main.go": "package broken(\n",
+            "report/viewer/scripts/pageruntime.sh": stub}, tag="ts/v0.1.0")
+        cli, _ = self.repo("action-state-group/capsule-cli", {"README": "x\n"})
         sys.path.insert(0, str(ROOT / "scripts"))
         import json
         snap = test_deps.snapshot(ROOT / "versions.lock")
         for d in snap["dependencies"]:
-            d["sha"] = {"capsulectl": book, "capsulectl-book": book, "capsule-cli": cli, "capsule-viewer": viewer}.get(d["name"], d["sha"])
+            d["sha"] = {"capsulectl": book, "capsulectl-book": book, "capsule-cli": cli}.get(d["name"], d["sha"])
         deps = self.tmp / "deps.json"
         deps.write_text(json.dumps(snap))
         cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
@@ -366,9 +368,24 @@ class ViewerFetchTest(Tmp):
                            env=dict(os.environ, PATH=node20_path(self.tmp), LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps),
                                     LOOP_DEPS_BASE=str(self.tmp / "remote")))
         self.assertTrue(out.exists(), r.stderr)
-        self.assertEqual(out.read_text().strip(), parent, "the tag's commit reached the shallow clone the staging script ran in")
         self.assertNotEqual(r.returncode, 0)  # the fixtures hold no Go module to build
         self.assertFalse((self.tmp / "tools" / "bin" / "capsulectl.viewer-built").exists())
+        return r, out.read_text().strip(), parent
+
+    def test_the_viewers_release_tags_are_fetched_for_the_staging_script(self):
+        r, said, parent = self.viewer_setup("module example.com/x\n\ngo 1.21\n\n"
+                                            "require github.com/action-state-group/actionstate/report/viewer/go v0.0.0\n")
+        self.assertEqual(said, parent, "the tag's commit reached the shallow clone the staging script ran in")
+        self.assertNotIn("does not require", r.stderr)
+
+    def test_a_viewer_module_nothing_requires_stops_the_setup(self):
+        m = "github.com/action-state-group/actionstate/report/viewer/go"
+        for extra in ("", f"// {m}\n", f"replace {m} => ./x\n"):
+            with self.subTest(extra=extra):
+                shutil.rmtree(self.tmp / "remote", ignore_errors=True)
+                shutil.rmtree(self.tmp / "tools", ignore_errors=True)
+                r, _, _ = self.viewer_setup(f"module example.com/x\n\ngo 1.21\n\n{extra}")
+                self.assertIn(f"does not require {m}", r.stderr)
 
 
 if __name__ == "__main__":

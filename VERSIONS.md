@@ -43,7 +43,7 @@ What the run builds from those commits:
 
 - Go (`capsulectl`, `capsulectl-book`, `capsule-cli`, the Goose node's `capsulectl-deal`, `aac-go`): from a checkout at the commit. capsule-cli at its
   commit replaces the release evidencebook's `go.mod` names, in a run-local `go.mod`, so the commit the run recorded is the one in the binary. The
-  same go.mod replaces the `capsule-viewer/go` module with the run's `capsule-viewer` commit, and the page runtime is staged from that commit's `ts/`
+  same go.mod replaces the viewer's Go module with the `report/viewer/go` of the run's `evidencebook` commit, and the page runtime is staged from that commit's `report/viewer/ts/`
   (`scripts/pageruntime.sh --stage`, node and npm needed): step 11's report page is built by the viewer at that commit, `capsulectl.viewer-built`
   stamps what was built, and step 11 runs only the stamped binaries (loop#562). A host that runs step 11 needs node and npm for the setup and Chrome for the page's render check. The stapled history-card check stays on `capsule-cli`.
 - Rust (steps 02, 05, `ledger-check`): the driver builds against checkouts of evidencebook and checkpointed-local-log, with agent-action-capsule and

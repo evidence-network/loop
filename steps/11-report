@@ -36,7 +36,7 @@ are the deal and settlement records 10's Results cite, for the exchanges figure:
                              pinned code and is not scanned;
                 viewer build the tools carry the stamp steps/12-join.setup.sh wrote
                              for the run's capsulectl-book, capsule-cli and
-                             capsule-viewer commits, their digests match it, and the page embeds the stamped runtime;
+                             viewer (evidencebook) commits, their digests match it, and the page embeds the stamped runtime;
                 renders      the candidate page, built before sealing, opens in
                              headless Chrome without a console error and shows
                              each figure's claim id at least twice in the text the
@@ -99,7 +99,7 @@ LIVE_KEY_ISSUE = judge10.JUDGE_KEY_ISSUE  # the live judge public key, populatio
 PACK_ISSUE = judge10.GAP_ISSUE  # the pinned pack's own evaluator does not run: step 10 applies its terms itself
 VIEWER_ISSUE = "action-state-group/capsule-viewer#158"
 PROVIDER_DEAL_ISSUE = "Mesh-LLM/capsules-plugin#134"
-PINNED = ["capsulectl", "capsulectl-book", "capsule-viewer"]
+PINNED = ["capsulectl", "capsulectl-book"]
 ASSERTS = ("the report page renders only from step 08's manifest, step 10's Results and the deal and settlement "
            "records they cite, every number on it has a denominator, none of its data is a score, and its byte digest is sealed in the reporting node's book")
 CONTRACT = "loop-report@v0"
@@ -468,17 +468,17 @@ def read_stamp(path):
 def private_tools(capsulectl, plugin, tmp):
     """(capsulectl, plugin, viewer) copied into this run's own directory, where every later call runs them.
 
-    The setup stamps the binaries it built with the capsule-viewer commit, the staged runtime's sha256 and each binary's sha256.
-    Refused when the stamp is missing, names another viewer commit than the run's snapshot (versions.lock's capsule-viewer row
-    resolved at the run's start), or does not match the files; the copies are digest-checked again, so a setup that replaces the
+    The setup stamps the binaries it built with the viewer's evidencebook commit, the staged runtime's sha256 and each binary's sha256.
+    Refused when the stamp is missing, names another viewer commit than the run's snapshot (the evidencebook commit
+    versions.lock's capsulectl-book row resolved at the run's start; the viewer is its report/viewer/), or does not match the files; the copies are digest-checked again, so a setup that replaces the
     shared binaries mid-run cannot change what the candidate render and the seal run. The plugin search root is this directory alone."""
     stamp = read_stamp(capsulectl.parent / STAMP_NAME)
     if not stamp:
         raise Refused(f"{capsulectl.parent / STAMP_NAME} is missing: the tools were not built by steps/12-join.setup.sh with the "
-                      "capsule-viewer commit this run resolved; run steps/11-report.setup.sh")
-    repo, ref = finding.need("capsule-viewer")
+                      "viewer commit this run resolved; run steps/11-report.setup.sh")
+    repo, ref = finding.need("capsulectl-book")
     if stamp.get("viewer") != f"{repo} {ref}":
-        raise Refused(f"capsulectl and capsulectl-book were built with capsule-viewer {stamp.get('viewer')}, the run resolved "
+        raise Refused(f"capsulectl and capsulectl-book were built with the viewer of {stamp.get('viewer')}, the run resolved "
                       f"{repo} {ref}; run steps/11-report.setup.sh")
     # The whole build, not the viewer alone: another run's setup may have rebuilt the shared tools at other evidencebook or capsule-cli commits.
     for row, key in (("capsulectl-book", "book"), ("capsule-cli", "cli")):
@@ -503,7 +503,7 @@ def private_tools(capsulectl, plugin, tmp):
 
 
 def tool_versions(capsulectl, plugin, viewer):
-    """What the page was built by: each pinned binary's own `--version` line, and the capsule-viewer commit and page runtime
+    """What the page was built by: each pinned binary's own `--version` line, and the viewer's commit and page runtime
     they were built with."""
     def version(binary):
         r = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -524,7 +524,7 @@ def check_runtime(page, viewer):
     digest = viewer.get("runtime_sha256") or ""
     scripts = re.findall(r"<script>(.*?)</script>", Path(page).read_text(encoding="utf-8"), re.S)
     if not digest or digest not in {hashlib.sha256(x.encode()).hexdigest() for x in scripts}:
-        return [f"the page does not embed the capsule-viewer page runtime the setup staged at {viewer['commit'][:12]} "
+        return [f"the page does not embed the viewer page runtime the setup staged at {viewer['commit'][:12]} "
                 f"(runtime sha256 {digest[:12] or 'none'})"]
     return []
 
