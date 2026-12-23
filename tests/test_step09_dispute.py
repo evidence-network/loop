@@ -268,6 +268,71 @@ class PlantedFailureTest(Tmp):
         self.assertIn("its own half", checks["bob"][0]["checks"]["cites_halves"]["detail"])
         self.assertIn("both halves", checks["requester"][0]["checks"]["cites_halves"]["detail"])
 
+    def relink(self, party, block, refs):
+        """Give party's `block` record these references (none: no `references` member), sealed again by its key."""
+        path = self.out / party / "ledger" / "capsules.jsonl"
+        recs = [json.loads(ln) for ln in path.read_text().splitlines()]
+        for i, r in enumerate(recs):
+            facts = r.get("model_attestation", {}).get("compute_attestation", {}).get(block)
+            if facts:
+                r.pop("references", None)
+                made = refs(facts)
+                if made:
+                    r["references"] = made
+                recs[i] = aac.seal(r, POP / ("keys" if party in ("alice", "bob") else "step09/keys") / party)
+        path.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        step.decide(self.out, population="rehearsal", started="2026-10-28T12:00:00Z")
+        return self.finding()
+
+    def test_records_of_the_old_form_are_still_judged_by_their_citations(self):
+        self.rehearse()
+        old = lambda f: [step.ref(f["verdict_capsule_id"], "adjudication_verdict")] + \
+            [step.ref(h, "adjudicated_half") for h in f["halves"]]
+        self.relink("referee", "adjudication_issued", old)
+        for p in ("requester", "alice", "bob"):
+            r = self.relink(p, "adjudication_received", lambda f: old(f)[:1])
+        self.assertEqual(r["result"], "PASS", r["detail"])
+        checks = json.loads((self.out / "checks.json").read_text())["alice"][0]["checks"]
+        # Step 08 replays checks.json byte for byte: an old record's passing details stay word for word.
+        self.assertRegex(checks["recorded_received"]["detail"],
+                         r"^record [0-9a-f]{64} cites Result [0-9a-f]{64} under the party's key, with its facts$")
+        self.assertEqual(checks["matches_issued"]["detail"], "the referee holds the same Result bytes and its "
+                         "adjudication_issued record cites the Result and both halves")
+        r = self.relink("referee", "adjudication_issued", lambda f: old(f)[1:])  # the halves, not the Result
+        self.assertIn(f"does not cite", r["detail"])
+        self.assertEqual(r["result"], "FAIL")
+        r = self.relink("alice", "adjudication_received", lambda f: [step.ref("0" * 64, "adjudication_verdict")])
+        self.assertIn("does not cite the Result as adjudication_verdict", r["detail"])
+
+    def test_a_current_received_record_carries_no_references(self):
+        self.rehearse()
+        for purpose in ("acted_on", "anything"):  # an old record whose purpose was altered is one of these
+            r = self.relink("alice", "adjudication_received",
+                            lambda f: [step.ref(f["verdict_capsule_id"], purpose)])
+            self.assertEqual(r["result"], "FAIL", purpose)
+            self.assertIn("carries references", r["detail"])
+
+    def test_a_current_issued_record_cites_each_half_as_acted_on_and_nothing_else(self):
+        self.rehearse()
+        good = lambda f: [step.ref(h, "acted_on") for h in f["halves"]]
+        self.assertEqual(self.relink("referee", "adjudication_issued", good)["result"], "PASS")
+        for name, refs, said in (
+                ("one half", lambda f: good(f)[:1], "does not cite"),
+                ("another purpose", lambda f: [step.ref(h, "anything") for h in f["halves"]], "not a half"),
+                ("another type", lambda f: [dict(x, type="capsule") for x in good(f)], "not a half"),
+                ("an extra reference", lambda f: good(f) + [step.ref("0" * 64, "acted_on")], "not a half")):
+            r = self.relink("referee", "adjudication_issued", refs)
+            self.assertEqual(r["result"], "FAIL", name)
+            self.assertIn(said, r["detail"], name)
+
+    def test_a_half_that_is_the_chain_parent_need_not_be_cited_again(self):
+        record = {"chain": {"parent_capsule_id": "a"}, "references": [step.ref("b", "acted_on")]}
+        self.assertEqual(step.issued_citations(record, ["a", "b"]), [])
+        self.assertTrue(step.issued_citations(dict(record, chain={"parent_capsule_id": "c"}), ["a", "b"]))
+        for refs in (["a", "b"], ["b", "b"]):  # the parent cited again, a half cited twice
+            self.assertTrue(step.issued_citations(dict(record, references=[step.ref(h, "acted_on") for h in refs]),
+                                                  ["a", "b"]), refs)
+
     def test_the_requester_missing_a_half_fails(self):
         self.rehearse()
         p = self.out / "requester" / "ledger" / "received-capsules.jsonl"
