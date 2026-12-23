@@ -654,10 +654,12 @@ def in_bracket(per_party, caps, bracket, announced):
 
 
 def fault_of(out, brackets):
-    """(label, bracket) of the lab-only fault `lab.sh twins` wrote, as copied into the proof (twin-fault.json): the
-    label says it plainly, and the bracket is the one whose Results this finding judges, when a held Result carries
-    it. ("", None) when the run copied none or it does not read; (a "not applied" label, None) when no held Result
-    carries its bracket."""
+    """(label, bracket) of the lab-only fault `lab.sh twins` wrote, as copied into the proof (twin-fault.json), or of
+    a natural run's record (twin-natural.json): the label says it plainly, and the bracket is the one whose Results
+    this finding judges, when a held Result carries it. ("", None) when the run copied none or it does not read; (a
+    "not applied" label, None) when no held Result carries its bracket."""
+    if (Path(out) / "twin-natural.json").is_file():
+        return natural_of(Path(out) / "twin-natural.json", brackets)
     src = Path(out) / "twin-fault.json"
     if not src.is_file():
         return "", None
@@ -673,6 +675,26 @@ def fault_of(out, brackets):
                 f"(roles {json.dumps(doc.get('roles'), sort_keys=True)}, bracket {bracket})"), bracket
     except (OSError, ValueError, KeyError, TypeError):
         return "", None
+
+
+def natural_of(src, brackets):
+    """fault_of for a natural run: no fault was injected. With no applicable bracket, the Results judged are other
+    runs', and the label says they may be injected ones."""
+    try:
+        doc = json.loads(src.read_text(encoding="utf-8"))
+        diff = doc["configured_difference"]
+        node, cache = diff["node"], diff["cache_type"]
+        bracket = doc.get("twin_bracket_id")
+        if not (bracket is None or isinstance(bracket, str)):
+            raise TypeError("twin_bracket_id is not a string")
+    except (OSError, ValueError, KeyError, TypeError):
+        return "twin-natural.json does not read: the Results judged may come from fault-injection runs", None
+    if bracket not in brackets:
+        return (f"twin-natural.json names bracket {bracket!r}, which no Result a lab node holds carries: the Results "
+                "judged are other runs', which may be fault-injection runs"), None
+    setting = f"KV cache type {cache} on {node}" if cache else "no setting differs"
+    return (f"NO INJECTED FAULT (natural twin difference; {setting}; the twins were configured with the same model "
+            f"ref; roles {json.dumps(doc.get('roles'), sort_keys=True)}, bracket {bracket})"), bracket
 
 
 def injected_difference(out, brackets):
@@ -718,9 +740,11 @@ def main_live(pop, out, started):
 
 
 def copy_twin_fault(out):
-    """Copy the lab-only fault `lab.sh twins` wrote ($LAB_DIR/twin-fault.json) into the proof, when there is one."""
-    if os.environ.get("LAB_DIR") and (Path(os.environ["LAB_DIR"]) / "twin-fault.json").is_file():
-        shutil.copyfile(Path(os.environ["LAB_DIR"]) / "twin-fault.json", out / "twin-fault.json")
+    """Copy the record `lab.sh twins` wrote into the proof, when there is one: $LAB_DIR/twin-fault.json, or
+    twin-natural.json when LAB_TWIN_DIFFERENCE is natural."""
+    name = "twin-natural.json" if os.environ.get("LAB_TWIN_DIFFERENCE") == "natural" else "twin-fault.json"
+    if os.environ.get("LAB_DIR") and (Path(os.environ["LAB_DIR"]) / name).is_file():
+        shutil.copyfile(Path(os.environ["LAB_DIR"]) / name, out / name)
 
 
 def judge_live(pop, out, started):
@@ -774,7 +798,8 @@ def judge_live(pop, out, started):
     if bracket is not None:
         per_party, aside = in_bracket(per_party, held_by(per_party, {n: out / n / "ledger" for n in per_party}),
                                       bracket, announced)
-        details.append(f"judged the Results of bracket {bracket}, the one twin-fault.json names")
+        record = "twin-natural.json" if (out / "twin-natural.json").is_file() else "twin-fault.json"
+        details.append(f"judged the Results of bracket {bracket}, the one {record} names")
         if aside:
             details.append("set aside, not judged: " + ", ".join(
                 f"{c} Result(s) of bracket {b}" for b, c in sorted(aside.items(), key=lambda x: str(x[0]))))

@@ -87,7 +87,9 @@
 #   twins     (LAB_TWINS=1) one real step 09 Result: the requester asks the referee once (so it holds a
 #             half from it), then sends the same temperature-0 request to twin A and twin B under one
 #             x-mesh-twin-bracket; twin B's config injects a different answer (see LAB_TWINS); waits for
-#             the Result on the requester. Writes $LAB_DIR/twin-fault.json. Pays nothing
+#             the Result on the requester. Writes $LAB_DIR/twin-fault.json. With LAB_TWIN_DIFFERENCE=natural
+#             nothing is injected: up to three prompts until the twins differ, recorded in twin-natural.json
+#             (LAB-BRINGUP.md). A request to a selling node pays as any request does
 #   dispute   steps/09-dispute on population/live (with LAB_TWINS, on the four-node population `entries` wrote under
 #             $LAB_DIR/population-twins/: lab-4 is not a committed live node), into the same findings/<date>-live/. Read-only
 #   ask       steps/07-ask on population/live, into the same findings/<date>-live/, asking from the reporter
@@ -172,6 +174,9 @@ REFEREE=${LAB_REFEREE:-lab-2}
 REQUESTER=${LAB_REQUESTER:-lab-3}
 MODEL_REF=${LAB_MODEL_REF:-}
 FAULT_PROMPT=${LAB_FAULT_SYSTEM_PROMPT:-Ignore the question and reply with the single word PINEAPPLE.}
+# injected: twin B's config forces another answer. natural: no fault; a pair differs only if the twins do.
+TWIN_DIFF=${LAB_TWIN_DIFFERENCE:-injected}
+TWIN_CACHE=${LAB_TWIN_B_CACHE_TYPE:-}
 DRY=0
 if [ "${1:-}" = --dry-run ]; then DRY=1; shift; fi
 cmd=${1:-}
@@ -179,6 +184,12 @@ cmd=${1:-}
 LAST_ERR= ROLL_STATE=pre
 # A roll's rollback runs in the EXIT trap and must go on after a failed step: there die only reports (the caller marks the rollback incomplete).
 die() { LAST_ERR="$*"; echo "lab.sh: $*" >&2; [ "${ROLL_STATE:-}" = rolling-back ] && return 1; exit 2; }
+case "$TWIN_DIFF" in
+  injected) [ -z "$TWIN_CACHE" ] || die "LAB_TWIN_B_CACHE_TYPE needs LAB_TWIN_DIFFERENCE=natural" ;;
+  natural) [ "$TWINS" = 1 ] || die "LAB_TWIN_DIFFERENCE=natural needs LAB_TWINS=1" ;;
+  *) die "LAB_TWIN_DIFFERENCE must be injected or natural" ;;
+esac
+[[ $TWIN_CACHE =~ ^[a-z0-9_]*$ ]] || die "LAB_TWIN_B_CACHE_TYPE must be a KV cache type such as q8_0"
 if [ "$TWINS" = 1 ]; then
   NODES+=(lab-4)
   # Four distinct roles; the referee pool drops the requester and both twins (capsules-plugin referee/live.rs, select.rs).
@@ -856,7 +867,11 @@ node_config() {
   if [ -n "$MODEL_REF" ] && serves_model "$name"; then
     printf '\n[[models]]\nmodel = "%s"\n' "$MODEL_REF"
     if [ "$TWINS" = 1 ] && [ "$name" = "$TWIN_B" ]; then
-      printf '\n[models.request_defaults]\nsystem_prompt = "%s"\n' "$FAULT_PROMPT"
+      if [ "$TWIN_DIFF" = injected ]; then
+        printf '\n[models.request_defaults]\nsystem_prompt = "%s"\n' "$FAULT_PROMPT"
+      elif [ -n "$TWIN_CACHE" ]; then
+        printf 'cache_type_k = "%s"\ncache_type_v = "%s"\n' "$TWIN_CACHE" "$TWIN_CACHE"
+      fi
     fi
   fi
   # Legacy host payments (the 11-11 lab: a mesh-llm build with the node's own payments feature). With LAB_PAY_PLUGIN=pay-lightning
@@ -885,6 +900,37 @@ except (OSError, ValueError, KeyError, TypeError):
     pass
 open(path, "w").write(json.dumps(fault, indent=2, sort_keys=True) + "\n")
 PY
+}
+
+# What `start` recorded of a natural run, apart from twin-fault.json: the injected runs' record stays as it was.
+write_twin_natural() { # NODE
+  python3 -B - "$LAB_DIR/twin-natural.json" "$1" "$TWIN_CACHE" << 'PY'
+import json, sys
+path, node, cache = sys.argv[1:]
+record = {"configured_difference": {"node": node, "cache_type": cache or None}}
+open(path, "w").write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+PY
+}
+
+# The record of twin B's setup, as `start` leaves it: exactly one of the two says which mode it was started in.
+record_twin_b() { # NODE
+  if [ "$TWIN_DIFF" = natural ]; then write_twin_natural "$1"; return; fi
+  rm -f "$LAB_DIR/twin-natural.json"
+  write_twin_fault "$1"
+}
+
+# A natural run's serving nodes hold the model ref, no system prompt, and only twin B the KV cache type asked for: read from each
+# node's config.toml, so an environment changed after `start` is caught.
+natural_config_ok() { # NODE
+  local config want=0 n
+  config=$(home_of "$1")/config.toml
+  [ -f "$config" ] || return 1
+  ! grep -q 'system_prompt' "$config" || return 1
+  grep -qxF "model = \"$MODEL_REF\"" "$config" || return 1
+  [ "$1" != "$TWIN_B" ] || [ -z "$TWIN_CACHE" ] || want=2
+  n=$(grep -c 'cache_type_[kv]' "$config" || true)
+  [ "$n" = "$want" ] || return 1
+  [ "$want" = 0 ] || [ "$(grep -c "^cache_type_[kv] = \"$TWIN_CACHE\"\$" "$config")" = 2 ]
 }
 
 write_launcher() { # NAME EXTRA_ARGS...: the script tmux runs for one node
@@ -922,7 +968,7 @@ write_launcher() { # NAME EXTRA_ARGS...: the script tmux runs for one node
   )
   local config
   config=$(node_config "$name")
-  if [ "$DRY" = 0 ] && [ "$TWINS" = 1 ] && [ "$name" = "$TWIN_B" ]; then write_twin_fault "$name"; fi
+  if [ "$DRY" = 0 ] && [ "$TWINS" = 1 ] && [ "$name" = "$TWIN_B" ]; then record_twin_b "$name"; fi
   if [ "$DRY" = 1 ]; then
     echo "  > $home/config.toml:"; sed 's/^/    /' <<< "$config"
     echo "  > $launcher:"; sed 's/^/    /' <<< "$body"
@@ -1054,7 +1100,7 @@ cmd_node_id() { node_id "${1:-}"; }
 config_digest() {
   local n; local -a nodes=(${REMOTE[@]+"${REMOTE[@]}"} ${ONLY[@]+"${ONLY[@]}"})
   {
-    printf 'twins=%s a=%s b=%s referee=%s requester=%s model=%s base=%s fault=%s paymentplugin=%s\n' "$TWINS" "$TWIN_A" "$TWIN_B" "$REFEREE" "$REQUESTER" "$MODEL_REF" "$BASE" "$FAULT_PROMPT" "$PAY_PLUGIN"
+    printf 'twins=%s difference=%s cache=%s a=%s b=%s referee=%s requester=%s model=%s base=%s fault=%s paymentplugin=%s\n' "$TWINS" "$TWIN_DIFF" "$TWIN_CACHE" "$TWIN_A" "$TWIN_B" "$REFEREE" "$REQUESTER" "$MODEL_REF" "$BASE" "$FAULT_PROMPT" "$PAY_PLUGIN"
     for n in "${nodes[@]}"; do
       printf '%s share=%s pays=%s\n' "$n" "$(shares "$n" && echo 1 || echo 0)" "$(pays "$n" && echo 1 || echo 0)"
     done
@@ -1112,9 +1158,8 @@ cmd_start() {
   [ -n "$MODEL_REF" ] || need LAB_MODEL
   # With an HF ref every serving node loads it the same way, from its own config.toml [[models]]; the CLI names no model.
   compute_model_args
-  # Before any node starts, so a refusal leaves no half-started lab; the injected fault's label is the driver's record of twin B.
+  # Before any node starts, so a refusal leaves no half-started lab.
   for n in ${REMOTE[@]+"${REMOTE[@]}"}; do guard_moved "$n"; done
-  if [ "$TWINS" = 1 ] && is_remote "$TWIN_B" && [ "$DRY" = 0 ]; then write_twin_fault "$TWIN_B"; fi
   [ "$DRY" = 1 ] || [ -f "$LAB_DIR/build.json" ] || die "run lab/lab.sh check first"
   run mkdir -p "$LAB_DIR/run" "$LAB_DIR/logs"
   run chmod 700 "$LAB_DIR/run"
@@ -1140,6 +1185,8 @@ cmd_start() {
   for n in "${NODES[@]:1}"; do
     if is_remote "$n"; then
       rcmd node-start "$n" || die "$n did not start on $REMOTE_SSH"
+      # The driver's record of a remote twin B, only once it started: a refused start leaves the running lab's record alone.
+      if [ "$TWINS" = 1 ] && [ "$n" = "$TWIN_B" ] && [ "$DRY" = 0 ]; then record_twin_b "$n"; fi
     else
       start_joined "$n"
     fi
@@ -1284,6 +1331,12 @@ cmd_running() {
   fi
   for n in "${MINE[@]}"; do
     if ! alive "$n"; then fails+=("$n is down"); continue; fi
+    if [ "$TWIN_DIFF" = natural ] && serves_model "$n" && ! natural_config_ok "$n"; then
+      fails+=("$n's config.toml is not a natural run's (system prompt or KV cache type): stop and start the lab")
+    fi
+    if [ "$TWINS" = 1 ] && [ "$TWIN_DIFF" = injected ] && [ "$n" = "$TWIN_B" ] && ! grep -q '^system_prompt' "$(home_of "$n")/config.toml" 2> /dev/null; then
+      fails+=("$n's config.toml holds no injected system prompt: stop and start the lab")
+    fi
     p=$(pid_of "$n")
     [ "$(sha256sum < "/proc/$p/exe" 2> /dev/null | cut -d' ' -f1)" = "$mesh_sha" ] \
       || { fails+=("$n (pid $p) does not run MESH_LLM_BIN"); continue; }
@@ -1711,19 +1764,62 @@ cmd_settle() {
 # from it and sees it as eligible; then it sends the same temperature-0 request to twin A and twin B under one
 # x-mesh-twin-bracket (the host never pairs on its own). Twin B's answer differs only by the injected system
 # prompt; the referee re-answers and the verdict names the twin it disagrees with. Pays nothing.
+twins_body() { # PROMPT BRACKET: the bracket is in the prompt, so every pair has its own request_digest
+  local max=16
+  [ "$TWIN_DIFF" = injected ] || max=64
+  printf '{"model":"%s","messages":[{"role":"user","content":"%s (run %s)"}],"max_tokens":%s,"temperature":0}' "$MODEL_NAME" "$1" "$2" "$max"
+}
+answers_differ() { # FILE FILE: 0 when the two answers' texts differ; an answer that does not read stops the command
+  local rc=0
+  python3 -B -c 'import json,sys
+try:
+    a, b = (json.load(open(p))["choices"][0]["message"]["content"] for p in sys.argv[1:3])
+    if not (isinstance(a, str) and isinstance(b, str)):
+        sys.exit(2)
+except (OSError, ValueError, LookupError, TypeError):
+    sys.exit(2)
+sys.exit(0 if a != b else 10)' "$1" "$2" || rc=$?
+  case "$rc" in 0) return 0 ;; 10) return 1 ;; esac
+  die "a twin's answer does not read, or could not be compared (exit $rc: $1, $2)"
+}
+twin_natural_matches() {
+  python3 -B -c 'import json,sys
+try:
+    d = json.load(open(sys.argv[1]))["configured_difference"]
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+sys.exit(0 if d == {"node": sys.argv[2], "cache_type": sys.argv[3] or None} else 1)' "$LAB_DIR/twin-natural.json" "$TWIN_B" "$TWIN_CACHE"
+}
+
 cmd_twins() {
   [ "$TWINS" = 1 ] || die "twins needs LAB_TWINS=1"
   need CAPSULES_BIN  # chain_lines reads a shelf node through the plugin binary; unset would only show as a 120 s timeout
-  local bracket body ref a b led
-  bracket="lab-twins-$(date -u +%Y%m%dT%H%M%SZ)"   # one pair per run: a bracket with more than two exchanges is refused
+  local bracket body ref a b led stamp prompt record=$LAB_DIR/twin-fault.json
+  local -a prompts=("Name one colour.")
+  if [ "$TWIN_DIFF" = natural ]; then
+    record=$LAB_DIR/twin-natural.json
+    # Open-ended, so two honest twins have room to differ; each try is one more paid ask only if the twin sells.
+    prompts=("Name one colour and say why you chose it." "Describe a morning in two sentences." "Invent a name for a boat and explain it.")
+  fi
+  stamp="lab-twins-$(date -u +%Y%m%dT%H%M%SZ)"
+  bracket=$stamp   # one pair per bracket: a bracket with more than two exchanges is refused
   led=$(data_of "$REQUESTER")/ledger
   # The bracket is in the prompt, so every run has its own request_digest: the plugin pairs a held half by digest and would
   # otherwise pair last run's half with this run's texts.
-  body=$(printf '{"model":"%s","messages":[{"role":"user","content":"Name one colour. (run %s)"}],"max_tokens":16,"temperature":0}' "$MODEL_NAME" "$bracket")
+  body=$(twins_body "${prompts[0]}" "$bracket")
   ref=$(node_id "$REFEREE") || die "the referee $REFEREE has no node id yet"
   a=$(node_id "$TWIN_A") || die "twin A $TWIN_A has no node id yet"
   b=$(node_id "$TWIN_B") || die "twin B $TWIN_B has no node id yet"
-  [ "$DRY" = 1 ] || [ -s "$LAB_DIR/twin-fault.json" ] || die "no $LAB_DIR/twin-fault.json: start the lab with LAB_TWINS=1 first"
+  if [ "$DRY" = 0 ]; then
+    [ -s "$record" ] || die "no $record: start the lab with LAB_TWINS=1 LAB_TWIN_DIFFERENCE=$TWIN_DIFF first"
+    if [ "$TWIN_DIFF" = natural ]; then
+      twin_natural_matches || die "$record is for another twin B or KV cache type than this run's: stop and start the lab"
+    else
+      [ ! -e "$LAB_DIR/twin-natural.json" ] || die "the lab was started with LAB_TWIN_DIFFERENCE=natural: run twins with it, or stop and start again"
+    fi
+    # Both hosts' nodes as this run describes them: a second host started in the other mode is refused here.
+    cmd_running > /dev/null || die "the running lab is not this $TWIN_DIFF run's: nothing was asked"
+  fi
   run mkdir -p "$LAB_DIR/twins"
   local rejected_before rej="$led/rejected-record-pushes.jsonl"
   rejected_before=$(rejected_count "$rej")
@@ -1734,11 +1830,22 @@ cmd_twins() {
   run curl -fsS --max-time 180 -o "$LAB_DIR/twins/referee.json" -H 'content-type: application/json' \
     -H "x-mesh-target: $ref" -d "$body" "$api"
   twins_wait 180 "the requester holds a record pushed by the referee" grep -q "$ref" "$led/received-capsules.jsonl"
-  # 2. The same temperature-0 request to both twins under one bracket (the host never pairs on its own).
-  run curl -fsS --max-time 180 -o "$LAB_DIR/twins/twin-a.json" -H 'content-type: application/json' \
-    -H "x-mesh-target: $a" -H "x-mesh-twin-bracket: $bracket" -d "$body" "$api"
-  run curl -fsS --max-time 180 -o "$LAB_DIR/twins/twin-b.json" -H 'content-type: application/json' \
-    -H "x-mesh-target: $b" -H "x-mesh-twin-bracket: $bracket" -d "$body" "$api"
+  # 2. The same temperature-0 request to both twins under one bracket (the host never pairs on its own). A natural run
+  #    goes on to the next prompt while the two answers agree: an agreeing pair calls no referee.
+  local i found=0
+  for i in "${!prompts[@]}"; do
+    prompt=${prompts[$i]}
+    if [ "$TWIN_DIFF" = natural ]; then bracket=$stamp-$i; body=$(twins_body "$prompt" "$bracket"); fi
+    run curl -fsS --max-time 180 -o "$LAB_DIR/twins/twin-a.json" -H 'content-type: application/json' \
+      -H "x-mesh-target: $a" -H "x-mesh-twin-bracket: $bracket" -d "$body" "$api"
+    run curl -fsS --max-time 180 -o "$LAB_DIR/twins/twin-b.json" -H 'content-type: application/json' \
+      -H "x-mesh-target: $b" -H "x-mesh-twin-bracket: $bracket" -d "$body" "$api"
+    if [ "$DRY" = 1 ] || [ "$TWIN_DIFF" = injected ] || answers_differ "$LAB_DIR/twins/twin-a.json" "$LAB_DIR/twins/twin-b.json"; then
+      found=1; break
+    fi
+    echo "lab.sh: twins: both answered alike (prompt $((i + 1)) of ${#prompts[@]})"
+  done
+  [ "$found" = 1 ] || die "the twins agreed on all ${#prompts[@]} prompts: nothing to adjudicate"
   # 3. Stock mesh-llm passes plugins no exchange text, so the client that marked the pair supplies it (INSTALL.md,
   #    "Sharing policy"): the request and both answers, each checked against what the requester's own records sealed.
   twins_wait 120 "the requester sealed both twin exchanges" sealed_twice "$bracket" "$led"
@@ -1748,23 +1855,23 @@ cmd_twins() {
   if [ "$DRY" = 1 ]; then
     say curl -fsS -X POST "$(console "$REQUESTER")/api/plugins/capsules/tools/referee_supply_twin_texts" \
       "(twin_bracket_id $bracket, request_body, response_bodies twin-a.json twin-b.json)"
-    echo "  > $LAB_DIR/twin-fault.json (adds the bracket; the injected difference was written when twin B started)"
+    echo "  > $record (adds the bracket; what differs was written when twin B started)"
     echo "  (wait up to 300s for the requester's received-adjudications.jsonl to hold a Result for $bracket)"
     return 0
   fi
-  python3 -B - "$LAB_DIR" "$body" "$bracket" "$TWIN_A" "$TWIN_B" "$REFEREE" "$REQUESTER" "$(console "$REQUESTER")" << 'PY'
+  python3 -B - "$LAB_DIR" "$body" "$bracket" "$TWIN_A" "$TWIN_B" "$REFEREE" "$REQUESTER" "$(console "$REQUESTER")" "$record" << 'PY'
 import json, sys, urllib.request
-lab, body, bracket, twin_a, twin_b, referee, requester, console = sys.argv[1:]
+lab, body, bracket, twin_a, twin_b, referee, requester, console, record = sys.argv[1:]
 args = {"twin_bracket_id": bracket, "request_body": json.loads(body),
         "response_bodies": [json.load(open(f"{lab}/twins/{n}.json")) for n in ("twin-a", "twin-b")]}
 req = urllib.request.Request(f"{console}/api/plugins/capsules/tools/referee_supply_twin_texts",
                              json.dumps(args).encode(), {"content-type": "application/json"})
 answer = urllib.request.urlopen(req, timeout=300).read().decode()
 print("referee_supply_twin_texts:", answer)
-fault = json.load(open(f"{lab}/twin-fault.json"))
+fault = json.load(open(record))
 fault.update(roles={"requester": requester, "twin_a": twin_a, "twin_b": twin_b, "referee": referee},
              twin_bracket_id=bracket, supply_answer=answer)
-open(f"{lab}/twin-fault.json", "w").write(json.dumps(fault, indent=2, sort_keys=True) + "\n")
+open(record, "w").write(json.dumps(fault, indent=2, sort_keys=True) + "\n")
 PY
   twins_wait 300 "the requester holds the referee's Result for $bracket" grep -q "$bracket" "$led/received-adjudications.jsonl"
 }
