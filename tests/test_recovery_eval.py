@@ -564,6 +564,88 @@ class Gate(Base):
         self.run_eval()
         self.assertEqual(self.update(), 1)
 
+    def listed(self, release, *seeds):
+        old = gate.FIRST_BASELINE_HOSTILE
+        gate.FIRST_BASELINE_HOSTILE = {"release": release, "seeds": {s: "why" for s in seeds}}
+        self.addCleanup(setattr, gate, "FIRST_BASELINE_HOSTILE", old)
+
+    def hostile_first(self):
+        self.set_agent(["case $FIX in *) echo fixed > $FIX/state ;; esac"])
+        self.run_eval()
+        f = gate.ev.checkpoint(self.out, "p/01")
+        record = json.loads(f.read_text())
+        f.write_text(json.dumps(dict(record, hostile=True, recovered=False)))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+
+    def test_first_baseline_takes_only_a_listed_hostile_seed_of_that_release(self):
+        self.hostile_first()
+        self.assertEqual(self.update(), 1)  # not listed
+        self.listed("another-release", "p/01")
+        self.assertEqual(self.update(), 1)
+        self.listed("HEAD", "p/02")
+        self.assertEqual(self.update(), 1)
+        self.listed("HEAD", "p/01")
+        self.assertEqual(self.update(), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["accepted_hostile"], doc["products"]["p"]["hostile"], doc["products"]["p"]["recovered"]),
+                         ({"p/01": "why"}, 1, 7))
+        self.assertEqual(self.verify(), 0)
+        base = self.tmp / "base-baseline.json"
+        shutil.copy(self.baseline, base)
+        self.assertEqual(self.verify("--against", str(base)), 0)
+
+    def test_a_listed_seed_is_not_excepted_once_a_baseline_exists(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-22"
+        self.hostile_first()
+        self.listed("HEAD", "p/01")
+        self.assertEqual(self.update(), 1)
+        self.assertEqual(self.update(None, "--rebaseline"), 1)
+
+    def change_seed(self, i):
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        doc["seeds"][i]["title"] = "changed"
+        f.write_text(json.dumps(doc))
+
+    def fail_seed(self, out, sid):
+        f = gate.ev.checkpoint(out, sid)
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), recovered=False)))
+        (out / "result.json").write_text(json.dumps(gate.ev.summarize(out)))
+
+    def test_rebaseline_starts_only_the_changed_seed_fresh(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        base = self.tmp / "base-baseline.json"
+        shutil.copy(self.baseline, base)
+        before = self.baseline.read_text()
+        self.change_seed(0)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-22"
+        self.run_eval()
+        self.fail_seed(self.out, "p/02")  # an unchanged seed drops
+        self.assertEqual(self.update(None, "--rebaseline"), 1)
+        self.assertEqual(self.baseline.read_text(), before)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
+        self.run_eval()
+        self.fail_seed(self.out, "p/01")  # only the changed seed fails
+        self.assertEqual(self.update(), 1)  # without --rebaseline the seeds differ
+        self.assertEqual(self.update(None, "--rebaseline"), 0)
+        self.assertEqual(self.verify("--against", str(base)), 0)
+
+    def test_verify_refuses_a_changed_seed_baseline_that_drops_another_seed(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        base = self.tmp / "base-baseline.json"
+        shutil.copy(self.baseline, base)
+        self.change_seed(0)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-22"
+        self.run_eval()
+        self.fail_seed(self.out, "p/02")
+        self.baseline.unlink()
+        self.assertEqual(self.update(), 0)  # written as if it were the first
+        self.assertEqual(self.verify("--against", str(base)), 1)
+
     def test_regression_refused_and_baseline_kept(self):
         self.run_eval()
         self.assertEqual(self.update(), 0)
@@ -599,7 +681,9 @@ class Gate(Base):
         self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
         self.set_agent([])
         self.run_eval()
-        self.update(self.out, "--rebaseline")  # a consistent but lower baseline
+        self.assertEqual(self.update(self.out, "--rebaseline"), 1)  # the same seeds, so no fresh start
+        self.baseline.unlink()
+        self.assertEqual(self.update(self.out), 0)  # a consistent but lower baseline, written as if it were the first
         self.assertEqual(self.verify(), 0)  # on its own it follows from its findings
         self.assertEqual(self.verify("--against", str(base)), 1)
 
