@@ -222,7 +222,7 @@ class PruneTest(unittest.TestCase):
 
     def test_an_overridden_value_a_command_may_read_stays(self):
         for statement in ('test -x "$(printenv MESH_LLM_BIN)" || true', ". /dev/null", "true",
-                          "export key=MESH_LLM_BIN\nexport CHECK=${!key}", "export CHECK=x > /dev/null"):
+                          "export key=MESH_LLM_BIN\nexport CHECK=${!key}\nexport CHECK=", "export CHECK=x > /dev/null"):
             with self.subTest(statement=statement):
                 self.env.write_text(f"export MESH_LLM_BIN={self.A}/mesh-llm\n{statement}\nexport MESH_LLM_BIN={self.C}/mesh-llm\n")
                 r = self.prune()
