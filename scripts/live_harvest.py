@@ -20,7 +20,9 @@ origin/main, so the clone is left as it is). In order:
      privacy checks run again over exactly what is committed
   5. ecosystem_gate.py update moves baseline/live.json only if the run passes it, and only if the run paid its exchange;
      a regression, or a refused payment, commits the findings and leaves the baseline untouched
-  6. commit (signed off), push, open the pull request. The pull request is data only (.github/harvest_allowlist.py checks
+  6. commit (signed off), push, open the pull request. Until nodes/ stops listing lab-2's unranged `checkpoints` (loop#689),
+     its body also says how large that answer was, from step 12's proof, and whether the signed policy still lists it.
+     The pull request is data only (.github/harvest_allowlist.py checks
      it in CI) and a human merges it. --auto-merge arms GitHub's auto-merge (it waits for the required checks, it is not
      a bypass) and is refused unless the diff passes that allowlist and the baseline moved cleanly. It stays off until
      Steven has said yes (loop#309).
@@ -32,6 +34,8 @@ prints one line "live_harvest: <reason>". Needs git, gh, python3, and gcloud unl
 """
 import argparse
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -45,6 +49,61 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"\d{4}-\d\d-\d\d-live-[1-9][0-9]*")
 GOOSE_RE = re.compile(r"\d{4}-\d\d-\d\d-live")  # findings/goose/<name>: the Goose run the same live_daily.sh run made (loop#363)
+# lab-2's unranged `checkpoints` answer nears the plugin's cap (loop#689): its pull request #698 takes the subject out of
+# nodes/ and merges once the node's signed policy has dropped it. Every harvest says where that stands until then.
+CAP_NODE = "stevenmih-2"
+CAP_NODE_ID = "91abddbcdf24bfa5920edb467fa125a4506f8a7bad204880b68f92675f62e2d9"
+CAP_BYTES, CAP_WARN = 1024 * 1024, 1_030_000
+
+
+def answer_bytes(node):
+    """The size of the node's verified unranged `checkpoints` answer in step 12's proof, or None. The plugin caps the
+    answer alone, not the reply that carries it (request_digest, verification, held)."""
+    for attempt in sorted((node / "attempts").glob("*")):
+        try:
+            request = json.loads((attempt / "checkpoints.request.json").read_text())
+            state = (attempt / "checkpoints.verification").read_text().split()
+            if "checkpoints" in request["subject"] and state[0] == "verified" and "listed_key=match" in state:
+                answer = json.loads((attempt / "checkpoints.response.json").read_bytes())["answer"]
+                return len(json.dumps(answer, separators=(",", ":"), ensure_ascii=False).encode())
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+    return None
+
+
+def signed_answers(node, entry):
+    """What the node's signed policy answers a stranger, from the commitment join returned in step 12's proof; None
+    unless it verifies under the listed key for the listed node (step 12 keeps the pair before it checks it)."""
+    try:
+        loader = importlib.machinery.SourceFileLoader("step12_join", str(ROOT / "steps" / "12-join"))
+        step12 = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(step12)
+        doc = json.loads((node / "commitment.json").read_text())
+        policy = (node / "disclosure-policy.json").read_bytes()
+        errs, notes = step12.check_commitment_.verify(doc, lambda uri: policy)
+        if errs or notes or doc.get("key_id") != entry["key_id"] or doc.get("node_id") != entry["node_id"]:
+            return None
+        terms = step12.signed_terms(doc, policy)
+        return terms and terms["stranger_safe"]
+    except Exception:  # a report line never costs the harvest
+        return None
+
+
+def cap_line(full, entry):
+    """The pull request's line on lab-2's `checkpoints` answer, or "" once nodes/ no longer lists it (#698 merged)."""
+    if "checkpoints" not in entry.get("disclosure", {}).get("stranger_safe", []):
+        return ""
+    node = full / "12-join" / CAP_NODE
+    size, answers = answer_bytes(node), signed_answers(node, entry)
+    line = f"- {CAP_NODE} `checkpoints` answer (loop#689): "
+    line += "size not measured" if size is None else f"{size} of {CAP_BYTES} bytes"
+    if size is not None and size >= CAP_WARN:
+        line += f"; **over {CAP_WARN}: the node is about to drop it, #698 merges when its policy does**"
+    if answers is None:
+        line += "; signed policy not measured"
+    elif "checkpoints" not in answers:
+        line += "; **its signed policy no longer lists `checkpoints`: merge #698**"
+    return line + ".\n"
 
 
 class Refuse(Exception):
@@ -381,11 +440,16 @@ def harvest(args, work, wt):
     run("git", "push", "-q", "origin", branch, cwd=wt)
     args.local_branch = None  # pushed: the branch is the PR's
     steps = ", ".join(f"{k} {v}" for k, v in sorted(record.get("steps", {}).items()))
+    try:
+        cap = cap_line(full, json.loads((wt / "nodes" / f"{CAP_NODE_ID}.json").read_text()))
+    except (OSError, ValueError, TypeError, AttributeError):
+        cap = ""  # no such entry: nothing to say
     body = work / "body.md"
     body.write_text(
         f"Data-only harvest of live run `{name}` (loop#309).\n\n"
         f"- Steps: {steps}\n- Gate: {verdict}\n- Proof bytes: [{name}.tgz]({url}) (sha256 `{digest}`); "
         f"`findings/{name}/proof-archive.json` pins it, and `steps/finding.py check` accepts the digest-only layout.\n"
+        + cap
         + (f"- Goose run (loop#363): NOT harvested: {goose_skipped}. The Mesh findings are unaffected.\n" if goose_skipped else "")
         + (f"- Goose run (loop#363): `findings/goose/{gname}`, step 06 {record['goose'].get('step_06')}; its proof bytes are the release asset "
            f"[{gname}.tgz]({goose_url}) (sha256 `{goose_digest}`), and no baseline moves for it.\n" if gname else "")
