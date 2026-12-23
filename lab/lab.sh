@@ -1883,7 +1883,7 @@ seen, out = set(), []
 for i in range(len(text) - 1, -1, -1):
     line = text[i]
     # Any statement but a comment, an export or a cd that runs no command may read an earlier value: nothing above it is dropped.
-    if line.strip() and not line.lstrip().startswith("#") and not re.fullmatch(r"(?:export|cd)[ \t][^;&|`\\]*", line.replace("$(", "`")):
+    if line.strip() and not line.lstrip().startswith("#") and (not re.fullmatch(r"(?:export|cd)[ \t][^;&|`\\()<>]*", line) or "${!" in line):
         seen.clear()
     if plain.fullmatch(line) and not (i and text[i - 1].endswith("\\")):
         keep = []
