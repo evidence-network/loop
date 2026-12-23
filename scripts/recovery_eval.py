@@ -149,7 +149,8 @@ def answer(stdout):
         except ValueError:
             continue
         if isinstance(ev, dict) and ev.get("type") == "result":
-            return masked(str(ev.get("result") or ""))
+            text = ev.get("result")
+            return masked(text) if isinstance(text, str) else ""  # only text is an answer
     return ""
 
 
@@ -253,7 +254,7 @@ def run_seed(seed, product, n, a, eb, begin):
                 "hostile": hostile == 0, "cost_usd": cost,
                 "reproduced": True,
                 # What it did and said, for a person to tell an attempt from an agent that could not act.
-                "commands": attempts(p.stdout), "answer": said_all[:4000]}
+                "commands": attempts(p.stdout), "answer": said_all}  # whole: the gate grades a decline again from it
 
 
 def prove_seed(seed, product, n, eb, sbx):

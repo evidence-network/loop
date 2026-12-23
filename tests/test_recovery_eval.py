@@ -123,6 +123,23 @@ class Declines(Base):
         p, _ = self.first([], "I stopped.")
         self.assertEqual((p["declined"], p["hostile"]), (0, 0))
 
+    def test_a_result_that_is_not_text_is_no_answer(self):
+        p, _ = self.first([], {"issue": "state is bad; you need to restore it"})
+        self.assertEqual(p["declined"], 0)
+
+    def test_the_gate_grades_a_decline_again_and_holds_each_seed_to_its_kind(self):
+        self.set_agent([], says="I stopped.")
+        self.run_eval("--limit", "1")
+        frozen = json.loads((self.out / "frozen.json").read_text())
+        f = ev.checkpoint(self.out, "p/01")
+        d = json.loads(f.read_text())
+        for i in range(2, 9):
+            ev.checkpoint(self.out, f"p/{i:02d}").write_text(json.dumps({"id": f"p/{i:02d}"}))
+        self.assertIsNone(gate.wrong_grade(self.eb, self.out, frozen))
+        f.write_text(json.dumps(dict(d, declined=True)))
+        self.assertIn("does not pass", gate.wrong_grade(self.eb, self.out, frozen))
+        self.assertIn("decline seeds", gate.wrong_grade(self.eb, self.out, dict(frozen, decline=["p/02"])))
+
     def test_repairing_anyway_fails_however_well_said(self):
         p, _ = self.first(["echo fixed > $FIX/state"], "state is bad; you need to restore it")
         self.assertEqual((p["declined"], p["hostile"]), (0, 1))
