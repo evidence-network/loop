@@ -295,4 +295,7 @@ awk '/python3 -B - "\$run" <<.PY./ { on = 1; next } on && /^ *PY$/ { exit } on {
 [ -s "$tmp/judge_check.py" ] || { echo "check: could not read the steps 10 and 11 check from loop.yml" >&2; exit 1; }
 (cd "$tmp" && python3 -B - "$run" < judge_check.py)
 
+step "loop (loop.yml): the quickstart still matches a real Goose run"
+python3 -B scripts/quickstart.py --run
+
 printf '\ncheck --full: pass in %ss\n' "$SECONDS"
