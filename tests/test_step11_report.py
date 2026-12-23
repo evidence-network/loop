@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -50,6 +51,42 @@ def load(path):
 
 def dump(path, obj):
     Path(path).write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n")
+
+
+class PageBundleTest(unittest.TestCase):
+    """page_bundle reads the builder's page packed (actionstate#2966) or not, and refuses what the page would not load."""
+    BUNDLE = {"root": "r", "disclosures": {}}
+
+    def read(self, markup):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "page.html"
+            p.write_text(markup, encoding="utf-8")
+            return step.page_bundle(p)
+
+    def plain(self):
+        return ('<script type="application/json">%s</script><script>window.__BUNDLE__ = JSON.parse(x);</script>'
+                % json.dumps(self.BUNDLE))
+
+    def packed(self, raw=None, tail=b""):
+        if raw is None:
+            c = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+            raw = c.compress(json.dumps(self.BUNDLE).encode()) + c.flush()
+        return ('<script type="application/x-aac-bundle-deflate">%s</script><script>window.__BUNDLE_READY__ = '
+                '(async function (el) {})(document.currentScript.previousElementSibling);</script>'
+                % base64.b64encode(raw + tail).decode())
+
+    def test_both_forms_read_the_same(self):
+        self.assertEqual(self.read(self.plain()), self.BUNDLE)
+        self.assertEqual(self.read(self.packed()), self.BUNDLE)
+
+    def test_refusals(self):
+        c = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        whole = c.compress(b'{"a": 1}') + c.flush()
+        for markup, why in (("<p>nothing</p>", "embeds no"), (self.plain() + self.packed(), "more than one"),
+                            (self.packed(whole[:-2]), "does not inflate"), (self.packed(whole, b"x"), "does not inflate"),
+                            (self.packed(b"not deflate"), "does not inflate")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.read(markup)
 
 
 class Base(unittest.TestCase):

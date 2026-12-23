@@ -60,6 +60,7 @@ The design is steps/11-report.md. Exit 0 once the finding is written.
 """
 import argparse
 import base64
+import binascii
 import contextlib
 import fnmatch
 import hashlib
@@ -73,6 +74,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -119,6 +121,11 @@ PAID_WORD = re.compile(r"(?<![A-Za-z0-9+/=])(?:enterprise|premium|upgrade|subscr
 # JSON.parse(document.currentScript.previousElementSibling.textContent)`), as capsule-cli rc30's builder writes it.
 BUNDLE_SCRIPT = re.compile(r'<script type="application/json">((?:(?!</script>).)*)</script>\s*(?:<!--.*?-->\s*)?'
                            r"<script>\s*window\.__BUNDLE__ = JSON\.parse\(", re.S)
+# A page the builder packed (actionstate#2966) holds the same JSON as base64 of one raw-deflate stream, which the next
+# script inflates. The builder packs a bundle up to MAX_PACKED bytes and writes a larger one unpacked.
+PACKED_SCRIPT = re.compile(r'<script type="application/x-aac-bundle-deflate">([A-Za-z0-9+/=\s]*)</script>\s*(?:<!--.*?-->\s*)?'
+                           r"<script>\s*window\.__BUNDLE_READY__ = \(async function", re.S)
+MAX_PACKED = 64 << 20
 SCRIPT = re.compile(r"<script[^>]*>.*?</script>", re.S)
 
 
@@ -442,10 +449,26 @@ class Reporter:
 # --- The checks, on the page's bytes ------------------------------------------------------
 def page_bundle(page):
     """The Evidence Bundle the page embeds."""
-    m = BUNDLE_SCRIPT.search(Path(page).read_text(encoding="utf-8"))
-    if not m:
+    markup = Path(page).read_text(encoding="utf-8")
+    found = [*BUNDLE_SCRIPT.finditer(markup), *PACKED_SCRIPT.finditer(markup)]
+    if not found:
         raise ValueError("the page embeds no Evidence Bundle")
-    return json.loads(m.group(1))
+    if len(found) > 1:
+        raise ValueError("the page embeds more than one Evidence Bundle")
+    m = found[0]
+    return json.loads(inflate(m.group(1)) if m.re is PACKED_SCRIPT else m.group(1))
+
+
+def inflate(text):
+    """A packed block's JSON, refused as the viewer refuses it: bad base64, a cut or oversized stream, bytes after it."""
+    stream = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        out = stream.decompress(base64.b64decode(text.strip(), validate=True), MAX_PACKED + 1)
+    except (binascii.Error, zlib.error) as e:
+        raise ValueError(f"the page's packed Evidence Bundle does not inflate: {e}") from None
+    if len(out) > MAX_PACKED or not stream.eof or stream.unused_data:
+        raise ValueError("the page's packed Evidence Bundle does not inflate: cut, oversized or with bytes after it")
+    return out.decode("utf-8")
 
 
 def page_statement(page):
