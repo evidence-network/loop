@@ -87,7 +87,9 @@
 #   twins     (LAB_TWINS=1) one real step 09 Result: the requester asks the referee once (so it holds a
 #             half from it), then sends the same temperature-0 request to twin A and twin B under one
 #             x-mesh-twin-bracket; twin B's config injects a different answer (see LAB_TWINS); waits for
-#             the Result on the requester. Writes $LAB_DIR/twin-fault.json. Pays nothing
+#             the Result on the requester. Writes $LAB_DIR/twin-fault.json. With LAB_TWIN_DIFFERENCE=natural
+#             nothing is injected: up to three prompts until the twins differ, recorded in twin-natural.json
+#             (LAB-BRINGUP.md). A request to a selling node pays as any request does
 #   dispute   steps/09-dispute on population/live (with LAB_TWINS, on the four-node population `entries` wrote under
 #             $LAB_DIR/population-twins/: lab-4 is not a committed live node), into the same findings/<date>-live/. Read-only
 #   ask       steps/07-ask on population/live, into the same findings/<date>-live/, asking from the reporter
@@ -917,15 +919,16 @@ record_twin_b() { # NODE
   write_twin_fault "$1"
 }
 
-# A natural run's serving nodes hold no system prompt, and only twin B the KV cache type asked for: read from each
+# A natural run's serving nodes hold the model ref, no system prompt, and only twin B the KV cache type asked for: read from each
 # node's config.toml, so an environment changed after `start` is caught.
 natural_config_ok() { # NODE
   local config want=0 n
   config=$(home_of "$1")/config.toml
   [ -f "$config" ] || return 1
-  ! grep -q '^system_prompt' "$config" || return 1
+  ! grep -q 'system_prompt' "$config" || return 1
+  grep -qxF "model = \"$MODEL_REF\"" "$config" || return 1
   [ "$1" != "$TWIN_B" ] || [ -z "$TWIN_CACHE" ] || want=2
-  n=$(grep -c '^cache_type_[kv] = ' "$config" || true)
+  n=$(grep -c 'cache_type_[kv]' "$config" || true)
   [ "$n" = "$want" ] || return 1
   [ "$want" = 0 ] || [ "$(grep -c "^cache_type_[kv] = \"$TWIN_CACHE\"\$" "$config")" = 2 ]
 }
@@ -1155,9 +1158,8 @@ cmd_start() {
   [ -n "$MODEL_REF" ] || need LAB_MODEL
   # With an HF ref every serving node loads it the same way, from its own config.toml [[models]]; the CLI names no model.
   compute_model_args
-  # Before any node starts, so a refusal leaves no half-started lab; the injected fault's label is the driver's record of twin B.
+  # Before any node starts, so a refusal leaves no half-started lab.
   for n in ${REMOTE[@]+"${REMOTE[@]}"}; do guard_moved "$n"; done
-  if [ "$TWINS" = 1 ] && is_remote "$TWIN_B" && [ "$DRY" = 0 ]; then record_twin_b "$TWIN_B"; fi
   [ "$DRY" = 1 ] || [ -f "$LAB_DIR/build.json" ] || die "run lab/lab.sh check first"
   run mkdir -p "$LAB_DIR/run" "$LAB_DIR/logs"
   run chmod 700 "$LAB_DIR/run"
@@ -1183,6 +1185,8 @@ cmd_start() {
   for n in "${NODES[@]:1}"; do
     if is_remote "$n"; then
       rcmd node-start "$n" || die "$n did not start on $REMOTE_SSH"
+      # The driver's record of a remote twin B, only once it started: a refused start leaves the running lab's record alone.
+      if [ "$TWINS" = 1 ] && [ "$n" = "$TWIN_B" ] && [ "$DRY" = 0 ]; then record_twin_b "$n"; fi
     else
       start_joined "$n"
     fi
@@ -1767,6 +1771,8 @@ answers_differ() { # FILE FILE: 0 when the two answers' texts differ; an answer 
   python3 -B -c 'import json,sys
 try:
     a, b = (json.load(open(p))["choices"][0]["message"]["content"] for p in sys.argv[1:3])
+    if not (isinstance(a, str) and isinstance(b, str)):
+        sys.exit(2)
 except (OSError, ValueError, LookupError, TypeError):
     sys.exit(2)
 sys.exit(0 if a != b else 1)' "$1" "$2" || rc=$?

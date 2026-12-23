@@ -28,6 +28,14 @@ class Base(unittest.TestCase):
                               env={**os.environ, "LAB": str(LAB), "HOMES": str(self.tmp), **env})
 
 
+class RecordOrderTest(unittest.TestCase):
+    def test_a_remote_twin_b_is_recorded_only_after_it_started(self):
+        text = LAB.read_text()
+        start = text.index('rcmd node-start "$n" || die')
+        self.assertLess(start, text.index('record_twin_b "$n"; fi'))
+        self.assertNotIn('record_twin_b "$TWIN_B"', text)
+
+
 class StartTest(Base):
     def test_the_default_still_injects_the_fault(self):
         r = lab_sh("--dry-run", "start", env=self.env)
@@ -99,6 +107,8 @@ class TwinsTest(Base):
     def test_answers_are_compared_by_their_text(self):
         self.assertEqual(self.answers("blue", "red"), 0)
         self.assertEqual(self.answers("blue", "blue"), 1)
+        self.assertEqual(self.answers(None, None), 2)
+        self.assertEqual(self.answers("blue", None), 2)
         (self.tmp / "b.json").write_text("{}")
         r = self.bash(f'answers_differ "{self.tmp}/a.json" "{self.tmp}/b.json"')
         self.assertEqual(r.returncode, 2)
@@ -113,15 +123,79 @@ class TwinsTest(Base):
     def test_a_config_written_with_the_fault_fails_a_natural_check(self):
         cfg = self.tmp / "lab-4" / "config.toml"
         cfg.parent.mkdir()
-        ok = lambda cache: self.bash("natural_config_ok lab-4", TWIN_B="lab-4", TWIN_CACHE=cache).returncode
+        ok = lambda cache: self.bash("natural_config_ok lab-4", TWIN_B="lab-4", TWIN_CACHE=cache, MODEL_REF="m").returncode
         cfg.write_text('[[models]]\nmodel = "m"\n')
         self.assertEqual(ok(""), 0)
         self.assertNotEqual(ok("q8_0"), 0)
-        cfg.write_text('[[models]]\ncache_type_k = "q8_0"\ncache_type_v = "q8_0"\n')
+        cfg.write_text('[[models]]\nmodel = "m"\ncache_type_k = "q8_0"\ncache_type_v = "q8_0"\n')
         self.assertEqual(ok("q8_0"), 0)
         self.assertNotEqual(ok(""), 0)
-        cfg.write_text('[models.request_defaults]\nsystem_prompt = "x"\n')
+        cfg.write_text('[[models]]\nmodel = "m"\n  system_prompt = "x"\n')
         self.assertNotEqual(ok(""), 0)
+        cfg.write_text('[[models]]\nmodel = "other"\n')
+        self.assertNotEqual(ok(""), 0)
+
+
+class CommandTest(Base):
+    """The whole cmd_twins under `set -euo pipefail`, its requests and the lab's state stubbed."""
+
+    def twins(self, mode, pairs, fail_at=0):
+        lab = self.tmp / "lab"
+        (lab / "run").mkdir(parents=True, exist_ok=True)
+        record = lab / ("twin-natural.json" if mode == "natural" else "twin-fault.json")
+        record.write_text("{}")
+        calls = self.tmp / "calls"
+        calls.unlink(missing_ok=True)
+        answers = self.tmp / "answers"
+        answers.write_text("".join(f"{a}\n{b}\n" for a, b in pairs))
+        script = f'''set -euo pipefail
+die() {{ echo "$*" >&2; exit 2; }}
+eval "$(sed -n "/^twins_body()/,/^}}/p;/^answers_differ()/,/^}}/p;/^cmd_twins()/,/^}}/p" "$LAB")"
+need() {{ :; }}; data_of() {{ echo "$LAB_DIR"; }}; node_id() {{ echo "$1"; }}; rejected_count() {{ echo 0; }}
+api_port() {{ echo 1; }}; console() {{ echo http://127.0.0.1:1; }}; twins_wait() {{ :; }}; cmd_running() {{ :; }}
+twin_natural_matches() {{ :; }}; say() {{ :; }}; run() {{ "$@"; }}
+curl() {{
+  local out= bracket=
+  while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; x-mesh-twin-bracket:*) bracket=$1 ;; esac; shift; done
+  [ -n "$bracket" ] || return 0
+  echo "$bracket" >> "$CALLS"
+  local n; n=$(wc -l < "$CALLS" | tr -d " ")
+  [ "$n" != "$FAIL_AT" ] || return 22
+  printf '{{"choices":[{{"message":{{"content":"%s"}}}}]}}' "$(sed -n "${{n}}p" "$ANSWERS")" > "$out"
+}}
+python3() {{ if [ "$2" = - ]; then cat > /dev/null; echo supplied; else command python3 "$@"; fi; }}
+cmd_twins'''
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+            **os.environ, "LAB": str(LAB), "LAB_DIR": str(lab), "TWINS": "1", "TWIN_DIFF": mode, "DRY": "0",
+            "REQUESTER": "lab-3", "REFEREE": "lab-2", "TWIN_A": "lab-1", "TWIN_B": "lab-4", "MODEL_NAME": "m",
+            "CALLS": str(calls), "ANSWERS": str(answers), "FAIL_AT": str(fail_at)})
+        sent = calls.read_text().splitlines() if calls.exists() else []
+        return r, sent
+
+    def test_a_natural_run_goes_on_until_the_twins_differ(self):
+        r, sent = self.twins("natural", [("a", "a"), ("a", "b"), ("c", "d")])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(sent), 4)
+        self.assertEqual(len(set(sent)), 2)  # each pair under its own bracket
+        self.assertIn("supplied", r.stdout)
+
+    def test_three_agreeing_pairs_supply_nothing(self):
+        r, sent = self.twins("natural", [("a", "a")] * 3)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(len(sent), 6)
+        self.assertNotIn("supplied", r.stdout)
+        self.assertIn("agreed on all 3", r.stderr)
+
+    def test_a_failed_request_stops_the_command(self):
+        r, sent = self.twins("natural", [("a", "a"), ("a", "b")], fail_at=3)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(len(sent), 3)
+        self.assertNotIn("supplied", r.stdout)
+
+    def test_the_injected_run_sends_one_pair(self):
+        r, sent = self.twins("injected", [("a", "a")])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(sent), 2)
 
 
 class LabelTest(unittest.TestCase):
@@ -147,6 +221,11 @@ class LabelTest(unittest.TestCase):
         self.assertIsNone(bracket)
         self.assertNotIn("NO INJECTED FAULT", label)
         self.assertIn("may be fault-injection runs", label)
+
+    def test_a_bracket_that_is_no_string_reads_as_a_bad_record(self):
+        label, bracket = self.natural(twin_bracket_id=["new"])
+        self.assertIsNone(bracket)
+        self.assertIn("does not read", label)
 
     def test_without_a_natural_record_the_injected_one_is_read(self):
         self.assertIn("INJECTED DIFFERENCE", step.fault_of(self.out, {"old"})[0])

@@ -685,6 +685,8 @@ def natural_of(src, brackets):
         diff = doc["configured_difference"]
         node, cache = diff["node"], diff["cache_type"]
         bracket = doc.get("twin_bracket_id")
+        if not (bracket is None or isinstance(bracket, str)):
+            raise TypeError("twin_bracket_id is not a string")
     except (OSError, ValueError, KeyError, TypeError):
         return "twin-natural.json does not read: the Results judged may come from fault-injection runs", None
     if bracket not in brackets:

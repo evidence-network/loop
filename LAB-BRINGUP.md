@@ -940,7 +940,7 @@ own key and its peers'. If a key is missing:
    (recorded as `no_checkpoint_yet`) is not a key problem: the node has not
    cut its first checkpoint yet. Run `exchange` and wait 300 seconds.
 
-## A real step 09 Result: four roles and an injected difference (`LAB_TWINS=1`)
+## A real step 09 Result: four roles and a twin difference (`LAB_TWINS=1`)
 
 Step 09 reads a Result the plugin sealed; it never makes one. The referee needs
 four distinct nodes (the requester and both twins are out of its pool), so with
@@ -984,7 +984,8 @@ Order: `stop` any running lab (nodes read their role at start; `start` refuses
 to keep a node started without it), `LAB_TWINS=1 start`, `exchange`, `join`,
 `LAB_TWINS=1 entries` (writes the four-node population under `$LAB_DIR/population-twins/`; `lab-4` stays out of `population/live` and `nodes/`), `LAB_TWINS=1 twins`
 (asks the referee, sends one `x-mesh-twin-bracket` pair, supplies the pair's
-text with `referee_supply_twin_texts`, waits for the Result), then `LAB_TWINS=1 dispute`.
+text with `referee_supply_twin_texts`, waits for the Result), then `LAB_TWINS=1 dispute`. This is the injected run;
+a natural run may send up to three pairs, as above.
 
 ## Two hosts (evidence-network/loop#423)
 
