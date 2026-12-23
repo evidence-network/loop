@@ -1334,6 +1334,9 @@ cmd_running() {
     if [ "$TWIN_DIFF" = natural ] && serves_model "$n" && ! natural_config_ok "$n"; then
       fails+=("$n's config.toml is not a natural run's (system prompt or KV cache type): stop and start the lab")
     fi
+    if [ "$TWINS" = 1 ] && [ "$TWIN_DIFF" = injected ] && [ "$n" = "$TWIN_B" ] && ! grep -q '^system_prompt' "$(home_of "$n")/config.toml" 2> /dev/null; then
+      fails+=("$n's config.toml holds no injected system prompt: stop and start the lab")
+    fi
     p=$(pid_of "$n")
     [ "$(sha256sum < "/proc/$p/exe" 2> /dev/null | cut -d' ' -f1)" = "$mesh_sha" ] \
       || { fails+=("$n (pid $p) does not run MESH_LLM_BIN"); continue; }
@@ -1775,9 +1778,9 @@ try:
         sys.exit(2)
 except (OSError, ValueError, LookupError, TypeError):
     sys.exit(2)
-sys.exit(0 if a != b else 1)' "$1" "$2" || rc=$?
-  [ "$rc" != 2 ] || die "a twin's answer does not read ($1, $2)"
-  return "$rc"
+sys.exit(0 if a != b else 10)' "$1" "$2" || rc=$?
+  case "$rc" in 0) return 0 ;; 10) return 1 ;; esac
+  die "a twin's answer does not read, or could not be compared (exit $rc: $1, $2)"
 }
 twin_natural_matches() {
   python3 -B -c 'import json,sys
@@ -1811,10 +1814,11 @@ cmd_twins() {
     [ -s "$record" ] || die "no $record: start the lab with LAB_TWINS=1 LAB_TWIN_DIFFERENCE=$TWIN_DIFF first"
     if [ "$TWIN_DIFF" = natural ]; then
       twin_natural_matches || die "$record is for another twin B or KV cache type than this run's: stop and start the lab"
-      cmd_running > /dev/null || die "the running lab is not this natural run's: nothing was asked"
     else
       [ ! -e "$LAB_DIR/twin-natural.json" ] || die "the lab was started with LAB_TWIN_DIFFERENCE=natural: run twins with it, or stop and start again"
     fi
+    # Both hosts' nodes as this run describes them: a second host started in the other mode is refused here.
+    cmd_running > /dev/null || die "the running lab is not this $TWIN_DIFF run's: nothing was asked"
   fi
   run mkdir -p "$LAB_DIR/twins"
   local rejected_before rej="$led/rejected-record-pushes.jsonl"

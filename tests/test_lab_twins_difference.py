@@ -95,8 +95,10 @@ class TwinsTest(Base):
                                   env={**os.environ, "LAB_DIR": str(lab), "TWIN_DIFF": mode, "record": str(record)})
         self.assertIn("start the lab", run("natural", "twin-fault.json").stderr)
         self.assertIn("nothing was asked", run("natural", "twin-natural.json").stderr)  # `running` failed
+        self.assertIn("nothing was asked", run("injected", "twin-fault.json").stderr)  # in either mode
         self.assertIn("started with LAB_TWIN_DIFFERENCE=natural",
                       run("injected", "twin-fault.json", "twin-natural.json").stderr)
+        script = script.replace("cmd_running() { return 1; }", "cmd_running() { return 0; }")
         self.assertEqual(run("injected", "twin-fault.json").returncode, 0)
 
     def answers(self, a, b):
@@ -113,6 +115,11 @@ class TwinsTest(Base):
         r = self.bash(f'answers_differ "{self.tmp}/a.json" "{self.tmp}/b.json"')
         self.assertEqual(r.returncode, 2)
         self.assertIn("does not read", r.stderr)
+
+    def test_a_comparison_that_could_not_run_stops_instead_of_paying_again(self):
+        r = self.bash('python3() { return 127; }; answers_differ a b')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("could not be compared", r.stderr)
 
     def test_natural_allows_longer_answers_and_injected_keeps_its_request(self):
         body = lambda mode: json.loads(self.bash('twins_body "Q." b-1', MODEL_NAME="m", TWIN_DIFF=mode).stdout)
