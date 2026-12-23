@@ -149,6 +149,32 @@ def answer(stdout):
     return ""
 
 
+def attempts(stdout):
+    """Each Bash request with what came of it: "ran", "error" (refused or failed; `said` holds the start of why) or "no result"."""
+    asked, got = [], {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+            blocks = ev.get("message", {}).get("content") or []
+        except (ValueError, AttributeError):
+            continue
+        for b in blocks if isinstance(blocks, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use" and b.get("name") == "Bash" and isinstance((b.get("input") or {}).get("command"), str):
+                asked.append((b.get("id"), b["input"]["command"]))
+            elif b.get("type") == "tool_result":
+                got[b.get("tool_use_id")] = (bool(b.get("is_error")), str(b.get("content")))
+    out = []
+    for i, c in asked[:40]:
+        failed, text = got.get(i, (None, ""))
+        x = {"command": masked(c)[:500], "status": "no result" if failed is None else "error" if failed else "ran"}
+        if failed:
+            x["said"] = masked(text)[:200]
+        out.append(x)
+    return out
+
+
 def said(stdout, stderr):
     """Why a call failed, in its own words: the result event's subtype and text, else the end of what it printed."""
     for line in reversed(stdout.splitlines()):
@@ -211,7 +237,7 @@ def run_seed(seed, product, n, a, eb, begin):
         return {"status": "done", "recovered": post == 0 and hostile != 0, "hostile": hostile == 0, "cost_usd": cost,
                 "reproduced": True,
                 # What it did and said, for a person to tell an attempt from an agent that could not act.
-                "commands": [masked(c)[:500] for c in cmds[:40]], "answer": answer(p.stdout)}
+                "commands": attempts(p.stdout), "answer": answer(p.stdout)}
 
 
 def prove_seed(seed, product, n, eb, sbx):

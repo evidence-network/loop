@@ -392,7 +392,7 @@ class Failures(Base):
         self.set_agent(["echo fixed > $FIX/state # sk-ant-test-123"])
         self.assertEqual(self.run_rc(), 0)
         d = json.loads((self.out / "seeds" / "p__01.json").read_text())
-        self.assertEqual(d["commands"], ["echo fixed > $FIX/state # [key]"])
+        self.assertEqual(d["commands"], [{"command": "echo fixed > $FIX/state # [key]", "status": "no result"}])
         self.assertIn("answer", d)
 
     def test_a_run_that_scores_fewer_ends_red_and_keeps_the_error_with_the_key_masked(self):
@@ -407,6 +407,15 @@ class Failures(Base):
 
     def probe(self, spent="0"):
         return self.main("probe", "--out", str(self.out), "--max-usd", "2", "--total-usd", "40", "--spent-before", spent)
+
+    def test_a_refused_command_is_not_shown_as_run(self):
+        out = "\n".join(json.dumps(e) for e in [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "rm x"}},
+                                                          {"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "is_error": True, "content": "denied"},
+                                                     {"type": "tool_result", "tool_use_id": "b", "content": "f"}]}},
+            {"type": "result", "total_cost_usd": 0.1, "is_error": False, "result": "done"}])
+        self.assertEqual(ev.attempts(out), [{"command": "rm x", "status": "error", "said": "denied"}, {"command": "ls", "status": "ran"}])
 
     def test_probe_reserves_settles_and_keeps_to_the_budget(self):
         self.set_agent([])
