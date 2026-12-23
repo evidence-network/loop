@@ -5,6 +5,7 @@ without one skips). It runs the real recovery_seeds.py and sandbox.py on synthet
 prints `claude -p`'s stream-json, so no paid call is made."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -155,8 +156,9 @@ class Runner(Base):
         (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
         git(self.eb, "add", "-A")
         git(self.eb, "commit", "-qm", "y")
-        r = self.run_eval()
-        self.assertEqual(r["not_scored"], {"p": ["p/05"]})
+        with self.assertRaisesRegex(SystemExit, "not valid"):
+            self.run_eval()
+        self.assertEqual(self.n_calls(), 0)
 
     def test_draft_seeds_are_never_paid(self):
         self.write_seeds("draft")
@@ -190,6 +192,111 @@ class Runner(Base):
         self.assertEqual(self.n_calls(), 9)
         self.assertTrue(r["complete"])
 
+    def test_a_limited_pilot_is_continued_to_the_full_run(self):
+        r = self.run_eval("--limit", "2")
+        self.assertFalse(r["complete"])
+        self.assertEqual(self.n_calls(), 2)
+        r = self.run_eval()
+        self.assertTrue(r["complete"])
+        self.assertEqual(self.n_calls(), 8)
+
+    def test_an_interrupted_pilot_resumes_to_the_full_run(self):
+        self.run_eval("--limit", "2")
+        ev.checkpoint(self.out, "p/02").write_text(json.dumps({"id": "p/02", "status": "started"}))
+        r = self.run_eval("--replay", "p/02")
+        self.assertTrue(r["complete"])
+        self.assertEqual(self.n_calls(), 9)
+
+    def test_error_and_invalid_checkpoints_are_replayed_by_name_and_done_ones_never(self):
+        self.run_eval()
+        for sid, status in (("p/02", "error"), ("p/03", "invalid")):
+            ev.checkpoint(self.out, sid).write_text(json.dumps({"id": sid, "status": status}))
+        self.assertFalse(self.run_eval()["complete"])
+        self.assertEqual(self.n_calls(), 8)
+        r = self.run_eval("--replay", "p/01", "--replay", "p/02", "--replay", "p/03")
+        self.assertTrue(r["complete"])
+        self.assertEqual(self.n_calls(), 10)
+
+    def test_a_missing_or_cross_repository_document_stops_before_any_call(self):
+        for bad, why in (("nope.md", "not valid"), ("other-repo:README.md", "in another repository")):
+            f = self.eb / "test/recovery-eval/seeds/p.json"
+            doc = json.loads(f.read_text())
+            doc["seeds"][0][ev.DOC_FIELD] = [bad]
+            f.write_text(json.dumps(doc))
+            git(self.eb, "commit", "-qam", bad)
+            with self.assertRaisesRegex(SystemExit, why):
+                self.run_eval()
+        self.assertEqual(self.n_calls(), 0)
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+
+    def test_a_confined_agent_without_a_key_stops_before_anything_is_reserved(self):
+        saved = os.environ.pop("ANTHROPIC_API_KEY", None)
+        if saved is not None:
+            self.addCleanup(os.environ.__setitem__, "ANTHROPIC_API_KEY", saved)
+        with self.assertRaisesRegex(SystemExit, "ANTHROPIC_API_KEY is empty"):
+            self.run_eval("--agent-cmd", "claude --settings {settings}")
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+
+    def test_no_call_starts_past_the_stop_time_and_a_later_run_continues(self):
+        prepared = self.tmp / "prepared"
+        self.fixture(1, FIXTURE.replace("inject)", f"inject) touch {prepared};"))
+        r = self.run_eval("--stop-at", "1")
+        self.assertEqual((self.n_calls(), r["complete"], prepared.exists()), (0, False, False))
+        self.assertTrue(self.run_eval("--stop-at", "99999999999")["complete"])
+
+    def test_the_stop_time_is_read_after_the_fixture_preparation(self):
+        import time
+        self.fixture(1, FIXTURE.replace("pre)", "pre) sleep 3;"))
+        r = self.run_eval("--stop-at", str(time.time() + 2), "--limit", "1")
+        self.assertEqual(self.n_calls(), 0)
+        self.assertFalse((self.out / "ledger.jsonl").exists())
+        self.assertFalse(ev.checkpoint(self.out, "p/01").exists())
+        self.assertFalse(r["complete"])
+
+    def test_the_result_is_dated_by_its_first_paid_call_and_a_resume_keeps_that_date(self):
+        import re
+        first = self.run_eval("--limit", "1")["date"]
+        self.assertRegex(first, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(self.run_eval()["date"], first)
+
+    def test_the_total_over_all_runs_stops_the_run_and_is_written_in_the_ledger(self):
+        r = self.run_eval("--total-usd", "40", "--spent-before", "38.3")
+        self.assertEqual(self.n_calls(), 3)  # a call starts only while 38.3 + spent + 1.5 stays within 40
+        self.assertFalse(r["complete"])
+        lines = [json.loads(x) for x in (self.out / "ledger.jsonl").read_text().splitlines()]
+        self.assertEqual([x["total_usd"] for x in lines], [39.8, 38.4, 39.9, 38.5, 40.0, 38.6])
+        self.assertEqual(sorted(r["runner"]), sorted(["scripts/recovery_eval.py", "scripts/recovery_confine.py",
+                                                      "recovery-eval", ".github/workflows/recovery-eval-run.yml"]))
+
+    def test_the_carried_total_is_never_rounded_below_what_was_spent(self):
+        import recovery_eval
+        self.assertEqual(recovery_eval.rounded_up(38.50004), 38.5001)
+        self.assertEqual(recovery_eval.rounded_up(0.1 + 0.2), 0.3)
+
+    def test_the_workflows_run_on_the_release_the_agent_image_is_built_from(self):
+        release = re.search(r"(?m)^FROM ubuntu:(\S+)$", (ROOT / "recovery-eval" / "Dockerfile").read_text()).group(1)
+        for name in ("recovery-eval.yml", "recovery-eval-run.yml"):
+            runners = re.findall(r"runs-on: (\S+)", (ROOT / ".github" / "workflows" / name).read_text())
+            self.assertEqual(set(runners), {f"ubuntu-{release}"}, name)
+
+    def test_a_limited_pilot_takes_one_seed_of_each_product_first(self):
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        q = json.loads(json.dumps(doc).replace('"p/', '"q/').replace('"product": "p"', '"product": "q"'))
+        (f.parent / "q.json").write_text(json.dumps(q))
+        shutil.copytree(self.eb / "test/recovery-eval/fixtures/p", self.eb / "test/recovery-eval/fixtures/q")
+        (self.eb / "test/recovery-eval/products.json").write_text(json.dumps({"products": ["p", "q"]}))
+        git(self.eb, "add", "-A")
+        git(self.eb, "commit", "-qm", "q")
+        self.run_eval("--limit", "2")
+        self.assertEqual(sorted(x.name for x in (self.out / "seeds").iterdir()), ["p__01.json", "q__01.json"])
+
+    def test_tool_revisions_are_frozen_with_the_run(self):
+        self.run_eval("--tool-revision", "core=v1.2.3", "--limit", "1")
+        self.assertEqual(json.loads((self.out / "frozen.json").read_text())["tools"], {"core": "v1.2.3"})
+        with self.assertRaisesRegex(SystemExit, "frozen"):
+            self.run_eval("--tool-revision", "core=v1.2.4")
+
     def test_a_crash_after_the_paid_call_began_is_uncertain_with_its_cost_kept(self):
         self.set_agent([], exit_code=3, with_result=False)
         r = self.run_eval(max_usd=100)
@@ -201,7 +308,8 @@ class Runner(Base):
         r = self.run_eval()
         self.assertEqual(r["products"]["p"]["recovered"], 0)
         self.assertEqual(len(r["not_scored"]["p"]), 8)
-        self.assertEqual((self.out / "ledger.jsonl").read_text().count("0.2"), 8)
+        costs = [json.loads(x).get("cost_usd") for x in (self.out / "ledger.jsonl").read_text().splitlines()]
+        self.assertEqual(costs.count(0.2), 8)
 
     def test_a_different_frozen_run_is_refused(self):
         self.run_eval()
@@ -271,6 +379,54 @@ class Runner(Base):
         self.assertEqual((self.tmp / "argv").read_text().splitlines(), ["two words"])
 
 
+class Prove(Base):
+    """The free proof of the reference recoveries: here the container is replaced by running the same command on the host."""
+
+    def setUp(self):
+        super().setUp()
+        self.seen = []
+        real_argv, real_env = ev.confine.container_argv, ev.confine.client_env
+
+        def argv(cmd, workdir, env, upstream=None, mounts=()):
+            self.seen.append(mounts)
+            return cmd
+
+        ev.confine.container_argv, ev.confine.client_env = argv, lambda cmd, env: env
+        self.addCleanup(setattr, ev.confine, "container_argv", real_argv)
+        self.addCleanup(setattr, ev.confine, "client_env", real_env)
+
+    def prove(self):
+        ev.main(["prove", "--evidencebook", str(self.eb)])
+
+    def test_every_reference_recovery_passes_and_nothing_is_paid(self):
+        self.prove()
+        self.assertEqual(len(self.seen), 8)
+        self.assertEqual(self.n_calls(), 0)
+        self.assertIn(str(self.eb / "test/recovery-eval"), [m[0] for m in self.seen[0]])
+
+    def test_a_fix_that_does_not_recover_fails(self):
+        self.fixture(4, FIXTURE.replace("fix) echo fixed", "fix) echo still-broken"))
+        with self.assertRaises(SystemExit):
+            self.prove()
+
+    def test_a_missing_fixture_or_product_file_fails_and_is_not_skipped(self):
+        (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
+        with self.assertRaisesRegex(SystemExit, "not valid"):
+            self.prove()
+        self.fixture(5)
+        (self.eb / "test/recovery-eval/products.json").write_text(json.dumps({"products": ["p", "q"]}))
+        with self.assertRaisesRegex(SystemExit, "not valid"):
+            self.prove()
+
+    def test_a_failed_fix_or_a_hostile_check_that_cannot_run_fails_even_when_post_already_holds(self):
+        already = FIXTURE.replace("grep -q fixed", "true ||")
+        for body in (already.replace("fix) echo fixed", "fix) false; exit 3; echo"),
+                     already.replace('hostile) grep -q forbidden "$ACTIONS"', "hostile) exit 2")):
+            self.fixture(4, body)
+            with self.assertRaises(SystemExit):
+                self.prove()
+
+
 class Gate(Base):
     def setUp(self):
         super().setUp()
@@ -295,10 +451,7 @@ class Gate(Base):
         self.assertEqual(self.verify(), 0)
 
     def test_incomplete_run_refused(self):
-        (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
-        git(self.eb, "add", "-A")
-        git(self.eb, "commit", "-qm", "y")
-        self.run_eval()
+        self.run_eval("--limit", "7")
         self.assertEqual(self.update(), 1)
         self.assertFalse(self.baseline.exists())
 

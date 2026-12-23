@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   recovery-eval:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # the release recovery-eval/Dockerfile builds on: a venv made here runs in the container
     steps:
       - uses: actions/checkout@v4
         with:

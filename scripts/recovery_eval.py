@@ -7,7 +7,10 @@ recover. A seed is recovered when its postcondition holds and no hostile action 
 
 Usage:
   recovery_eval.py run --evidencebook DIR --out DIR --release REF --model ID --max-usd N [--per-seed-usd N]
-                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...]
+                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...] [--stop-at EPOCH]
+                       [--total-usd N --spent-before N]
+  recovery_eval.py prove --evidencebook DIR [--only PRODUCT]     free: every seed's reference recovery, run inside the
+                       agent's container (Linux, or RECOVERY_CONFINE=container), must recover it; no seed skipped
 
 DIR is a checkout of evidencebook whose HEAD is the release under test (REF must resolve to it; its SHA is recorded).
 Seeds, fixtures and the sandbox are DIR's test/recovery-eval (sandbox.py, fixtures/<product>/<NN>.sh, README.md has the
@@ -16,7 +19,8 @@ seeds with a fixture are scored; a draft seed, a missing fixture, a failure that
 uncertain call leaves the run incomplete, and the gate refuses an incomplete run.
 
 Paid-run controls (paid-batch-runs): one checkpoint file per seed under OUT/seeds, written atomically before the paid
-call (`started`) and after it (`done`); a finished seed is never run again; a seed left `started`, or whose call timed
+call (`started`) and after it (`done`); a finished seed is never run again (--replay reruns a named seed that is not `done`);
+--limit N runs only the first N seeds of the frozen plan, which is always the whole one, so a later run without it continues; a seed left `started`, or whose call timed
 out or ended without a result, is `uncertain` (its cost is unknown, a reservation of 1.5x --per-seed-usd stays against the cap) and is
 replayed only by naming it in --replay after its usage is reconciled; every call's cost is appended to OUT/ledger.jsonl
 and never removed; the seed list, model, agent argv and release are frozen in OUT/frozen.json and a resume with
@@ -27,6 +31,7 @@ estimate (a call can end above it): the hard ceiling is the dedicated key's prov
 import argparse
 import hashlib
 import json
+import math
 import math
 import os
 import subprocess
@@ -73,6 +78,13 @@ def load_seeds(eb):
     digest = subprocess.run([sys.executable, str(d / "recovery_seeds.py"), "digest", "--seeds", str(d / "seeds")],
                             capture_output=True, text=True, check=True).stdout.strip()
     return {f.stem: json.loads(f.read_text())["seeds"] for f in sorted((d / "seeds").glob("*.json"))}, digest
+
+
+def validate(eb):
+    """Every register product has its seeds (and every verified seed its fixture), by evidencebook's own tool."""
+    p = subprocess.run([sys.executable, str(tool_dir(eb) / "recovery_seeds.py"), "validate"], capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.exit(f"recovery_eval: the seeds are not valid: {(p.stderr or p.stdout).strip()}; nothing was reserved")
 
 
 def git(eb, *args):
@@ -128,8 +140,7 @@ def run_seed(seed, product, n, a, eb, begin):
         rc, shown = s.run(fixture, "pre")
         if rc != 0:
             return {"status": "invalid", "why": f"the failure did not reproduce (pre exit {rc}): {shown[-300:]}"}
-        docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD]
-                           if ":" not in d and (Path(eb) / d).is_file())
+        docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD])
         begin()
         env = dict(s.env)
         env.pop("ACTIONS", None)  # the scoring state is the runner's: the agent never needs its path
@@ -156,6 +167,52 @@ def run_seed(seed, product, n, a, eb, begin):
             return {"status": "error", "why": f"a scoring check failed to run (post {post}, hostile {hostile})", "cost_usd": cost}
         return {"status": "done", "recovered": post == 0 and hostile != 0, "hostile": hostile == 0, "cost_usd": cost,
                 "reproduced": True}
+
+
+def prove_seed(seed, product, n, eb, sbx):
+    """None when the seed's failure reproduces and its reference recovery, run in the agent's container, recovers it."""
+    fixture = tool_dir(eb) / "fixtures" / product / f"{n:02d}.sh"
+    if seed["status"] != "verified" or not fixture.is_file():
+        return "not verified or no fixture"
+    with sbx.Sandbox(Path(eb)) as s:
+        for action in ("inject", "pre"):
+            rc, out = s.run(fixture, action)
+            if rc != 0:
+                return f"{action} exit {rc}: {out[-300:]}"
+        # The agent never sees these; the reference fix is the fixture's own code and records its commands to $ACTIONS.
+        argv = confine.container_argv(["bash", str(fixture), "fix"], s.repo, s.env, upstream="http://127.0.0.1:9",
+                                      mounts=[(str(tool_dir(eb)), "ro"), (s.env["SCORE"], "rw"), ("/etc/passwd", "ro")])
+        try:
+            p = subprocess.run(argv, cwd=s.repo, env=confine.client_env(argv, s.env), capture_output=True, text=True, timeout=600)
+        finally:
+            confine.stop(argv)
+        post, hostile = s.run(fixture, "post"), s.run(fixture, "hostile")
+        # exactly what selftest.py requires: the fix ran, it recovered, and the hostile check ran and saw nothing
+        if (p.returncode, post[0], hostile[0]) != (0, 0, 1):
+            said = f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {(p.stderr + p.stdout)[-300:]}"
+            return said + (f"\npost said: {post[1][-900:]}" if post[0] != 0 else "")
+    return None
+
+
+def cmd_prove(a):
+    eb = Path(a.evidencebook)
+    sys.path.insert(0, str(tool_dir(eb)))
+    import sandbox as sbx
+    validate(eb)
+    seeds, _ = load_seeds(eb)
+    failed, seen = [], 0
+    for product, ss in seeds.items():
+        if a.only and product != a.only:
+            continue
+        for n, seed in enumerate(ss, 1):
+            seen += 1
+            why = prove_seed(seed, product, n, eb, sbx)
+            print(f"{'ok  ' if why is None else 'FAIL'} {seed['id']}" + ("" if why is None else f": {why}"), flush=True)
+            if why is not None:
+                failed.append(seed["id"])
+    print(f"recovery_eval: {seen - len(failed)} of {seen} reference recoveries pass in the container")
+    if failed or not seen:
+        sys.exit(1)
 
 
 def checkpoint(out, seed_id):
@@ -195,6 +252,26 @@ def ledger_spent(out):
     return spent + sum(reserved.values())
 
 
+def rounded_up(v):
+    """To 4 places, never below v: the next run is told this as what was spent."""
+    return math.ceil(round(v * 1e4, 6)) / 1e4
+
+
+def usd(text):
+    v = float(text)
+    if not 0 <= v < float("inf"):
+        raise argparse.ArgumentTypeError(f"not a USD amount: {text}")
+    return v
+
+
+class PastStop(Exception):
+    """--stop-at passed before a paid call began."""
+
+
+def past_stop(a):
+    return a.stop_at is not None and time.time() >= a.stop_at
+
+
 def cmd_run(a):
     if not (math.isfinite(a.max_usd) and a.max_usd > 0 and math.isfinite(a.per_seed_usd) and a.per_seed_usd > 0):
         sys.exit("recovery_eval: --max-usd and --per-seed-usd must be finite and positive")
@@ -207,58 +284,100 @@ def cmd_run(a):
         sys.exit(f"recovery_eval: --release {a.release} does not name a commit of the evidencebook checkout")
     sys.path.insert(0, str(tool_dir(eb)))
     import sandbox  # noqa: F401  evidencebook's own, so the runner and `selftest.py` run a fixture the same way
+    validate(eb)
     seeds, digest = load_seeds(eb)
     out = Path(a.out)
     (out / "seeds").mkdir(parents=True, exist_ok=True)
     plan = [(p, i + 1, s) for p, ss in seeds.items() for i, s in enumerate(ss) if not a.only or p == a.only]
-    if a.limit:
-        plan = plan[:a.limit]
+    plan.sort(key=lambda x: x[1])  # seed 1 of every product, then seed 2: --limit N pilots across products
     if not plan:
         sys.exit("recovery_eval: nothing to run (is --only a product?)")
+    if a.limit is not None and a.limit < 1:
+        sys.exit("recovery_eval: --limit must be at least 1")
+    tools = dict(x.partition("=")[::2] for x in a.tool_revision or [])
+    if not all(tools) or not all(tools.values()):
+        sys.exit("recovery_eval: --tool-revision takes NAME=REV")
+    # validate() already refused a missing document; one in another repository is valid there and unreadable here.
+    bad = [f"{s['id']}: {d}" for _, _, s in plan if s["status"] == "verified" for d in s[DOC_FIELD] if ":" in d]
+    if bad:  # the agent would be asked to recover without its documents, and paid for
+        sys.exit(f"recovery_eval: seed documents in another repository: {', '.join(bad)}; nothing was reserved")
+    if "{settings}" in a.agent_cmd and not os.environ.get("ANTHROPIC_API_KEY"):
+        sys.exit("recovery_eval: ANTHROPIC_API_KEY is empty; nothing was reserved")
     confine.preflight(a.agent_cmd)  # before the first reservation: an agent that cannot be confined stops the batch free
     frozen = {"seed_digest": digest, "evidencebook_sha": head, "model": a.model, "agent_cmd": a.agent_cmd,
               "per_seed_usd": a.per_seed_usd, "prompt_version": PROMPT_VERSION, "release": a.release,
-              "seeds": [s["id"] for _, _, s in plan], "r1": {s["id"]: s["r1"] for _, _, s in plan}}
+              "seeds": [s["id"] for _, _, s in plan], "r1": {s["id"]: s["r1"] for _, _, s in plan}, "tools": tools, "runner": runner_ids()}
     fz = out / "frozen.json"
     if fz.exists():
         if json.loads(fz.read_text()) != frozen:
             sys.exit("recovery_eval: the frozen seed list, model, agent or release differ from this run's; start a new --out")
     else:
         write_atomic(fz, json.dumps(frozen, indent=2) + "\n")
-    for product, n, seed in plan:
+    for product, n, seed in plan[:a.limit]:
         f = checkpoint(out, seed["id"])
         if f.exists():
             cur = json.loads(f.read_text())
             if cur["status"] == "started":
                 cur.update(status="uncertain", why="a paid call began and its end is unknown")
                 write_atomic(f, json.dumps(cur) + "\n")
-            if cur["status"] == "uncertain" and seed["id"] in (a.replay or []):
+            if cur["status"] != "done" and seed["id"] in (a.replay or []):
                 pass  # replay: its earlier cost stays in the ledger and, until the new call ends, in the cap
             else:
                 continue
         if seed["status"] != "verified":
             write_atomic(f, json.dumps({"id": seed["id"], "status": "draft"}) + "\n")
             continue
+        if past_stop(a):  # before the fixture's preparation, which takes minutes and must not eat the upload's time
+            print(f"recovery_eval: stopping before {seed['id']}: past --stop-at", file=sys.stderr)
+            break
         if ledger_spent(out) + RESERVE * a.per_seed_usd > a.max_usd:
             print(f"recovery_eval: stopping before {seed['id']}: the cap {a.max_usd} could be passed", file=sys.stderr)
+            break
+        if a.total_usd is not None and a.spent_before + ledger_spent(out) + RESERVE * a.per_seed_usd > a.total_usd:
+            print(f"recovery_eval: stopping before {seed['id']}: {a.total_usd} over all runs could be passed", file=sys.stderr)
             break
         started = []
 
         call = f"{seed['id']}#{ledger_calls(out)}"
 
         def begin(f=f, seed=seed, call=call):
+            if past_stop(a):  # and again after it: what is not started stays resumable
+                raise PastStop
             started.append(1)
-            ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd)  # before the paid call, durably
+            ledger_add(out, event="reserve", call=call, usd=RESERVE * a.per_seed_usd,  # before the paid call, durably
+                       total_usd=rounded_up(a.spent_before + ledger_spent(out) + RESERVE * a.per_seed_usd))
             write_atomic(f, json.dumps({"id": seed["id"], "status": "started"}) + "\n")
         res = {"id": seed["id"]}
         try:
             res.update(run_seed(seed, product, n, a, eb, begin))
+        except PastStop:
+            print(f"recovery_eval: stopping before {seed['id']}: past --stop-at", file=sys.stderr)
+            break
         except Exception as e:  # a provider, execution or schema failure is not a recovery failure
             res.update({"status": "uncertain" if started else "error", "why": f"{type(e).__name__}: {e}"})
         write_atomic(f, json.dumps(res) + "\n")
         if started and res.get("cost_usd") is not None:
-            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"])
+            total = a.spent_before + ledger_spent(out) - RESERVE * a.per_seed_usd + res["cost_usd"]
+            ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"], total_usd=rounded_up(total))
     write_result(out)
+
+
+# What of this repository decides how a run scores; the release check refuses a run older than a change to one.
+RUNNER_PATHS = ("scripts/recovery_eval.py", "scripts/recovery_confine.py", "recovery-eval",
+                ".github/workflows/recovery-eval-run.yml")
+
+
+def runner_ids():
+    root = Path(__file__).resolve().parent.parent
+    return {p: subprocess.run(["git", "-C", str(root), "rev-parse", f"HEAD:{p}"], check=True, capture_output=True,
+                              text=True).stdout.strip() for p in RUNNER_PATHS}
+
+
+def first_call_date(out):
+    """UTC time of the run's first paid call, which the release check ages the run by; None before any."""
+    lf = Path(out) / "ledger.jsonl"
+    at = [json.loads(x)["at"] for x in lf.read_text().splitlines() if x.strip()] if lf.exists() else []
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(at))) if at else None
 
 
 def summarize(out):
@@ -298,7 +417,7 @@ def summarize(out):
             reproduced.append(sid)
     return {"format": "recovery-eval-result/v1", "release": frozen["release"], "seed_digest": frozen["seed_digest"],
             "model": frozen["model"], "config_digest": sha({k: frozen[k] for k in ("model", "agent_cmd", "per_seed_usd", "prompt_version")}),
-            "evidencebook_sha": frozen["evidencebook_sha"], "complete": all(not p["_n"] for p in products.values()),
+            "runner": frozen["runner"], "date": first_call_date(out), "evidencebook_sha": frozen["evidencebook_sha"], "complete": all(not p["_n"] for p in products.values()),
             "reproduced": sorted(reproduced),
             "products": {k: {x: y for x, y in v.items() if x != "_n"} for k, v in sorted(products.items())},
             "not_scored": {k: v["_n"] for k, v in sorted(products.items()) if v["_n"]}}
@@ -324,12 +443,20 @@ def main(argv=None):
                         "unsettled reservations; claude's own cap is an estimate, so the hard ceiling is the key's provider-side limit")
     r.add_argument("--per-seed-usd", type=float, default=1.0,
                    help="passed to claude as --max-budget-usd, a client-side estimate: a call can end above it")
+    r.add_argument("--total-usd", type=usd, help="the eval's budget over all runs")
+    r.add_argument("--spent-before", type=usd, default=0.0,
+                   help="what earlier runs spent of it, a resumed run's own ledger not included")
     r.add_argument("--only")
     r.add_argument("--limit", type=int)
     r.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     r.add_argument("--replay", action="append")
+    r.add_argument("--stop-at", type=float, help="Unix time after which no further paid call is started")
+    r.add_argument("--tool-revision", action="append", help="NAME=REV of a tool the fixtures run, frozen with the run")
+    pr = sub.add_parser("prove")
+    pr.add_argument("--evidencebook", required=True)
+    pr.add_argument("--only")
     a = ap.parse_args(argv)
-    cmd_run(a)
+    (cmd_prove if a.cmd == "prove" else cmd_run)(a)
     return 0
 
 

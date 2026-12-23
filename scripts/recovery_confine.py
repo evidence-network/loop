@@ -9,6 +9,7 @@ the claude process itself, outside the Bash sandbox, so it needs no allowance. `
 when the sandbox cannot (bubblewrap or socat missing on Linux) instead of running the agent unconfined, and
 `allowUnsandboxedCommands: false` removes the tool's unsandboxed retry. tests/test_recovery_confinement.py probes all of it free,
 against a local stand-in for the Messages API."""
+import glob
 import http.client
 import json
 import os
@@ -32,6 +33,16 @@ SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/de
 UNIX_SOCKETS = {"allowAllUnixSockets": True} if sys.platform.startswith("linux") else {}
 
 
+# What the fixtures' commands run from besides the pack venv, all beside it. Never the ard fixtures' cache
+# (eb-recovery-eval), which holds the pristine deals and their keys.
+FIXTURE_DIRS = ("eb-recovery-eval-*-venv", "eb-recovery-eval-qs-plugins-*", "eb-recovery-eval-wheels")
+
+
+def _beside_venv(env, pattern):
+    venv = env.get("EB_RECOVERY_VENV")
+    return glob.glob(os.path.join(glob.escape(os.path.dirname(venv)), pattern)) if venv else []
+
+
 def _dirs(env):
     """(read-only, writable) directories the fixtures give the agent through its environment (evidencebook's sandbox.py):
     the repository copy and the fixture state dir ($FIX, $REPO, the actions log and HOME all live in the sandbox's own temp
@@ -39,6 +50,7 @@ def _dirs(env):
     write = [env[k] for k in ("FIX", "REPO", "HOME") if env.get(k)]
     read = [d for d in env.get("PATH", "").split(os.pathsep) if d.startswith("/")]
     read += [env[k] for k in ("EB_RECOVERY_VENV", "UV_CACHE_DIR") if env.get(k)]
+    read += [d for pattern in FIXTURE_DIRS for d in _beside_venv(env, pattern)]
     plugins = os.path.join(env.get("HOME", ""), ".local", "lib", "capsulectl", "plugins")
     if os.path.islink(plugins):
         read.append(os.path.realpath(plugins))
@@ -139,7 +151,7 @@ class ApiProxy:
 _PROXIES = {}
 
 
-def container_argv(argv, workdir, env, upstream=None):
+def container_argv(argv, workdir, env, upstream=None, mounts=()):
     """`argv` run in a container that mounts only `workdir`, the fixture state and HOME read-write and the tools the fixtures run
     from read-only, with no network, no capabilities and a read-only root; the model API is reached through ApiProxy over a socket
     in a directory of its own."""
@@ -160,6 +172,9 @@ def container_argv(argv, workdir, env, upstream=None):
           and not d.startswith(("/usr", "/bin", "/sbin", "/lib", "/etc", "/opt", "/snap"))]
     cenv = {**env, "PATH": env.get("PATH", "") + ":/usr/local/bin:/usr/bin:/bin", "ANTHROPIC_API_KEY": "placeholder-the-proxy-holds-the-key",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{BRIDGE_PORT}"}  # no scrub switch: it needs bubblewrap, and the key here is a placeholder
+    wheels = _beside_venv(env, "eb-recovery-eval-wheels")
+    if wheels:  # no network in the container: what a recovery installs comes from the wheels the runner downloaded
+        cenv.update(UV_OFFLINE="1", UV_NO_INDEX="1", UV_FIND_LINKS=wheels[0], UV_CACHE_DIR="/tmp/uv-cache")
     cmd = ["docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
            "--pids-limit", "512", "--read-only", "--tmpfs", "/tmp:rw,exec", "--user", f"{os.getuid()}:{os.getgid()}", "-w", str(workdir),
            "-v", f"{sockdir}:{sockdir}"]
@@ -167,6 +182,8 @@ def container_argv(argv, workdir, env, upstream=None):
         cmd += ["-v", f"{d}:{d}"]
     for d in ro:
         cmd += ["-v", f"{d}:{d}:ro"]
+    for m in mounts:  # (host path, "ro" or "rw"): only the free proof of the reference recoveries adds any; never an agent's run
+        cmd += ["-v", f"{m[0]}:{m[0]}:{m[1]}"]
     for k, v in cenv.items():
         cmd += ["-e", f"{k}={v}"]
     return cmd + [IMAGE, "sh", "-c", f'socat TCP-LISTEN:{BRIDGE_PORT},bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:{sock} & exec "$@"', "sh", *argv]
