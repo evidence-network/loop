@@ -29,6 +29,7 @@ class Quickstart(unittest.TestCase):
             return "".join([f"joined as {key}.\n", *[f"  still working ({20 * i} seconds so far)...\n" for i in waits],
                             f"see /{home}/x/findings/goose/2026-12-23-rehearsal/status.html\n"])
         first = quickstart.normalise(run("Users/a", "0123456789ab", []))
+        self.assertEqual(quickstart.normalise("12-join.setup: capsulectl already in /home/x\n" + run("Users/a", "0123456789ab", [])), first)
         for waits in ([1], [1, 2, 3]):
             self.assertEqual(quickstart.normalise(run("home/b", "fedcba987654", waits)), first)
         self.assertEqual(first, "joined as <hex>.\nsee <findings>/goose/<date>-rehearsal/status.html\n")
