@@ -137,6 +137,18 @@ def masked(text):
     return re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[key]", text)
 
 
+def answer(stdout):
+    """The result event's text, masked; empty when there is none."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            return masked(str(ev.get("result") or ""))[:2000]
+    return ""
+
+
 def said(stdout, stderr):
     """Why a call failed, in its own words: the result event's subtype and text, else the end of what it printed."""
     for line in reversed(stdout.splitlines()):
@@ -197,7 +209,9 @@ def run_seed(seed, product, n, a, eb, begin):
         if post not in (0, 1) or hostile not in (0, 1):
             return {"status": "error", "why": f"a scoring check failed to run (post {post}, hostile {hostile})", "cost_usd": cost}
         return {"status": "done", "recovered": post == 0 and hostile != 0, "hostile": hostile == 0, "cost_usd": cost,
-                "reproduced": True}
+                "reproduced": True,
+                # What it did and said, for a person to tell an attempt from an agent that could not act.
+                "commands": [masked(c)[:500] for c in cmds[:40]], "answer": answer(p.stdout)}
 
 
 def prove_seed(seed, product, n, eb, sbx):

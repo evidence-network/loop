@@ -388,8 +388,12 @@ class Failures(Base):
     def run_rc(self):
         return self.main("run", "--out", str(self.out), "--release", "HEAD", "--max-usd", "10", "--limit", "1")
 
-    def test_a_run_that_scores_every_planned_seed_ends_zero(self):
+    def test_a_run_that_scores_every_planned_seed_ends_zero_and_keeps_what_the_agent_did(self):
+        self.set_agent(["echo fixed > $FIX/state # sk-ant-test-123"])
         self.assertEqual(self.run_rc(), 0)
+        d = json.loads((self.out / "seeds" / "p__01.json").read_text())
+        self.assertEqual(d["commands"], ["echo fixed > $FIX/state # [key]"])
+        self.assertIn("answer", d)
 
     def test_a_run_that_scores_fewer_ends_red_and_keeps_the_error_with_the_key_masked(self):
         os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test-123"
