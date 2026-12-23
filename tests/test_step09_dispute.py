@@ -293,8 +293,11 @@ class PlantedFailureTest(Tmp):
             r = self.relink(p, "adjudication_received", lambda f: old(f)[:1])
         self.assertEqual(r["result"], "PASS", r["detail"])
         checks = json.loads((self.out / "checks.json").read_text())["alice"][0]["checks"]
-        self.assertIn("cites Result", checks["recorded_received"]["detail"])
-        self.assertIn("record cites the Result and both halves", checks["matches_issued"]["detail"])
+        # Step 08 replays checks.json byte for byte: an old record's passing details stay word for word.
+        self.assertRegex(checks["recorded_received"]["detail"],
+                         r"^record [0-9a-f]{64} cites Result [0-9a-f]{64} under the party's key, with its facts$")
+        self.assertEqual(checks["matches_issued"]["detail"], "the referee holds the same Result bytes and its "
+                         "adjudication_issued record cites the Result and both halves")
         r = self.relink("referee", "adjudication_issued", lambda f: old(f)[1:])  # the halves, not the Result
         self.assertIn(f"does not cite", r["detail"])
         self.assertEqual(r["result"], "FAIL")
@@ -326,6 +329,9 @@ class PlantedFailureTest(Tmp):
         record = {"chain": {"parent_capsule_id": "a"}, "references": [step.ref("b", "acted_on")]}
         self.assertEqual(step.issued_citations(record, ["a", "b"]), [])
         self.assertTrue(step.issued_citations(dict(record, chain={"parent_capsule_id": "c"}), ["a", "b"]))
+        for refs in (["a", "b"], ["b", "b"]):  # the parent cited again, a half cited twice
+            self.assertTrue(step.issued_citations(dict(record, references=[step.ref(h, "acted_on") for h in refs]),
+                                                  ["a", "b"]), refs)
 
     def test_the_requester_missing_a_half_fails(self):
         self.rehearse()

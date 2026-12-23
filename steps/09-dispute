@@ -28,7 +28,7 @@ bob, the requester and the referee: alice and bob each seal their served
 record of one request, answering it differently, and the requester holds both;
 it asks the referee about the pair; the referee seals the Result (the plugin's
 `adjudication` block, `ruling` from dispute.json), holds it, seals its
-`adjudication_issued` record citing the Result and both halves, and delivers
+`adjudication_issued` record naming the Result and citing both halves, and delivers
 it to the requester and to each judged twin, who hold it and seal
 `adjudication_received`. Each
 node's ledger is then a proof directory beside the finding.
@@ -54,8 +54,9 @@ The checks, per Result a party holds (checks.json), on those bytes alone:
   Mesh-LLM/capsules-plugin#525 cites the Result as `adjudication_verdict`);
 - matches_issued: the referee holds a Result with the same canonical bytes,
   and its chain carries an `adjudication_issued` record, under its key,
-  naming that Result and citing both halves as `acted_on` (before #525: citing
-  the Result and both halves under the old purposes).
+  naming that Result in its block and citing each half once as `acted_on`,
+  except a half that is the record's own chain parent, and nothing else (before
+  #525: citing the Result and both halves under the old purposes).
 PASS when every check holds for every Result each party holds (and each
 party holds one); FAIL otherwise. outcome.json states, per Result, what it
 rules about each twin, in the plugin's buckets (`contradicted`, `corroborated`,
@@ -189,12 +190,17 @@ def issued_citations(capsule, halves):
     refs = capsule.get("references") or []
     good = [r.get("digest") for r in refs if isinstance(r, dict) and r.get("type") == "agent-action-capsule"
             and r.get("citation_purpose") == "acted_on" and r.get("digest") in halves]
-    problems = []
-    if len(good) != len(refs):
-        problems.append("its adjudication_issued record carries a reference that is not a half cited as acted_on")
     chain = capsule.get("chain")
     parent = chain.get("parent_capsule_id") if isinstance(chain, dict) else None
-    missing = [h for h in halves if h and h != parent and h not in good]
+    cited = [h for h in halves if h and h != parent]
+    problems = []
+    extra = list(good)
+    for h in cited:
+        if h in extra:
+            extra.remove(h)
+    if len(good) != len(refs) or extra:  # not a half as acted_on, a half twice, or the chain parent again
+        problems.append("its adjudication_issued record carries a reference that is not a half, once, cited as acted_on")
+    missing = [h for h in cited if h not in good]
     if missing:
         problems.append(f"its adjudication_issued record does not cite {', '.join(missing)}")
     return problems
