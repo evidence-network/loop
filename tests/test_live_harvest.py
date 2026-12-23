@@ -20,7 +20,9 @@ sys.path.insert(0, str(ROOT / "steps"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import test_deps  # noqa: E402
 test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
+import check_commitment  # noqa: E402
 import finding  # noqa: E402
+import live_harvest  # noqa: E402
 
 COPY = ["scripts", "steps", "status", "baseline", "population", "versions.lock", "nodes", ".github"]
 NAME = "2026-11-01-live-1"
@@ -57,6 +59,85 @@ def write_run(out, results, plant=None):
     (out / "run.json").write_text("{}\n")
     # The run's dependency snapshot travels with its findings (scripts/live_daily.sh): the baseline records its commits.
     shutil.copyfile(os.environ["LOOP_DEPS"], out / finding.DEPS_FILE)
+
+
+@unittest.skipUnless(shutil.which("openssl"), "SKIPPED LOUDLY: the commitment check needs the openssl command")
+class CapLineTest(unittest.TestCase):
+    """lab-2's `checkpoints` answer in the harvest pull request (loop#689)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cap-line-"))
+        self.node = self.tmp / "12-join" / live_harvest.CAP_NODE
+        (self.node / "attempts" / "20261101T000000Z").mkdir(parents=True)
+        fix = ROOT / "tests" / "fixtures" / "commitment1" / "two-books"
+        self.doc = json.loads((fix / "commitment.json").read_text())
+        self.policy = json.loads((fix / self.doc["lcap"]["policy_uri"]).read_text())
+        self.key = ROOT / "tests" / "fixtures" / "step12" / "population" / "keys" / "alice" / "node-key.pem"
+        self.commit(["checkpoints", "history_card/2"])
+        self.entry = {"node_id": self.signed["node_id"], "key_id": self.signed["key_id"],
+                      "disclosure": {"stranger_safe": ["checkpoints", "history_card/2"]}}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def commit(self, stranger_safe):
+        """A commitment and policy listing `stranger_safe`, signed with the test key that signed the fixture."""
+        policy = json.loads(json.dumps(self.policy))
+        policy["policy"]["stranger_safe"] = stranger_safe
+        raw = json.dumps(check_commitment.sign(policy, self.key)).encode()
+        doc = json.loads(json.dumps(self.doc))
+        doc["lcap"]["policy_digest"] = hashlib.sha256(raw).hexdigest()
+        self.signed = check_commitment.sign(doc, self.key)
+        (self.node / "commitment.json").write_text(json.dumps(self.signed))
+        (self.node / "disclosure-policy.json").write_bytes(raw)
+
+    def answer(self, size, subject="checkpoints", state="verified", padding=0):
+        a = self.node / "attempts" / "20261101T000000Z"
+        body = {"artifact": "a" * (size - len('{"artifact":""}'))}
+        (a / "checkpoints.request.json").write_text(json.dumps({"subject": {subject: None}}))
+        (a / "checkpoints.verification").write_text(f"{state} checkpoints=1 listed_key=match\n")
+        (a / "checkpoints.response.json").write_text(json.dumps({"answer": body, "held": "x" * padding}))
+
+    def line(self):
+        return live_harvest.cap_line(self.tmp, self.entry)
+
+    def test_the_size_is_the_answers_alone_and_flags_from_1030000(self):
+        self.answer(1_029_999, padding=50_000)
+        self.assertEqual(self.line(), "- stevenmih-2 `checkpoints` answer (loop#689): 1029999 of 1048576 bytes.\n")
+        self.answer(1_030_000)
+        self.assertIn("1030000 of 1048576 bytes; **at or above 1030000** (#698", self.line())
+        self.assertIn("#698", self.line())
+
+    def test_a_policy_that_dropped_it_says_to_merge(self):
+        self.entry["disclosure"]["stranger_safe"] = ["checkpoint_range", "checkpoints", "history_card/2"]
+        self.commit(["checkpoint_range", "history_card/2"])
+        self.answer(500, state="refusal")
+        self.assertIn("size not measured; **its signed policy no longer lists `checkpoints`: merge #698**", self.line())
+
+    def test_a_drop_during_the_run_and_a_wider_change(self):
+        # the answer was taken before the policy was read
+        self.commit(["history_card/2"])
+        self.entry["disclosure"]["stranger_safe"] = ["checkpoints", "history_card/2"]
+        self.answer(1_030_000)
+        self.assertIn("**at or above 1030000**; **its signed policy no longer lists `checkpoints`: merge #698**", self.line())
+        self.commit(["checkpoint_range"])
+        self.assertIn("differs from nodes/ in more than that", self.line())
+        self.assertNotIn("merge #698", self.line())
+
+    def test_an_unproven_policy_or_another_question_is_not_measured(self):
+        self.commit(["checkpoint_range", "history_card/2"])
+        self.answer(500, subject="checkpoint_range")
+        for change in ({"key_id": "0" * 64}, {"node_id": "0" * 64}):
+            entry = dict(self.entry, **change)
+            self.assertIn("size not measured; signed policy not measured.", live_harvest.cap_line(self.tmp, entry))
+        (self.node / "disclosure-policy.json").write_text(json.dumps(self.policy))  # not the bytes the commitment signs
+        self.assertIn("signed policy not measured.", self.line())
+        shutil.rmtree(self.node)
+        self.assertIn("size not measured; signed policy not measured.", self.line())
+
+    def test_an_entry_without_checkpoints_says_nothing(self):
+        self.entry["disclosure"]["stranger_safe"] = ["checkpoint_range", "history_card/2"]
+        self.assertEqual(self.line(), "")
 
 
 class HarvestTest(unittest.TestCase):
@@ -133,6 +214,8 @@ class HarvestTest(unittest.TestCase):
 
     def test_clean_run_opens_a_data_only_pull_request(self):
         self.make_run()
+        entry = json.loads((ROOT / "nodes" / f"{live_harvest.CAP_NODE_ID}.json").read_text())
+        listed = "checkpoints" in entry["disclosure"]["stranger_safe"]  # until #698 merges
         r = self.harvest()
         self.assertEqual(r.returncode, 0, r.stderr)
         files = git("ls-tree", "-r", "--name-only", f"live-harvest/{NAME}", "findings/" + NAME, cwd=self.tmp / "origin.git")
@@ -151,6 +234,8 @@ class HarvestTest(unittest.TestCase):
         self.assertTrue(any(c.startswith("release create live-" + NAME) for c in calls), calls)
         self.assertTrue(any(c.startswith("pr create") for c in calls), calls)
         self.assertFalse(any(c.startswith("pr merge") for c in calls))
+        body = Path(str(self.log) + ".body").read_text()
+        self.assertEqual("stevenmih-2 `checkpoints` answer (loop#689): size not measured" in body, listed, body)
         # The commit is signed off, and the digest-only directory passes the checks, the allowlist and the gate's verify.
         self.assertIn("Signed-off-by:", git("log", "-1", "--format=%B", f"live-harvest/{NAME}", cwd=self.tmp / "origin.git"))
         git("fetch", "-q", "origin", f"live-harvest/{NAME}", cwd=self.clone)
