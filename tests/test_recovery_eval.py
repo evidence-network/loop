@@ -594,6 +594,18 @@ class Gate(Base):
         shutil.copy(self.baseline, base)
         self.assertEqual(self.verify("--against", str(base)), 0)
 
+    def test_a_product_defect_is_recorded_without_changing_a_score(self):
+        old = gate.PRODUCT_DEFECTS
+        gate.PRODUCT_DEFECTS = {"release": "HEAD", "seeds": {"p/01": "why"}}
+        self.addCleanup(setattr, gate, "PRODUCT_DEFECTS", old)
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["product_defects"], doc["products"]["p"]["recovered"]), ({"p/01": "why"}, 8))
+        self.assertEqual(self.verify(), 0)
+        self.baseline.write_text(json.dumps({k: v for k, v in doc.items() if k != "product_defects"}))
+        self.assertEqual(self.verify(), 1)
+
     def test_a_listed_seed_is_not_excepted_once_a_baseline_exists(self):
         self.run_eval()
         self.assertEqual(self.update(), 0)
