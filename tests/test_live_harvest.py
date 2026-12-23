@@ -105,13 +105,24 @@ class CapLineTest(unittest.TestCase):
         self.answer(1_029_999, padding=50_000)
         self.assertEqual(self.line(), "- stevenmih-2 `checkpoints` answer (loop#689): 1029999 of 1048576 bytes.\n")
         self.answer(1_030_000)
-        self.assertIn("1030000 of 1048576 bytes; **over 1030000", self.line())
+        self.assertIn("1030000 of 1048576 bytes; **at or above 1030000** (#698", self.line())
         self.assertIn("#698", self.line())
 
     def test_a_policy_that_dropped_it_says_to_merge(self):
+        self.entry["disclosure"]["stranger_safe"] = ["checkpoint_range", "checkpoints", "history_card/2"]
         self.commit(["checkpoint_range", "history_card/2"])
         self.answer(500, state="refusal")
         self.assertIn("size not measured; **its signed policy no longer lists `checkpoints`: merge #698**", self.line())
+
+    def test_a_drop_during_the_run_and_a_wider_change(self):
+        # the answer was taken before the policy was read
+        self.commit(["history_card/2"])
+        self.entry["disclosure"]["stranger_safe"] = ["checkpoints", "history_card/2"]
+        self.answer(1_030_000)
+        self.assertIn("**at or above 1030000**; **its signed policy no longer lists `checkpoints`: merge #698**", self.line())
+        self.commit(["checkpoint_range"])
+        self.assertIn("differs from nodes/ in more than that", self.line())
+        self.assertNotIn("merge #698", self.line())
 
     def test_an_unproven_policy_or_another_question_is_not_measured(self):
         self.commit(["checkpoint_range", "history_card/2"])

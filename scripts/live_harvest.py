@@ -97,12 +97,18 @@ def cap_line(full, entry):
     size, answers = answer_bytes(node), signed_answers(node, entry)
     line = f"- {CAP_NODE} `checkpoints` answer (loop#689): "
     line += "size not measured" if size is None else f"{size} of {CAP_BYTES} bytes"
+    dropped = answers is not None and "checkpoints" not in answers
     if size is not None and size >= CAP_WARN:
-        line += f"; **over {CAP_WARN}: the node is about to drop it, #698 merges when its policy does**"
+        line += f"; **at or above {CAP_WARN}**"
+        if not dropped:
+            line += " (#698 merges when the node's policy drops it)"
     if answers is None:
         line += "; signed policy not measured"
-    elif "checkpoints" not in answers:
-        line += "; **its signed policy no longer lists `checkpoints`: merge #698**"
+    elif dropped:
+        line += "; **its signed policy no longer lists `checkpoints`"
+        left = [x for x in entry["disclosure"]["stranger_safe"] if x != "checkpoints"]
+        # #698 only takes `checkpoints` out: any other difference would still fail step 12 after it.
+        line += ": merge #698**" if sorted(left) == sorted(answers) else ", and differs from nodes/ in more than that: see step 12 before #698**"
     return line + ".\n"
 
 
