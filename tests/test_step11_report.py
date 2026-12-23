@@ -82,9 +82,13 @@ class PageBundleTest(unittest.TestCase):
     def test_refusals(self):
         c = zlib.compressobj(wbits=-zlib.MAX_WBITS)
         whole = c.compress(b'{"a": 1}') + c.flush()
+        c = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        nan = c.compress(b'{"a": NaN}') + c.flush()
         for markup, why in (("<p>nothing</p>", "embeds no"), (self.plain() + self.packed(), "more than one"),
                             (self.packed(whole[:-2]), "does not inflate"), (self.packed(whole, b"x"), "does not inflate"),
-                            (self.packed(b"not deflate"), "does not inflate")):
+                            (self.packed(b"not deflate"), "does not inflate"),
+                            (self.packed(nan), "not JSON"),
+                            (self.packed().replace('deflate">', 'deflate">\x1c'), "embeds no|does not inflate")):
             with self.assertRaisesRegex(ValueError, why):
                 self.read(markup)
 
