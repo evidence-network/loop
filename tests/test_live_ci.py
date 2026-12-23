@@ -257,6 +257,22 @@ class EntrySh(unittest.TestCase):
         self.assertIn("rc=", out)
         self.assertEqual(self.call("stage")[0], 23)  # the stub packed nothing
 
+    @unittest.skipUnless(shutil.which("setsid"), "entry.sh starts the run with setsid (Linux)")
+    def test_the_script_is_handed_the_days_mark_and_a_day_given_back_can_start_again(self):
+        def run(body):
+            self.script.write_text(f'#!/bin/bash\n{body}\nbounded "$LAB_SH" exchange\n')
+            subprocess.run(["git", "-C", str(self.home / "loop-live"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam",
+                            body], check=True, capture_output=True)
+            code, out = self.call("start")
+            for _ in range(50):
+                if self.call("status")[0] != 20:
+                    break
+                subprocess.run(["sleep", "0.2"])
+            return code
+        self.assertEqual(run('rm "$LOOP_LIVE_MARKER"'), 0)  # as a failed stage does
+        self.assertEqual(run("true"), 0)
+        self.assertEqual(run("false"), 11)
+
     def test_status_names_a_lab_refusal_by_a_fixed_reason_and_prints_no_log_text(self):
         state = self.home / ".loop-live-ci"
         state.mkdir(exist_ok=True)

@@ -220,6 +220,14 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.kept(self.A)
 
+    def test_an_overridden_value_a_command_may_read_stays(self):
+        for statement in ('test -x "$(printenv MESH_LLM_BIN)" || true', ". /dev/null", "true"):
+            with self.subTest(statement=statement):
+                self.env.write_text(f"export MESH_LLM_BIN={self.A}/mesh-llm\n{statement}\nexport MESH_LLM_BIN={self.C}/mesh-llm\n")
+                r = self.prune()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.kept(self.A)
+
     def test_an_env_file_that_does_not_source_keeps_everything(self):
         self.env.write_text("export X=$(\nthis is not shell\n")
         self.keeps_everything(self.prune())
