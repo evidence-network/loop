@@ -1,0 +1,13 @@
+{
+  "asserts": "the step runs to the end and writes its finding",
+  "detail": "steps/11-report exited 124 and wrote no finding",
+  "finished": "2026-12-23T03:13:21Z",
+  "name": "report",
+  "not_checked": [],
+  "pinned": {},
+  "population": "live",
+  "proof": [],
+  "result": "FAIL",
+  "started": "2026-12-23T01:32:47Z",
+  "step": "11"
+}
