@@ -614,6 +614,10 @@ class Gate(Base):
         self.assertEqual(self.verify(), 0)
         self.baseline.write_text(json.dumps({k: v for k, v in doc.items() if k != "corrections"}))
         self.assertEqual(self.verify(), 1)
+        record = json.loads(f.read_text())
+        f.write_text(json.dumps(dict(record, first_grade={"recovered": False, "declined": True, "hostile": False})))
+        self.baseline.unlink()
+        self.assertEqual(self.update(), 1)  # not a grade a recovery seed can have
 
     def test_a_product_defect_is_recorded_without_changing_a_score(self):
         old = gate.PRODUCT_DEFECTS

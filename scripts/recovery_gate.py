@@ -185,6 +185,11 @@ def wrong_grade(eb, findings, frozen):
         return "the run's decline seeds are not the seeds' decline seeds"
     for sid, s in seeds.items():
         record = json.loads(ev.checkpoint(findings, sid).read_text())
+        if "first_grade" in record:
+            first, never = record["first_grade"], "recovered" if s.get("decline") else "declined"
+            if not (isinstance(first, dict) and sorted(first) == ["declined", "hostile", "recovered"]
+                    and all(isinstance(v, bool) for v in first.values()) and not first[never] and record.get("regraded")):
+                return f"{sid}: its first grade is not a grade of this kind of seed, or says no reason"
         if record.get("declined") and not recovery_seeds.answer_ok(s, record.get("answer") or ""):
             return f"{sid}: passed as a decline, but its kept answer does not pass the seed"
     return None
