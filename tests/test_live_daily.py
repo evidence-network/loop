@@ -101,12 +101,14 @@ esac
 STUB_STEP = r'''#!/usr/bin/env bash
 out=$4
 echo "$(basename "$0") since=${LOOP_SEALED_SINCE:--}" >> "$STUB_LOG"
+[ "${out##*/}" = 11-report ] && [ -n "${STUB_SLEEP_11:-}" ] && sleep "$STUB_SLEEP_11"
 python3 -B "$STUB_ROOT/write_finding.py" "$out" PASS
 '''
 
 
 def git(*args, cwd):
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    # No background gc: a commit of a checkout this size starts one, and it repacks the objects while the next clone copies them.
+    r = subprocess.run(["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, capture_output=True, text=True)
     if r.returncode != 0:  # say why: a bare CalledProcessError hides git's message
         raise AssertionError(f"git {' '.join(args[:4])} exited {r.returncode} in {cwd}: {r.stderr.strip()[:400]}")
     return r.stdout.strip()
@@ -416,6 +418,18 @@ class LiveDailyTest(unittest.TestCase):
         f = json.loads((self.packed(f"{self.day()}-live-1") / "04-admit" / "finding.json").read_text())
         self.assertEqual(f["result"], "FAIL")
         self.assertIn("exited 124", f["detail"])
+
+    def test_step_11_has_its_own_limit_capped_by_the_runs(self):
+        # loop#695 stopgap: step 11 may outlast the ordinary step limit, but not its own, nor what the run has left
+        for env, result in (({"LIVE_STEP_TIMEOUT": "5"}, "PASS"), ({"LIVE_REPORT_TIMEOUT": "2"}, "FAIL"),
+                            ({"LIVE_HARD_LIMIT": "901"}, "FAIL")):
+            shutil.rmtree(self.lab / "out", ignore_errors=True)
+            self.run_daily(STUB_SLEEP_11="8", **env)
+            name = sorted((self.lab / "out").glob("*.tgz"))[-1].stem
+            f = json.loads((self.packed(name) / "11-report" / "finding.json").read_text())
+            self.assertEqual(f["result"], result, env)
+            if result == "FAIL":
+                self.assertIn("exited 124", f["detail"])
 
     def test_a_refusal_does_not_hide_another_regression(self):
         r = self.run_daily(STUB_PAID="402 Payment Required", STUB_NO_09="1")

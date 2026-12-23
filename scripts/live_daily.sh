@@ -76,6 +76,7 @@
 #   LIVE_CIRCULATE        the executable step 8b runs (default scripts/lab_circulate.py; tests use a stand-in)
 #   LIVE_STEPS_DIR        where steps 10 and 11 are (default steps/ here; tests use stand-ins)
 #   LIVE_GOOSE_SH         the goose.sh step 8c runs (default lab/goose.sh here; tests use a stand-in)
+#   LIVE_REPORT_TIMEOUT   seconds step 11 may take (default 7200), and at most what is left of LIVE_HARD_LIMIT less 900 s
 #   LIVE_GOOSE_TIMEOUT    seconds step 8c's goose.sh pay may take (default 1800); it also gets at most the time left before
 #                         LIVE_DEADLINE (default 16800 s after the start, under entry.sh's 5 h kill) minus a margin, and is
 #                         skipped when that is under 600 s, so a slow Goose pass cannot cost the Mesh pack
@@ -111,6 +112,8 @@ CIRCULATE=${LIVE_CIRCULATE:-$ROOT/scripts/lab_circulate.py}
 GOOSE_SH=${LIVE_GOOSE_SH:-$ROOT/lab/goose.sh}
 WAIT=${LIVE_CHECKPOINT_WAIT:-360}
 STEP_TIMEOUT=${LIVE_STEP_TIMEOUT:-3600}
+# Step 11 alone: a stopgap while a publish costs time in the size of the node's book (loop#695, capsule-evidence#1105).
+REPORT_TIMEOUT=${LIVE_REPORT_TIMEOUT:-7200}
 GOOSE_TIMEOUT=${LIVE_GOOSE_TIMEOUT:-1800}
 STAGE_TIMEOUT=${LIVE_STAGE_TIMEOUT:-10800}
 PUT_TIMEOUT=${LIVE_PUT_TIMEOUT:-1200}
@@ -129,6 +132,7 @@ POP=population/live/population.json
 [[ $GOOSE_TIMEOUT =~ ^[1-9][0-9]*$ && $DEADLINE_S =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_GOOSE_TIMEOUT and LIVE_DEADLINE must be positive whole numbers of seconds"
 [[ $STAGE_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_TIMEOUT =~ ^[1-9][0-9]*$ && $PUT_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_GRACE =~ ^[1-9][0-9]*$ && $HARD_S =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STAGE_TIMEOUT, LIVE_PUT_TIMEOUT, LIVE_ROLL_TIMEOUT, LIVE_ROLL_GRACE and LIVE_HARD_LIMIT must be positive whole numbers of seconds"
 [[ $STEP_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STEP_TIMEOUT must be a positive whole number of seconds"
+[[ $REPORT_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_REPORT_TIMEOUT must be a positive whole number of seconds"
 command -v timeout > /dev/null || refuse 2 "needs timeout (GNU coreutils) on PATH"
 
 STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -443,7 +447,11 @@ fi
 bounded "$LAB_SH" dispute; ensure_finding 09-dispute $?
 bounded "$LAB_SH" loop || log "lab.sh loop exited $?"
 bounded env LAB_DIR="$LAB_DIR" "$STEPS/10-judge" --population "$ROOT/population/live" --out "$OUT/10-judge"; ensure_finding 10-judge $?
-bounded env LAB_DIR="$LAB_DIR" "$STEPS/11-report" --population "$ROOT/population/live" --out "$OUT/11-report"; ensure_finding 11-report $?
+# Never past the run's own limit: 900 s of it stay for the checks and the pack.
+report_s=$((HARD_S - ($(date +%s) - START_S) - 900))
+[ "$report_s" -lt "$REPORT_TIMEOUT" ] || report_s=$REPORT_TIMEOUT
+[ "$report_s" -ge 1 ] || report_s=1
+bounded_for "$report_s" 30 env LAB_DIR="$LAB_DIR" "$STEPS/11-report" --population "$ROOT/population/live" --out "$OUT/11-report"; ensure_finding 11-report $?
 
 # --- 7. the checks --------------------------------------------------------------------------------------------------
 # The privacy checks come first, so findings that failed nothing else are never left unscanned.
