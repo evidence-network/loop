@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import textwrap
 import unittest
 from pathlib import Path
@@ -237,6 +238,14 @@ class EntrySh(unittest.TestCase):
         code, out = subprocess.run([str(self.entry), "start"], capture_output=True, text=True,
                                    env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}).returncode, ""
         self.assertEqual(code, 10)
+
+    def test_a_day_the_script_marked_for_its_exchange_refuses_a_start(self):
+        # loop#692: live_daily.sh writes started-<date> itself when the paid exchange falls on a later day than the start
+        state = self.home / ".loop-live-ci"
+        state.mkdir(exist_ok=True)
+        (state / f"started-{time.strftime('%Y-%m-%d', time.gmtime())}").write_text("")
+        code, out = self.call("start")
+        self.assertEqual(code, 11, out)
 
     def test_exchange_call_sites_are_a_tripwire(self):
         self.script.write_text('#!/bin/bash\nbounded "$LAB_SH" exchange\nbounded "$LAB_SH" exchange\n')
