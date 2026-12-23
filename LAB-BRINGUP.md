@@ -971,6 +971,15 @@ announced key, is named and set aside (evidence-network/loop#122); without it ev
 `adjudicate_differing_twins` switch (off by default: it sends the twins' request
 and both answers to the referee) and `CAPSULES_OPENAI_API_URL` for its own API.
 
+**A natural difference (`LAB_TWIN_DIFFERENCE=natural`).** No fault: twin B gets no system prompt, and optionally
+`LAB_TWIN_B_CACHE_TYPE` (such as `q8_0`), a setting an honest operator may choose. `start` records it in
+`twin-natural.json` and leaves `twin-fault.json` alone. `twins` first runs `running` (which reads each serving node's
+`config.toml`), then tries three open-ended prompts until the twins' answers differ; if all agree it exits non-zero and
+nothing is adjudicated. `dispute` with the same variables labels the Result `NO INJECTED FAULT`. To go back, `stop` and
+`start` without the two variables (on both hosts), bring the witness (and relay) up again, and the daily step 09 judges
+the injected bracket as before. `lab.sh` changes no price or payment setting; requests to a selling node pay as usual,
+so choose the roles (`LAB_TWIN_A`, `LAB_REFEREE`) and check the day's budget before the run.
+
 Order: `stop` any running lab (nodes read their role at start; `start` refuses
 to keep a node started without it), `LAB_TWINS=1 start`, `exchange`, `join`,
 `LAB_TWINS=1 entries` (writes the four-node population under `$LAB_DIR/population-twins/`; `lab-4` stays out of `population/live` and `nodes/`), `LAB_TWINS=1 twins`

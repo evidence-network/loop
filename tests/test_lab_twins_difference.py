@@ -1,0 +1,171 @@
+"""lab.sh LAB_TWIN_DIFFERENCE and step 09's label for it: a natural twin run injects no fault, and says so truthfully."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_lab_bringup import LAB, lab_sh
+from test_step09_dispute import step
+
+MODEL = "owner/repo/model-q4.gguf"
+FUNCS = "/^twins_body()/,/^}/p;/^answers_differ()/,/^}/p;/^twin_natural_matches()/,/^}/p;/^natural_config_ok()/,/^}/p"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.env = {"LAB_DIR": str(self.tmp / "lab"), "LAB_OPERATOR": "op", "MESH_LLM_BIN": "/opt/mesh-llm",
+                    "CAPSULES_BIN": "/opt/capsules", "LAB_TWINS": "1", "LAB_MODEL_REF": MODEL}
+        self.natural = {**self.env, "LAB_TWIN_DIFFERENCE": "natural"}
+
+    def bash(self, call, **env):
+        script = f'die() {{ echo "$*" >&2; exit 2; }}; eval "$(sed -n "{FUNCS}" "$LAB")"; home_of() {{ echo "$HOMES/$1"; }}; {call}'
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "LAB": str(LAB), "HOMES": str(self.tmp), **env})
+
+
+class StartTest(Base):
+    def test_the_default_still_injects_the_fault(self):
+        r = lab_sh("--dry-run", "start", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.count("system_prompt = "), 1)
+        self.assertNotIn("cache_type", r.stdout)
+
+    def test_natural_has_no_system_prompt_and_the_cache_type_only_on_twin_b(self):
+        r = lab_sh("--dry-run", "start", env=self.natural)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("system_prompt", r.stdout)
+        self.assertNotIn("cache_type", r.stdout)
+        r = lab_sh("--dry-run", "start", env={**self.natural, "LAB_TWIN_B_CACHE_TYPE": "q8_0"})
+        self.assertEqual(r.stdout.count('cache_type_k = "q8_0"'), 1)
+        self.assertEqual(r.stdout.count('cache_type_v = "q8_0"'), 1)
+        lab4 = r.stdout.split("lab-4/config.toml:", 1)[1].split("> ", 1)[0]
+        self.assertIn('cache_type_k = "q8_0"', lab4)
+
+    def test_bad_settings_are_refused(self):
+        for env in ({**self.env, "LAB_TWIN_DIFFERENCE": "organic"}, {**self.env, "LAB_TWIN_B_CACHE_TYPE": "q8_0"},
+                    {**self.natural, "LAB_TWINS": "0"}, {**self.natural, "LAB_TWIN_B_CACHE_TYPE": 'q8"0'}):
+            r = lab_sh("--dry-run", "start", env=env)
+            self.assertEqual(r.returncode, 2, env)
+
+    def test_the_config_digest_tells_the_modes_apart(self):
+        digest = lambda env: lab_sh("config-digest", env=env).stdout.strip()
+        seen = {digest(self.env), digest(self.natural), digest({**self.natural, "LAB_TWIN_B_CACHE_TYPE": "q8_0"})}
+        self.assertEqual(len(seen), 3)
+
+
+class TwinsTest(Base):
+    def test_the_record_must_be_for_this_twin_b_and_cache_type(self):
+        (self.tmp / "twin-natural.json").write_text(json.dumps(
+            {"configured_difference": {"node": "lab-4", "cache_type": None}}))
+        run = lambda node, cache: self.bash("twin_natural_matches", LAB_DIR=str(self.tmp), TWIN_B=node,
+                                            TWIN_CACHE=cache).returncode
+        self.assertEqual(run("lab-4", ""), 0)
+        self.assertEqual(run("lab-4", "q8_0"), 1)
+        self.assertEqual(run("lab-2", ""), 1)
+
+    def test_twins_refuses_a_mode_start_did_not_record(self):
+        lab = Path(self.env["LAB_DIR"])
+        lab.mkdir()
+        (lab / "run").mkdir()
+        for node in ("lab-1", "lab-2", "lab-3", "lab-4"):
+            (lab / "run" / f"{node}.node-id").write_text("a" * 64)
+        source = LAB.read_text().split("cmd_twins() {", 1)[1].split("\n}\n", 1)[0]
+        guard = source.split('  if [ "$DRY" = 0 ]; then\n', 1)[1].split("\n  fi\n", 1)[0]
+        script = 'die() { echo "$*" >&2; exit 2; }; twin_natural_matches() { return 0; }; cmd_running() { return 1; }\n' + guard
+        def run(mode, *files):
+            for f in ("twin-fault.json", "twin-natural.json"):
+                (lab / f).unlink(missing_ok=True)
+            for f in files:
+                (lab / f).write_text("{}")
+            record = lab / ("twin-natural.json" if mode == "natural" else "twin-fault.json")
+            return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                  env={**os.environ, "LAB_DIR": str(lab), "TWIN_DIFF": mode, "record": str(record)})
+        self.assertIn("start the lab", run("natural", "twin-fault.json").stderr)
+        self.assertIn("nothing was asked", run("natural", "twin-natural.json").stderr)  # `running` failed
+        self.assertIn("started with LAB_TWIN_DIFFERENCE=natural",
+                      run("injected", "twin-fault.json", "twin-natural.json").stderr)
+        self.assertEqual(run("injected", "twin-fault.json").returncode, 0)
+
+    def answers(self, a, b):
+        for name, text in (("a.json", a), ("b.json", b)):
+            (self.tmp / name).write_text(json.dumps({"choices": [{"message": {"content": text}}]}))
+        return self.bash(f'answers_differ "{self.tmp}/a.json" "{self.tmp}/b.json"').returncode
+
+    def test_answers_are_compared_by_their_text(self):
+        self.assertEqual(self.answers("blue", "red"), 0)
+        self.assertEqual(self.answers("blue", "blue"), 1)
+        (self.tmp / "b.json").write_text("{}")
+        r = self.bash(f'answers_differ "{self.tmp}/a.json" "{self.tmp}/b.json"')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("does not read", r.stderr)
+
+    def test_natural_allows_longer_answers_and_injected_keeps_its_request(self):
+        body = lambda mode: json.loads(self.bash('twins_body "Q." b-1', MODEL_NAME="m", TWIN_DIFF=mode).stdout)
+        self.assertEqual(body("injected")["max_tokens"], 16)
+        self.assertEqual(body("natural")["max_tokens"], 64)
+        self.assertEqual(body("natural")["messages"][0]["content"], "Q. (run b-1)")
+
+    def test_a_config_written_with_the_fault_fails_a_natural_check(self):
+        cfg = self.tmp / "lab-4" / "config.toml"
+        cfg.parent.mkdir()
+        ok = lambda cache: self.bash("natural_config_ok lab-4", TWIN_B="lab-4", TWIN_CACHE=cache).returncode
+        cfg.write_text('[[models]]\nmodel = "m"\n')
+        self.assertEqual(ok(""), 0)
+        self.assertNotEqual(ok("q8_0"), 0)
+        cfg.write_text('[[models]]\ncache_type_k = "q8_0"\ncache_type_v = "q8_0"\n')
+        self.assertEqual(ok("q8_0"), 0)
+        self.assertNotEqual(ok(""), 0)
+        cfg.write_text('[models.request_defaults]\nsystem_prompt = "x"\n')
+        self.assertNotEqual(ok(""), 0)
+
+
+class LabelTest(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.out)
+        (self.out / "twin-fault.json").write_text(json.dumps(
+            {"injected_difference": {"node": "lab-4", "kind": "system_prompt", "value": "x"}, "twin_bracket_id": "old"}))
+
+    def natural(self, **extra):
+        (self.out / "twin-natural.json").write_text(json.dumps(
+            {"configured_difference": {"node": "lab-4", "cache_type": "q8_0"}, **extra}))
+        return step.fault_of(self.out, {"new", "old"})
+
+    def test_a_natural_record_is_labelled_and_judges_its_own_bracket(self):
+        label, bracket = self.natural(twin_bracket_id="new")
+        self.assertEqual(bracket, "new")
+        self.assertIn("NO INJECTED FAULT", label)
+        self.assertIn("KV cache type q8_0 on lab-4", label)
+
+    def test_without_a_bracket_the_results_are_not_called_natural(self):
+        label, bracket = self.natural()
+        self.assertIsNone(bracket)
+        self.assertNotIn("NO INJECTED FAULT", label)
+        self.assertIn("may be fault-injection runs", label)
+
+    def test_without_a_natural_record_the_injected_one_is_read(self):
+        self.assertIn("INJECTED DIFFERENCE", step.fault_of(self.out, {"old"})[0])
+
+    def test_the_proof_copies_the_record_of_the_mode(self):
+        lab, proof = self.out / "lab", self.out / "proof"
+        lab.mkdir()
+        proof.mkdir()
+        for f in ("twin-fault.json", "twin-natural.json"):
+            (lab / f).write_text("{}")
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(LAB_DIR=str(lab), LAB_TWIN_DIFFERENCE="natural")
+        step.copy_twin_fault(proof)
+        self.assertEqual([p.name for p in proof.iterdir()], ["twin-natural.json"])
+        del os.environ["LAB_TWIN_DIFFERENCE"]
+        step.copy_twin_fault(proof)
+        self.assertEqual(sorted(p.name for p in proof.iterdir()), ["twin-fault.json", "twin-natural.json"])
+
+
+if __name__ == "__main__":
+    unittest.main()
