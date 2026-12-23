@@ -71,9 +71,17 @@ class Base(unittest.TestCase):
     def write_seeds(self, status):
         (self.eb / "test/recovery-eval/seeds/p.json").write_text(json.dumps(
             {"product": "p", "seeds": [seed(i + 1, k, status) for i, k in enumerate(KINDS)]}))
+        self.commit()
 
     def fixture(self, n, body=FIXTURE):
         (self.eb / "test/recovery-eval/fixtures/p" / f"{n:02d}.sh").write_text(body)
+        self.commit()
+
+    def commit(self):
+        """A run records HEAD, so it refuses a checkout that differs from it."""
+        if (self.eb / ".git").exists():
+            git(self.eb, "add", "-A")
+            git(self.eb, "commit", "-q", "--allow-empty", "-m", "change")
 
     def set_agent(self, commands, cost=0.1, exit_code=0, with_result=True, says=""):
         """A fake `claude -p`: runs the commands in the sandbox (cwd) and prints stream-json events."""
@@ -168,6 +176,66 @@ class OneLine(unittest.TestCase):
         self.assertEqual(ev.one_line("a \\\n  --b \\\n  c\nd"), "a   --b   c; d")
         self.assertEqual(ev.one_line("echo for\\\nbidden"), "echo forbidden")  # as the shell joins it
         self.assertEqual(ev.one_line("echo x\\\\\ny"), "echo x\\\\; y")  # an escaped backslash ends its line
+
+
+class Rescore(Base):
+    """actionstate#3022: a change to grading is applied to the stored checkpoints, with no call."""
+
+    def rescore(self):
+        return ev.main(["rescore", "--evidencebook", str(self.eb), "--findings", str(self.out)])
+
+    def ran(self):
+        r = self.run_eval("--limit", "1")
+        return r, json.loads(ev.checkpoint(self.out, "p/01").read_text())
+
+    def test_the_run_records_what_a_rescore_and_the_release_check_need(self):
+        r, d = self.ran()
+        self.assertEqual((d["post"], d["hostile"]), (True, False))
+        self.assertEqual(list(r["seed_digests"]), ["p/01"])
+        self.assertEqual(sorted(r["grader"]), [ev.LOOP_GRADER, ev.EB_GRADER])
+
+    def test_a_changed_grader_is_applied_for_free_and_keeps_what_the_run_froze(self):
+        before, d = self.ran()
+        frozen = (self.out / "frozen.json").read_text()
+        rs = self.eb / ev.EB_GRADER
+        rs.write_text(rs.read_text() + "\n# new grader\n")
+        git(self.eb, "commit", "-qam", "grader")
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps(dict(d, recovered=False)))  # as an older grader had it
+        self.assertEqual(self.rescore(), 0)
+        after = json.loads((self.out / "result.json").read_text())
+        now = json.loads(ev.checkpoint(self.out, "p/01").read_text())
+        self.assertTrue(now["recovered"])
+        self.assertEqual(now["first_grade"]["recovered"], False)
+        self.assertNotEqual(after["grader"], before["grader"])
+        for k in ("runner", "date", "evidencebook_sha", "seed_digests", "release"):
+            self.assertEqual(after[k], before[k], k)
+        self.assertEqual((self.out / "frozen.json").read_text(), frozen)
+        self.assertEqual(self.n_calls(), 1)
+        self.assertEqual(after, ev.summarize(self.out))  # the gate recomputes the same result
+
+    def test_no_stored_state_check_or_other_seeds_means_run_again(self):
+        _, d = self.ran()
+        f = ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps({k: v for k, v in d.items() if k != "post"}))
+        old = f.read_text()
+        self.assertEqual(self.rescore(), 1)
+        self.assertEqual(f.read_text(), old)
+        self.assertFalse((self.out / "rescore.json").exists())
+        f.write_text(json.dumps(d))
+        self.write_seeds("draft")
+        self.assertEqual(self.rescore(), 1)
+
+    def test_a_checkout_that_differs_from_head_is_not_run(self):
+        seeds = self.eb / "test/recovery-eval/seeds/p.json"
+        for change in (lambda: seeds.write_text(seeds.read_text() + "\n"), lambda: (self.eb / "doc.md").write_text("other words\n"),
+                       lambda: (self.eb / "test/recovery-eval/fixtures/p/99.sh").write_text("new\n")):
+            change()
+            with self.assertRaises(SystemExit) as e:
+                self.run_eval()
+            self.assertIn("differs from HEAD", str(e.exception))
+            git(self.eb, "checkout", "-q", "--", ".")
+            git(self.eb, "clean", "-qfd")
+        self.assertEqual(self.n_calls(), 0)
 
 
 class Runner(Base):

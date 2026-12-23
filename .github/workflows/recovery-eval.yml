@@ -9,6 +9,7 @@ on:
     paths:
       - "scripts/recovery_eval.py"
       - "scripts/recovery_gate.py"
+      - "scripts/recovery_grade.py"
       - "scripts/recovery_confine.py"
       - "recovery-eval/**"
       - "tests/test_recovery_confinement.py"
@@ -22,6 +23,7 @@ on:
     paths:
       - "scripts/recovery_eval.py"
       - "scripts/recovery_gate.py"
+      - "scripts/recovery_grade.py"
       - "scripts/recovery_confine.py"
       - "recovery-eval/**"
       - "tests/test_recovery_confinement.py"
