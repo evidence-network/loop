@@ -413,8 +413,10 @@ def cmd_probe(a):
     reserve = RESERVE * PROBE_USD
     if reserve > a.max_usd or a.spent_before + reserve > a.total_usd:
         sys.exit(f"recovery_eval: the probe's {reserve} could pass the cap {a.max_usd} or {a.total_usd} over all runs; nothing was called")
-    confine.preflight(a.agent_cmd)
     out = Path(a.out)
+    if (out / "ledger.jsonl").exists():  # a resumed run's ledger holds spend the probe's caps would not count
+        sys.exit("recovery_eval: a probe starts its own ledger, it resumes no run; nothing was called")
+    confine.preflight(a.agent_cmd)
     out.mkdir(parents=True, exist_ok=True)
     with sbx.Sandbox(eb) as s:
         ledger_add(out, event="reserve", call="probe", usd=reserve, total_usd=rounded_up(a.spent_before + reserve))  # before the paid call

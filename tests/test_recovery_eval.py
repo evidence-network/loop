@@ -409,9 +409,13 @@ class Failures(Base):
         self.assertEqual(self.probe("13.5"), 0)
         rows = [json.loads(x) for x in (self.out / "ledger.jsonl").read_text().splitlines()]
         self.assertEqual([(r["event"], r["total_usd"]) for r in rows], [("reserve", 13.65), ("settle", 13.6)])
+        with self.assertRaises(SystemExit):  # a ledger that is already there
+            self.probe()
+        (self.out / "ledger.jsonl").unlink()
         self.set_agent([], exit_code=1)
         self.assertEqual(self.probe(), 1)
         self.assertEqual(json.loads((self.out / "ledger.jsonl").read_text().splitlines()[-1])["event"], "reserve")
+        (self.out / "ledger.jsonl").unlink()
         with self.assertRaises(SystemExit):
             self.probe("39.9")
 
