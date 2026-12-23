@@ -28,7 +28,8 @@ not part of the loop.
   `scripts/`, `lab/`, `steps/` and `.github/` is the control, and the repository ruleset should require it. On the host,
   `entry.sh` allows one start per UTC day (a marker the lab user could delete; it guards against accidents and loops in
   the workflow, not against code the lab user runs; `live_daily.sh` deletes it itself only when the lab stage failed, before
-  anything was touched or paid, loop#673), and `start` refuses when `live_daily.sh`'s exchange call sites are
+  anything was touched or paid, loop#673; before the exchange it takes the mark of any later UTC date the exchange can
+  pay on, and pays nothing if that date is already held, loop#692), and `start` refuses when `live_daily.sh`'s exchange call sites are
   no longer exactly one. The payment ceiling itself is node side, outside this repository.
 - The pull request is opened with a GitHub App installation token (`actions/create-github-app-token`, pinned by commit,
   minted in the harvest step only, from the environment secrets `HARVEST_APP_CLIENT_ID` and `HARVEST_APP_PRIVATE_KEY`; there

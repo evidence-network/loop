@@ -20,7 +20,9 @@
 #      population/live/population.json as window.from for steps 06-08 and into LOOP_SEALED_SINCE for 05; the file
 #      is restored on exit
 #   4. one lab/lab.sh exchange, never retried (lab-2 pays lab-1 1,000 msat; lab-3 asks too and pays 1,000 msat,
-#      which lab-1 pays back (step 8b); with no funds it gets 402, loop#384). If lab-2's request does not succeed, step 06 is written here NOT_CHECKED, stating
+#      which lab-1 pays back (step 8b); with no funds it gets 402, loop#384). The call has LIVE_EXCHANGE_TIMEOUT. When
+#      LOOP_LIVE_MARKER is set (ops/live-ci/entry.sh), every other UTC date the call can pay on has its started-<date>
+#      mark taken beside it first; a mark another run holds stops the run with nothing paid (loop#692). If lab-2's request does not succeed, step 06 is written here NOT_CHECKED, stating
 #      the HTTP status seen (loop#321)
 #      Each asker's status goes into the run record (exchange.askers), lab-3's included.
 #   5. wait LIVE_CHECKPOINT_WAIT seconds (default 360) for each node's checkpoint over the exchange
@@ -49,7 +51,7 @@
 #
 # Exit: 0 the run finished and its findings are packed; 1 the same, but the gate found a regression against
 # baseline/live.json; 2 usage or setup; 3 another run holds the lab (LIVE_RUN, lab.sh or loop.sh); 4 the clone is
-# not a clean origin/main; 5 the floating dependencies did not resolve, or lab.sh tools, check, the lab roll or running failed; 6 finding.py check refused the findings;
+# not a clean origin/main (3 also: the exchange's UTC date already has a start mark, loop#692); 5 the floating dependencies did not resolve, or lab.sh tools, check, the lab roll or running failed; 6 finding.py check refused the findings;
 # 7 a privacy check hit, findings held; 8 the run finished and is packed, but its one payment was refused, so 06 is
 # NOT_CHECKED and the baseline must not move (no other step regressed; one that did makes it 1). Every refusal
 # prints one line "live_daily: <reason>".
@@ -68,6 +70,8 @@
 #   LIVE_STAGE_TIMEOUT    seconds lab.sh stage may take (default 10800: a mesh-llm whose pinned Skippy commit is no release builds its runtime from source, loop#659); LIVE_PUT_TIMEOUT put-staged (default 1200), LIVE_ROLL_TIMEOUT the roll (default 2400), then LIVE_ROLL_GRACE (default 1800)
 #                         for the roll's own rollback after its TERM; LIVE_HARD_LIMIT (default 17400, under entry.sh's 5 h kill) is what each
 #                         of these must still fit in when it starts, or the run stops before touching the lab
+#   LIVE_EXCHANGE_TIMEOUT seconds lab.sh exchange may take (default 600, at most 3600)
+#   LOOP_LIVE_MARKER      the start day's mark, set by ops/live-ci/entry.sh; none on a run started by hand
 #   LIVE_CHECKPOINT_WAIT  seconds to wait after the exchange (default 360: a node cuts a checkpoint 300 s after activity)
 #   LIVE_OUT_DIR          where the tgz and the run record go, and unpacked/ (mode 700) for findings of a run that
 #                         stopped before packing (default $LAB_DIR/out/live)
@@ -120,6 +124,7 @@ PUT_TIMEOUT=${LIVE_PUT_TIMEOUT:-1200}
 ROLL_TIMEOUT=${LIVE_ROLL_TIMEOUT:-2400}
 ROLL_GRACE=${LIVE_ROLL_GRACE:-1800}
 HARD_S=${LIVE_HARD_LIMIT:-17400}
+EXCHANGE_TIMEOUT=${LIVE_EXCHANGE_TIMEOUT:-600}
 ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
@@ -133,6 +138,7 @@ POP=population/live/population.json
 [[ $STAGE_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_TIMEOUT =~ ^[1-9][0-9]*$ && $PUT_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_GRACE =~ ^[1-9][0-9]*$ && $HARD_S =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STAGE_TIMEOUT, LIVE_PUT_TIMEOUT, LIVE_ROLL_TIMEOUT, LIVE_ROLL_GRACE and LIVE_HARD_LIMIT must be positive whole numbers of seconds"
 [[ $STEP_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STEP_TIMEOUT must be a positive whole number of seconds"
 [[ $REPORT_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_REPORT_TIMEOUT must be a positive whole number of seconds"
+[[ $EXCHANGE_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] && [ "$EXCHANGE_TIMEOUT" -le 3600 ] || refuse 2 "LIVE_EXCHANGE_TIMEOUT must be a whole number of seconds from 1 to 3600"
 command -v timeout > /dev/null || refuse 2 "needs timeout (GNU coreutils) on PATH"
 
 STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -383,7 +389,23 @@ cp "$LOOP_DEPS" "$OUT/deps.json" || refuse 2 "cannot keep the dependency snapsho
 
 # --- 4. the one paid exchange ---------------------------------------------------------------------------------------
 rm -f "$LAB_DIR/exchange/lab-2.headers.txt" "$LAB_DIR/exchange/lab-3.headers.txt"
-bounded "$LAB_SH" exchange
+# entry.sh marked the day the run started. The exchange may pay on a later UTC date (a stage and roll can pass midnight):
+# each date the call can reach is marked before anything is paid, so no second run pays that day (loop#692).
+utc_day() { date -u -d "@$1" +%F 2> /dev/null || date -u -r "$1" +%F; }
+take_day() { # UTC DATE
+  local mark=${LOOP_LIVE_MARKER%/*}/started-$1
+  [ "$mark" != "$LOOP_LIVE_MARKER" ] || return 0
+  (set -o noclobber; : > "$mark") 2> /dev/null && { log "took the start mark of $1 for the paid exchange"; return 0; }
+  [ -e "$mark" ] && refuse 3 "a run already holds $1 (UTC), the day of the paid exchange: nothing is paid"
+  refuse 2 "cannot take the start mark of $1: nothing is paid"
+}
+if [ -n "${LOOP_LIVE_MARKER:-}" ]; then
+  now_s=$(date -u +%s)
+  first=$(utc_day "$now_s") && last=$(utc_day $((now_s + EXCHANGE_TIMEOUT + 30))) || refuse 2 "cannot tell the exchange's UTC date: nothing is paid"
+  take_day "$first"
+  [ "$last" = "$first" ] || take_day "$last"
+fi
+bounded_for "$EXCHANGE_TIMEOUT" 30 "$LAB_SH" exchange
 exchange_rc=$?
 status_line() { [ -s "$1" ] && tr -d '\r' < "$1" | awk 'toupper($1) ~ /^HTTP\// { s = $0 } END { print s }'; }
 paid_status=$(status_line "$LAB_DIR/exchange/lab-2.headers.txt")

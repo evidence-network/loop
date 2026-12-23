@@ -5,6 +5,7 @@ bare repository it was pushed to, so HEAD is origin/main. A stand-in lab.sh reco
 window, and writes a finding per step; stand-in steps 10 and 11 do the same. Nothing here starts a node, pays or
 reaches a network. Run: python3 -B -m unittest discover -s tests -v
 """
+import calendar
 import json
 import os
 import shutil
@@ -64,6 +65,7 @@ case "$cmd" in
   put-src) exit "${STUB_PUTSRC_RC:-0}" ;;
   tools) exit "${STUB_TOOLS_RC:-0}" ;;
   exchange)
+    [ -n "${STUB_HANG_EXCHANGE:-}" ] && sleep 60
     mkdir -p "$LAB_DIR/exchange"
     printf 'HTTP/1.1 %s\r\nx-mesh-served-by: x\r\n' "${STUB_PAID:-200 OK}" > "$LAB_DIR/exchange/lab-2.headers.txt"
     printf 'HTTP/1.1 402 Payment Required\r\n' > "$LAB_DIR/exchange/lab-3.headers.txt"
@@ -498,6 +500,80 @@ class LiveDailyTest(unittest.TestCase):
             self.assertEqual((self.lab / "run" / "LIVE_RUN").exists(), keeps, env)
             self.assertEqual(git("status", "--porcelain", cwd=self.clone), "")
             (self.lab / "run" / "LIVE_RUN").unlink(missing_ok=True)
+
+    def marks(self):
+        return sorted(p.name for p in (self.tmp / "marks").iterdir())
+
+    def mark(self, day):
+        (self.tmp / "marks").mkdir(exist_ok=True)
+        (self.tmp / "marks" / f"started-{day}").write_text("")
+        return str(self.tmp / "marks" / f"started-{day}")
+
+    def fake_clock(self, when):
+        """A `date` on PATH that stands still at `when` (UTC); with -d or -r it formats as the real one does."""
+        real = shutil.which("date")
+        epoch = calendar.timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%S"))
+        at = f"-d @{epoch}" if subprocess.run([real, "-u", "-d", "@0"], capture_output=True).returncode == 0 else f"-r {epoch}"
+        bin_dir = self.tmp / "clock"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "date").write_text(f'#!/bin/sh\ncase "$*" in *"-d "*|*"-r "*) exec {real} "$@" ;; esac\nexec {real} {at} "$@"\n')
+        (bin_dir / "date").chmod(0o755)
+        return f"{bin_dir}:{os.environ['PATH']}"
+
+    def test_the_exchange_on_the_start_day_or_without_a_mark_takes_no_mark(self):
+        noon = self.fake_clock("2026-03-01T12:00:00")
+        self.assertEqual(self.run_daily(PATH=noon, LOOP_LIVE_MARKER=self.mark("2026-03-01")).returncode, 0)
+        self.assertEqual(self.marks(), ["started-2026-03-01"])
+        r = self.run_daily(PATH=noon)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.marks(), ["started-2026-03-01"])
+
+    def test_an_exchange_on_a_later_day_takes_that_days_mark_before_paying(self):
+        r = self.run_daily(PATH=self.fake_clock("2026-03-02T00:10:00"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
+        self.assertIn("exchange", self.cmds())
+
+    def test_an_exchange_day_another_run_holds_pays_nothing(self):
+        self.mark("2026-03-02")
+        r = self.run_daily(PATH=self.fake_clock("2026-03-02T00:10:00"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("nothing is paid", r.stderr)
+        self.assertNotIn("exchange", self.cmds())
+        self.assertNotIn("circulate", self.cmds())
+        self.assertNotIn("goose-pay", self.cmds())
+        self.assert_untouched()
+
+    def test_an_exchange_that_can_run_past_midnight_marks_the_next_day_first(self):
+        # 630 s before midnight reaches it (600 s limit, 30 s kill grace); the hung call is killed with the mark taken.
+        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:49:30"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
+        shutil.rmtree(self.tmp / "marks")
+        for f in (self.lab / "out").glob("*"):
+            f.unlink()
+        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:49:29"), LOOP_LIVE_MARKER=self.mark("2026-03-01"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.marks(), ["started-2026-03-01"])
+        for f in (self.lab / "out").glob("*"):
+            f.unlink()
+        r = self.run_daily(PATH=self.fake_clock("2026-03-01T23:59:59"), LOOP_LIVE_MARKER=self.mark("2026-03-01"),
+                           STUB_HANG_EXCHANGE="1", LIVE_EXCHANGE_TIMEOUT="1")
+        self.assertIn("lab.sh exchange exited 124", r.stderr)
+        self.assertEqual(self.marks(), ["started-2026-03-01", "started-2026-03-02"])
+
+    def test_a_mark_that_cannot_be_written_pays_nothing(self):
+        r = self.run_daily(LOOP_LIVE_MARKER=str(self.tmp / "no-such-dir" / "started-2000-01-01"))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertNotIn("exchange", self.cmds())
+        self.assert_untouched()
+
+    def test_the_exchange_limit_is_one_to_3600_seconds(self):
+        for bad in ("0", "3601", "99999999999999999999", "x"):
+            r = self.run_daily(LIVE_EXCHANGE_TIMEOUT=bad)
+            self.assertEqual(r.returncode, 2, (bad, r.stderr))
+            self.assertIn("LIVE_EXCHANGE_TIMEOUT", r.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_only_a_failed_stage_gives_back_the_days_start(self):
         # loop#673: a stage refused at its disk floor touched and paid nothing
