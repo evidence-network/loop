@@ -1892,6 +1892,12 @@ class PluginToolsRunTest(Tmp):
                   "subjects": ["checkpoints", "checkpoint_range", "full_history"]}
         self.assertEqual(step.check_listing("alice", entry, before), [])
 
+    def test_a_commitment_that_still_names_the_dropped_subject_fails(self):
+        entry = {"disclosure": {"stranger_safe": ["checkpoint_range", "checkpoints", "history_card/2"]}}
+        signed = {"stranger_safe": ["checkpoint_range", "history_card/2"],
+                  "subjects": ["checkpoints", "checkpoint_range", "full_history"], "derivations": ["history_card/2"]}
+        self.assertTrue(step.check_listing("alice", entry, signed))
+
     def test_every_other_listing_difference_still_fails(self):
         signed = {"stranger_safe": ["checkpoint_range", "history_card/2"],
                   "subjects": ["checkpoint_range", "full_history"], "derivations": ["history_card/2"]}

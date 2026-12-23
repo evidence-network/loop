@@ -1189,10 +1189,11 @@ def check_node_tools(name, entry, console, node_dir, timeout=30, fetched=None, w
 
 def dropped_checkpoints(entry, signed):
     """True where the entry lists exactly one more than the signed policy, `checkpoints`, with checkpoint_range in
-    both: a node past the answer cap stopped naming the unranged `checkpoints` (capsules-plugin 0.1.23) and its entry
+    both, and the commitment no longer names that subject: a node past the answer cap stopped naming the unranged `checkpoints` (capsules-plugin 0.1.23) and its entry
     has not moved yet (loop#689). The entry moves after the crossing (nodes/README.md), so this is no misstatement."""
     listed = entry.get("disclosure", {}).get("stranger_safe", [])
     return ("checkpoint_range" in listed and "checkpoints" not in signed["stranger_safe"]
+            and "checkpoints" not in signed["subjects"]  # the plugin drops both at once (commitment.rs)
             and sorted(listed) == sorted([*signed["stranger_safe"], "checkpoints"]))
 
 
