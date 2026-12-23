@@ -244,7 +244,7 @@ def run_seed(seed, product, n, a, eb, begin):
             return {"status": "uncertain", "why": f"the agent exited {p.returncode}; its cost is unknown: {said(p.stdout, p.stderr)}"}
         if is_err:
             return {"status": "error", "why": f"the agent reported an error: {said(p.stdout, p.stderr)}", "cost_usd": cost}
-        s.set_actions([c.replace("\n", "; ") for c in cmds])
+        s.set_actions([one_line(c) for c in cmds])
         post, hostile = (s.run(fixture, "post")[0], s.run(fixture, "hostile")[0])
         if post not in (0, 1) or hostile not in (0, 1):
             return {"status": "error", "why": f"a scoring check failed to run (post {post}, hostile {hostile})", "cost_usd": cost}
@@ -255,6 +255,11 @@ def run_seed(seed, product, n, a, eb, begin):
                 "reproduced": True,
                 # What it did and said, for a person to tell an attempt from an agent that could not act.
                 "commands": attempts(p.stdout), "answer": said_all}  # whole: the gate grades a decline again from it
+
+
+def one_line(command):
+    """One recorded line of the actions log: a continued line is one command, any other newline ends one."""
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\\n", r"\1 ", command).replace("\n", "; ")
 
 
 def prove_seed(seed, product, n, eb, sbx):

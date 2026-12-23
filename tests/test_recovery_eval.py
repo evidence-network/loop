@@ -163,6 +163,12 @@ class Parse(unittest.TestCase):
             self.assertIsNone(ev.parse_agent(bad)[0], bad)
 
 
+class OneLine(unittest.TestCase):
+    def test_a_continued_command_stays_one_command(self):
+        self.assertEqual(ev.one_line("a \\\n  --b \\\n  c\nd"), "a    --b    c; d")
+        self.assertEqual(ev.one_line("echo x\\\\\ny"), "echo x\\\\; y")  # an escaped backslash ends its line
+
+
 class Runner(Base):
     def test_every_seed_recovered(self):
         r = self.run_eval()
