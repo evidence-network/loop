@@ -33,6 +33,10 @@ class Quickstart(unittest.TestCase):
             self.assertEqual(quickstart.normalise(run("home/b", "fedcba987654", waits)), first)
         self.assertEqual(first, "joined as <hex>.\nsee <findings>/goose/<date>-rehearsal/status.html\n")
 
+    def test_a_shortened_key_of_only_digits_or_only_letters_is_replaced_too(self):
+        for key in ("123456789012", "abcdefabcdef"):
+            self.assertEqual(quickstart.normalise(f"(key starting {key})\n"), "(key starting <hex>)\n")
+
     def compare(self, text):
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "run.log"

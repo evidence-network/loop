@@ -5,6 +5,7 @@ output of one real run of it, kept in docs/quickstart-output.txt. No copy is wri
     quickstart.py --write            write QUICKSTART.md from loop.sh and the kept output
     quickstart.py --check            exit 1 if QUICKSTART.md is not what --write would write
     quickstart.py --capture          run the command (its own temporary findings folder) and keep its output
+    quickstart.py --run              --check, then run the command and compare: what CI and check.sh --full do
     quickstart.py --compare FILE     exit 1 if a run's output, normalised, is not the kept one
 """
 import argparse
@@ -37,7 +38,8 @@ REPLACED = (
     (r"(?<![\w<.>])/(?:Users|home|private|var|tmp)/[\w./+-]*", "<path>"),
     (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?", "<time>"),
     (r"\d{4}-\d{2}-\d{2}|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}", "<date>"),
-    (r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,}(?:\.\.\.|…)?", "<hex>"),
+    # A shortened key or digest is 12 characters and may be all digits or all letters.
+    (r"\b(?:[0-9a-f]{12,}|(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,})(?:\.\.\.|…)?", "<hex>"),
 )
 
 
@@ -83,18 +85,35 @@ def differs(kept, got):
     return "".join(difflib.unified_diff(kept.splitlines(True), got.splitlines(True), "kept", "this run"))
 
 
-def capture(root):
+def run(root, env):
+    """The command's output and exit code, in a findings folder of its own, so no existing run folder is touched."""
     with tempfile.TemporaryDirectory() as findings:
-        env = {**os.environ, "LOOP_FINDINGS": findings}
-        env.pop("LOOP_DEPS", None)
-        r = subprocess.run(COMMAND.split(), cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True)
+        return subprocess.run(COMMAND.split(), cwd=root, env={**env, "LOOP_FINDINGS": findings},
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def capture(root):
+    r = run(root, {k: v for k, v in os.environ.items() if k != "LOOP_DEPS"})
     last = next((line for line in reversed(r.stdout.split("\n")) if line.strip()), "")
     if r.returncode != 0 or not last.startswith("DONE"):
         sys.stderr.write(r.stdout)
         raise SystemExit(f"quickstart: the run exited {r.returncode} and did not end DONE: nothing is kept")
     (root / SAMPLE).parent.mkdir(exist_ok=True)
     (root / SAMPLE).write_text(normalise(r.stdout))
+
+
+def compare(root, output):
+    diff = differs((root / SAMPLE).read_text(), normalise(output))
+    if diff:
+        print(diff + f"quickstart: a real run no longer prints what {SAMPLE} keeps; refresh it with --capture")
+    return 1 if diff else 0
+
+
+def check(root):
+    if (root / PAGE).read_text() != page(root):
+        print(f"quickstart: {PAGE} is not what loop.sh and {SAMPLE} give; run scripts/quickstart.py --write")
+        return 1
+    return 0
 
 
 def main(argv=None):
@@ -104,16 +123,19 @@ def main(argv=None):
     act.add_argument("--check", action="store_true")
     act.add_argument("--capture", action="store_true")
     act.add_argument("--compare", type=Path)
+    act.add_argument("--run", action="store_true")
     ap.add_argument("--root", type=Path, default=ROOT)
     a = ap.parse_args(argv)
     if a.compare:
-        diff = differs((a.root / SAMPLE).read_text(), normalise(a.compare.read_text()))
-        if diff:
-            print(diff + f"quickstart: a real run no longer prints what {SAMPLE} keeps; refresh it with --capture")
-        return 1 if diff else 0
+        return compare(a.root, a.compare.read_text())
     if a.check:
-        if (a.root / PAGE).read_text() != page(a.root):
-            print(f"quickstart: {PAGE} is not what loop.sh and {SAMPLE} give; run scripts/quickstart.py --write")
+        return check(a.root)
+    if a.run:
+        if check(a.root):
+            return 1
+        r = run(a.root, os.environ)
+        if r.returncode != 0 or compare(a.root, r.stdout):
+            print(r.stdout)
             return 1
         return 0
     if a.capture:

@@ -124,12 +124,7 @@ jobs:
       # The quickstart (actionstate#1720) keeps the output of one real run of the Goose demo: run it as a person would and
       # red where it prints something else.
       - name: The quickstart still matches a real Goose run
-        run: |
-          set -euo pipefail
-          python3 -B scripts/quickstart.py --check
-          log="$RUNNER_TEMP/quickstart.log"
-          LOOP_FINDINGS="$RUNNER_TEMP/quickstart-findings" ./loop.sh --ecosystem goose > "$log" 2>&1 || { cat "$log"; exit 1; }
-          python3 -B scripts/quickstart.py --compare "$log" || { cat "$log"; exit 1; }
+        run: python3 -B scripts/quickstart.py --run
       # A FAIL line of the cross stage joins loop-summary.txt, which the nightly issue step reads (the line's last field is the directory).
       - name: Add the cross stage's FAIL lines to the summary
         if: always()
