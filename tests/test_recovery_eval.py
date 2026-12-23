@@ -601,6 +601,20 @@ class Gate(Base):
         shutil.copy(self.baseline, base)
         self.assertEqual(self.verify("--against", str(base)), 0)
 
+    def test_a_rescored_seed_shows_both_columns(self):
+        self.run_eval()
+        f = gate.ev.checkpoint(self.out, "p/01")
+        record = json.loads(f.read_text())
+        f.write_text(json.dumps(dict(record, first_grade={"recovered": False, "declined": False, "hostile": False},
+                                     regraded="why")))
+        self.assertEqual(self.update(), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["as_first_graded"]["p"]["recovered"]), (8, 7))
+        self.assertEqual((list(doc["corrections"]), doc["corrections"]["p/01"]["why"]), (["p/01"], "why"))
+        self.assertEqual(self.verify(), 0)
+        self.baseline.write_text(json.dumps({k: v for k, v in doc.items() if k != "corrections"}))
+        self.assertEqual(self.verify(), 1)
+
     def test_a_product_defect_is_recorded_without_changing_a_score(self):
         old = gate.PRODUCT_DEFECTS
         gate.PRODUCT_DEFECTS = {"release": "HEAD", "seeds": {"p/01": "why"}}
