@@ -1,0 +1,63 @@
+# The red-team ledger (redteam/README.md): every declared strategy is run against the rehearsal population, and the job
+# fails when a recorded result no longer reproduces. The components float on main (versions.lock), so it also runs
+# nightly.
+name: redteam
+
+on:
+  pull_request:
+    paths: &inputs
+      - "redteam/**"
+      - "tests/test_redteam.py"
+      - "steps/02-book*"
+      - "steps/02-book.d/**"
+      - "steps/12-join.setup.sh"
+      - "steps/finding.py"
+      - "steps/live.py"
+      - "steps/deps.sh"
+      - "steps/cargo-build-cached.sh"
+      - "population/rehearsal/**"
+      - "scripts/resolve_deps.py"
+      - "versions.lock"
+      - ".github/workflows/redteam.yml"
+  push:
+    branches: [main]
+    paths: *inputs
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  redteam:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # capsulectl, which step 02's setup also builds, is Go.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+      - name: Resolve the floating dependencies
+        run: |
+          set -e
+          .github/scripts/git-retry.sh python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
+      - name: Build step 02's verifier
+        run: |
+          set -e
+          export PATH="$PWD/.github/scripts/git-shim:$PATH"
+          bash steps/02-book.setup.sh
+      - name: The ledger's tests
+        env:
+          LOOP_REQUIRE_TOOLS: "1"
+        run: python3 -B -m unittest tests.test_redteam
+      - name: Every recorded result still reproduces
+        run: python3 -B redteam/run.py --all --check
