@@ -198,6 +198,28 @@ class PruneTest(unittest.TestCase):
         self.kept(self.A, *self.A_src)
         self.gone(self.B)
 
+    def test_a_build_named_only_by_an_overridden_block_is_freed(self):
+        # loop#673: a roll appends its block below the old one, which stays in the text but no longer holds
+        self.env.write_text(f"export MESH_LLM_BIN={self.A}/mesh-llm\nexport MESH_LLM_SRC={self.A_src[0]}\n"
+                            f"export MESH_LLM_BIN={self.C}/mesh-llm\nexport MESH_LLM_SRC={self.C_src[0]}\n")
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.gone(self.A, *self.A_src)
+
+    def test_a_build_an_executed_statement_names_stays_even_when_values_override(self):
+        self.env.write_text(f"export MESH_LLM_BIN={self.A}/mesh-llm MESH_LLM_SRC={self.A_src[0]}\n"
+                            f"test -e {self.A}/capsules || return 1\nexport MESH_LLM_BIN={self.C}/mesh-llm MESH_LLM_SRC={self.C_src[0]}\n")
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(self.A)
+
+    def test_an_overridden_value_the_file_reads_stays(self):
+        self.env.write_text(f"export MESH_LLM_BIN={self.A}/mesh-llm\ntest -x \"$MESH_LLM_BIN\" || true\n"
+                            f"export MESH_LLM_BIN={self.C}/mesh-llm\n")
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.kept(self.A)
+
     def test_an_env_file_that_does_not_source_keeps_everything(self):
         self.env.write_text("export X=$(\nthis is not shell\n")
         self.keeps_everything(self.prune())

@@ -15,7 +15,8 @@
 #
 #   start   skip rule (exit 10, "skipped: <reason>"), at most one start per UTC day, one start at a time (11), the
 #           exchange call sites of live_daily.sh unchanged (12), then the real run in its own process group; exit 0.
-#           The day's marker is written before any code from main runs; live_daily.sh itself refuses a busy lab (exit 3)
+#           The day's marker is written before any code from main runs; live_daily.sh takes it back only when the lab stage
+#           failed, before anything was touched or paid (LOOP_LIVE_MARKER, loop#673); live_daily.sh itself refuses a busy lab (exit 3)
 #   status  20 running, 0 finished (prints rc=<live_daily.sh's exit code>), 21 died without a result, 22 killed at the
 #           time limit (TERM to the run's process group, KILL after 60 s)
 #   stage   for a packed run (rc 0, 1 or 8) installs its .tgz, .tgz.sha256 and .json into /tmp/loop-live-out-<name>
@@ -107,8 +108,8 @@ start() {
   rm -f "$STATE/rc" "$STATE/pid"
   echo "$day" > "$STATE/day"
   touch "$STATE/started-$day"
-  nohup setsid bash -c 'echo $$ > "$1"; LOOP_LIVE_ENV="$2" scripts/live_daily.sh; echo $? > "$3"' _ \
-    "$STATE/pid" "$LIVE_ENV" "$STATE/rc" > "$STATE/log" 2>&1 < /dev/null &
+  nohup setsid bash -c 'echo $$ > "$1"; LOOP_LIVE_ENV="$2" LOOP_LIVE_MARKER="$4" scripts/live_daily.sh; echo $? > "$3"' _ \
+    "$STATE/pid" "$LIVE_ENV" "$STATE/rc" "$STATE/started-$day" > "$STATE/log" 2>&1 < /dev/null &
   sleep 3
   pid=$(cat "$STATE/pid" 2> /dev/null) || { echo "run did not record a pid"; exit 1; }
   echo "started day=$day pid=$pid"

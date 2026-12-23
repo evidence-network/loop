@@ -1858,7 +1858,8 @@ stop_nodes() {
 # cmd_prune_stage STAGED_DIR KIT ENVFILE: after a roll onto STAGED_DIR, remove the staged ml-* dirs and src/<name>-<sha> trees under its
 # parent (LAB_STAGE_DIR) that are older than the previous build, so the 30 GiB free-space floor of `stage` holds without a person. The
 # previous build is the staged dir(s) the roll's KIT records in each of this host's *.old.paths. Kept always: STAGED_DIR, the previous build,
-# anything the env file (its text and the values a fresh bash holds after sourcing it), a node's launcher or config.toml or a running
+# anything the env file names (its text, less the plain assignments a later one overrides, so a stale block pins nothing (loop#673),
+# and the values a fresh bash holds after sourcing it), a node's launcher or config.toml or a running
 # process's command line or executable names, and every source tree that a retained build's stamps (mesh-llm.commit, capsules.commit,
 # pay-lightning/pay-lightning.commit) name. "Older" is the marker file's mtime (written once at build, never touched on reuse) for a staged
 # dir and the directory mtime for a source tree, both strictly older than the previous build's marker, so a build newer than the previous one
@@ -1869,6 +1870,30 @@ stop_nodes() {
 prune_keep_all() { echo "prune-stage: keeping everything: $*" >&2; return 0; }
 # prune_named CORPUS PATH: 0 the corpus names PATH, 1 it does not, 2 the search failed.
 prune_named() { local rc=0; grep -qF -- "$2" "$1" || rc=$?; [ "$rc" -le 1 ] || return 2; return "$rc"; }
+# prune_env_text FILE: its text without each `export NAME=literal` assignment that a later such one replaces: a roll appends a block
+# that overrides, so the old one names builds nothing uses (loop#673). Every other statement is kept, and with it what it names, and so
+# is every assignment of a variable the file reads anywhere.
+prune_env_text() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="surrogateescape").read().split("\n")
+one = r"[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:=,+@%-]*"
+plain = re.compile(rf"export(?:[ \t]+{one})+[ \t]*")
+seen, out = set(), []
+for i in range(len(text) - 1, -1, -1):
+    line = text[i]
+    if plain.fullmatch(line) and not (i and text[i - 1].endswith("\\")):
+        keep = []
+        for a in reversed(line.split()[1:]):
+            name = a.split("=", 1)[0]
+            if name not in seen or re.search(r"\$\{?[!#]?%s(?![A-Za-z0-9_])" % name, "\n".join(text)):
+                keep.append(a)
+            seen.add(name)
+        line = " ".join(reversed(keep))
+    out.append(line)
+sys.stdout.buffer.write("\n".join(reversed(out)).encode("utf-8", "surrogateescape") + b"\n")
+PY
+}
 cmd_prune_stage() {
   local D=${1:-} kit=${2:-} envfile=${3:-}
   [ -n "$D" ] && [ -n "$kit" ] && [ -n "$envfile" ] && [ $# -le 3 ] || die "usage: lab.sh [--dry-run] prune-stage <staged-dir> <roll kit> <live env file>"
@@ -1902,10 +1927,10 @@ cmd_prune_stage() {
     [ -f "$p/.asg-lab-rebuild" ] || { prune_keep_all "the previous build $p has no marker"; return 0; }
     if [ -z "$cutoff" ] || [ "$cutoff" -nt "$p/.asg-lab-rebuild" ]; then cutoff="$p/.asg-lab-rebuild"; fi
   done
-  # What names a path: the env file as text and as a fresh bash holds it after sourcing (it may build a path from another variable), every
+  # What names a path: the env file's text (prune_env_text) and as a fresh bash holds it after sourcing (it may build a path from another variable), every
   # node's launcher and config.toml, and every running process's command line (a process that exits meanwhile is no reference).
   corpus=$(mktemp) || { prune_keep_all "no temp file"; return 0; }
-  cat "$envfile" > "$corpus" \
+  prune_env_text "$envfile" > "$corpus" \
     && env -i PATH="$PATH" HOME="${HOME:-/}" USER="${USER:-}" LOGNAME="${LOGNAME:-}" LOOP_LIVE_ENV="$envfile" bash -c 'set -a; . "$1" > /dev/null 2>&1 || exit 1; env' _ "$envfile" >> "$corpus" 2> /dev/null \
     || { rm -f "$corpus"; prune_keep_all "cannot read or source $envfile"; return 0; }
   for n in "${MINE[@]}"; do

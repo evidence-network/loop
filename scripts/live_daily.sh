@@ -278,6 +278,9 @@ roll_lab() {
     || refuse 5 "lab roll not started: ${left}s are left of the run's limit, a stage, put-staged and roll need ${STAGE_TIMEOUT}s+${PUT_TIMEOUT}s+${ROLL_TIMEOUT}s plus ${ROLL_GRACE}s for a rollback; the lab is on its previous build"
   bounded_for "$STAGE_TIMEOUT" 30 "$LAB_SH" stage > "$out" 2> "$LAB_DIR/logs/live-stage.log"
   rc=$?
+  # A stage that failed (its disk floor among the reasons) touched nothing and paid nothing: the day's one start (the mark
+  # ops/live-ci/entry.sh wrote and names here) is given back, so the run can be started again (loop#673).
+  [ "$rc" = 0 ] || [ -z "${LOOP_LIVE_MARKER:-}" ] || rm -f "$LOOP_LIVE_MARKER"
   [ "$rc" = 0 ] || refuse 5 "lab roll: lab.sh stage exited $rc (see $LAB_DIR/logs/live-stage.log); nothing was touched, the lab is on its previous build"
   staged=$(sed -n 's/^export MESH_LLM_BIN=\(.*\)\/mesh-llm$/\1/p' "$out" | head -n 1)
   [ -n "$staged" ] || refuse 5 "lab roll: lab.sh stage printed no staged build (see $out); nothing was touched, the lab is on its previous build"

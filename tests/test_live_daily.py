@@ -485,6 +485,16 @@ class LiveDailyTest(unittest.TestCase):
             self.assertEqual(git("status", "--porcelain", cwd=self.clone), "")
             (self.lab / "run" / "LIVE_RUN").unlink(missing_ok=True)
 
+    def test_only_a_failed_stage_gives_back_the_days_start(self):
+        # loop#673: a stage refused at its disk floor touched and paid nothing
+        mark = self.tmp / "started-today"
+        for env, kept in (({"STUB_STAGE_RC": "1"}, False), ({"STUB_PUTSTAGED_RC": "1"}, True), ({"STUB_ROLL_RC": "1"}, True), ({}, True)):
+            mark.write_text("")
+            (self.tmp / "stubs" / "check.n").unlink(missing_ok=True)
+            self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0", LOOP_LIVE_MARKER=str(mark), **env))
+            self.assertEqual(mark.exists(), kept, env)
+            (self.lab / "run" / "LIVE_RUN").unlink(missing_ok=True)
+
     def test_a_roll_that_leaves_the_check_failing_stops_the_run(self):
         r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,1"))
         self.assertEqual(r.returncode, 5, r.stderr)
