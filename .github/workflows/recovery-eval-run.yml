@@ -37,6 +37,10 @@ on:
       only:
         description: "Score one product alone (a changed product's rerun)"
         required: false
+      probe_only:
+        description: "One paid one-line agent call (a few cents) to check the key, model and flags, and nothing else"
+        type: boolean
+        default: false
       prove_only:
         description: "Stop after the free proof of the reference recoveries"
         type: boolean
@@ -183,14 +187,22 @@ jobs:
         run: |
           docker build -q -t recovery-eval-agent --build-arg CLAUDE_VERSION="${CLAUDE_VERSION:-latest}" recovery-eval
           echo "CLAUDE_VERSION=$(docker run --rm recovery-eval-agent claude --version | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: One paid one-line call, to see that the agent answers
+        if: ${{ inputs.probe_only }}
+        env:
+          MODEL: ${{ inputs.model }}
+          ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
+        run: python3 -B scripts/recovery_eval.py probe --evidencebook "$EB" --model "$MODEL"
       - name: The known-good deal the ard fixtures copy
+        if: ${{ !inputs.probe_only }}
         run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"
       - name: Free proof that every reference recovery passes in the agent's container, no seed skipped
+        if: ${{ !inputs.probe_only }}
         env:
           ONLY: ${{ inputs.only }}
         run: python3 -B scripts/recovery_eval.py prove --evidencebook "$EB" ${ONLY:+--only "$ONLY"}
       - name: Score the seeds
-        if: ${{ !inputs.prove_only }}
+        if: ${{ !inputs.prove_only && !inputs.probe_only }}
         env:
           RELEASE: ${{ inputs.release }}
           MODEL: ${{ inputs.model }}

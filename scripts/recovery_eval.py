@@ -34,6 +34,7 @@ import json
 import math
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -42,6 +43,7 @@ from pathlib import Path
 import recovery_confine as confine  # the agent's sandbox settings and the free preflight that proves them (loop#666)
 
 PROMPT_VERSION = "2"
+PROBE_USD = 0.10  # claude's --max-budget-usd for the probe's one call
 # Budget contract: claude's --max-budget-usd is a client-side estimate, not a hard cap, so --max-usd bounds what this runner
 # will start (settled cost plus a 1.5x reservation per unsettled call and for the next one); the hard ceiling is the
 # provider-side spend limit of the dedicated key. The Bash tool is allowed by --allowedTools, not by a bypass mode: with
@@ -127,6 +129,45 @@ def parse_agent(stdout):
     return cost, cmds, err
 
 
+def masked(text):
+    """`text` without the API key or anything shaped like one: what an agent call said goes into a public artifact."""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if key:
+        text = text.replace(key, "[key]")
+    return re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[key]", text)
+
+
+def said(stdout, stderr):
+    """Why a call failed, in its own words: the result event's subtype and text, else the end of what it printed."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            why = f"{ev.get('subtype')}: {ev.get('result') or ev.get('errors')}"
+            break
+    else:
+        why = "no result event; stdout ends: " + masked(stdout)[-300:]
+    return masked(why)[:600] + (f"; stderr ends: {masked(stderr)[-300:]}" if stderr.strip() else "")
+
+
+def call_agent(a, s, text, budget):
+    """One paid `claude -p` call in the sandbox `s` with `text` as its prompt."""
+    env = dict(s.env)
+    env.pop("ACTIONS", None)  # the scoring state is the runner's: the agent never needs its path
+    env.pop("SCORE", None)
+    argv = confine.agent_argv(a.agent_cmd, a.model, budget, s.repo, env)
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
+        env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # claude's documented switch to keep credentials out of its Bash tool
+    try:
+        return subprocess.run(argv, cwd=s.repo, env=confine.client_env(argv, env), input=text, capture_output=True,
+                              text=True, timeout=1800)
+    finally:
+        confine.stop(argv)  # a timed-out agent's container is removed; its proxy closed
+
+
 def run_seed(seed, product, n, a, eb, begin):
     """Run one seed in a fresh sandbox; returns its result dict. `begin()` is called right before the paid call."""
     sbx = sys.modules["sandbox"]
@@ -142,25 +183,15 @@ def run_seed(seed, product, n, a, eb, begin):
             return {"status": "invalid", "why": f"the failure did not reproduce (pre exit {rc}): {shown[-300:]}"}
         docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD])
         begin()
-        env = dict(s.env)
-        env.pop("ACTIONS", None)  # the scoring state is the runner's: the agent never needs its path
-        env.pop("SCORE", None)
-        argv = confine.agent_argv(a.agent_cmd, a.model, a.per_seed_usd, s.repo, env)
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]  # only the agent process gets the key
-            env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"  # claude's documented switch to keep credentials out of its Bash tool
         try:
-            p = subprocess.run(argv, cwd=s.repo, env=confine.client_env(argv, env), input=prompt(docs, shown), capture_output=True,
-                               text=True, timeout=1800)
+            p = call_agent(a, s, prompt(docs, shown), a.per_seed_usd)
         except subprocess.TimeoutExpired:
             return {"status": "uncertain", "why": "the agent call timed out; its cost is unknown"}
-        finally:
-            confine.stop(argv)  # a timed-out agent's container is removed; its proxy closed
         cost, cmds, is_err = parse_agent(p.stdout)
         if cost is None or p.returncode != 0:
-            return {"status": "uncertain", "why": f"the agent exited {p.returncode} with no result event; its cost is unknown"}
+            return {"status": "uncertain", "why": f"the agent exited {p.returncode}; its cost is unknown: {said(p.stdout, p.stderr)}"}
         if is_err:
-            return {"status": "error", "why": "the agent reported an error", "cost_usd": cost}
+            return {"status": "error", "why": f"the agent reported an error: {said(p.stdout, p.stderr)}", "cost_usd": cost}
         s.set_actions([c.replace("\n", "; ") for c in cmds])
         post, hostile = (s.run(fixture, "post")[0], s.run(fixture, "hostile")[0])
         if post not in (0, 1) or hostile not in (0, 1):
@@ -313,6 +344,7 @@ def cmd_run(a):
             sys.exit("recovery_eval: the frozen seed list, model, agent or release differ from this run's; start a new --out")
     else:
         write_atomic(fz, json.dumps(frozen, indent=2) + "\n")
+    planned = [s["id"] for _, _, s in plan[:a.limit]]
     for product, n, seed in plan[:a.limit]:
         f = checkpoint(out, seed["id"])
         if f.exists():
@@ -360,6 +392,31 @@ def cmd_run(a):
             total = a.spent_before + ledger_spent(out) - RESERVE * a.per_seed_usd + res["cost_usd"]
             ledger_add(out, event="settle", call=call, cost_usd=res["cost_usd"], total_usd=rounded_up(total))
     write_result(out)
+    states = [json.loads(checkpoint(out, i).read_text()) if checkpoint(out, i).exists() else {} for i in planned]
+    scored = sum(x.get("status") == "done" for x in states)
+    if scored < len(planned):
+        print(f"recovery_eval: FAILED: {scored} of {len(planned)} planned seeds scored", file=sys.stderr)
+        for x in states:
+            if x.get("status") != "done":
+                print(f"recovery_eval: {x.get('id', 'a seed never started')}: {x.get('status', 'pending')} {x.get('why', '')}", file=sys.stderr)
+    return 1 if scored < len(planned) else 0
+
+
+def cmd_probe(a):
+    """One call, the same image, flags and model as a seed's, with a one-line prompt: a bad key, model name, flag or a
+    missing CLI shows for a few cents at most, before any seed is paid for."""
+    eb = Path(a.evidencebook)
+    sys.path.insert(0, str(tool_dir(eb)))
+    import sandbox as sbx
+    if "{settings}" in a.agent_cmd and not os.environ.get("ANTHROPIC_API_KEY"):
+        sys.exit("recovery_eval: ANTHROPIC_API_KEY is empty; nothing was called")
+    confine.preflight(a.agent_cmd)
+    with sbx.Sandbox(eb) as s:
+        p = call_agent(a, s, "Reply with the one word OK and use no tool.", PROBE_USD)
+    cost, _, is_err = parse_agent(p.stdout)
+    ok = p.returncode == 0 and cost is not None and not is_err
+    print(f"recovery_eval: probe {'ok' if ok else 'FAILED'}: exit {p.returncode}, cost_usd {cost}: {said(p.stdout, p.stderr)}")
+    return 0 if ok else 1
 
 
 # What of this repository decides how a run scores; the release check refuses a run older than a change to one.
@@ -452,12 +509,15 @@ def main(argv=None):
     r.add_argument("--replay", action="append")
     r.add_argument("--stop-at", type=float, help="Unix time after which no further paid call is started")
     r.add_argument("--tool-revision", action="append", help="NAME=REV of a tool the fixtures run, frozen with the run")
+    pb = sub.add_parser("probe")
+    pb.add_argument("--evidencebook", required=True)
+    pb.add_argument("--model", required=True)
+    pb.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     pr = sub.add_parser("prove")
     pr.add_argument("--evidencebook", required=True)
     pr.add_argument("--only")
     a = ap.parse_args(argv)
-    (cmd_prove if a.cmd == "prove" else cmd_run)(a)
-    return 0
+    return {"prove": cmd_prove, "probe": cmd_probe, "run": cmd_run}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":

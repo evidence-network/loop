@@ -379,6 +379,35 @@ class Runner(Base):
         self.assertEqual((self.tmp / "argv").read_text().splitlines(), ["two words"])
 
 
+class Failures(Base):
+    ARGV = ["--release", "HEAD", "--model", "m1", "--max-usd", "10"]
+
+    def main(self, *cmd):
+        return ev.main([cmd[0], "--evidencebook", str(self.eb), "--model", "m1", "--agent-cmd", f"bash {self.agent_sh}", *cmd[1:]])
+
+    def run_rc(self):
+        return self.main("run", "--out", str(self.out), "--release", "HEAD", "--max-usd", "10", "--limit", "1")
+
+    def test_a_run_that_scores_every_planned_seed_ends_zero(self):
+        self.assertEqual(self.run_rc(), 0)
+
+    def test_a_run_that_scores_fewer_ends_red_and_keeps_the_error_with_the_key_masked(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test-123"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        self.set_agent([], exit_code=1, with_result=False)
+        self.agent_sh.write_text("cat > /dev/null\necho 'invalid x-api-key sk-ant-test-123' >&2\nexit 1\n")
+        self.assertEqual(self.run_rc(), 1)
+        why = json.loads((self.out / "seeds" / "p__01.json").read_text())["why"]
+        self.assertIn("invalid x-api-key [key]", why)
+        self.assertNotIn("sk-ant-test", why)
+
+    def test_probe(self):
+        self.set_agent([])
+        self.assertEqual(self.main("probe"), 0)
+        self.set_agent([], exit_code=1)
+        self.assertEqual(self.main("probe"), 1)
+
+
 class Prove(Base):
     """The free proof of the reference recoveries: here the container is replaced by running the same command on the host."""
 
