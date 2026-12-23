@@ -633,6 +633,15 @@ class Gate(Base):
         self.assertEqual(self.update(None, "--rebaseline"), 0)
         self.assertEqual(self.verify("--against", str(base)), 0)
 
+    def test_overwriting_the_old_findings_does_not_hide_a_drop(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        self.change_seed(0)
+        shutil.rmtree(self.out)
+        self.run_eval()
+        self.fail_seed(self.out, "p/02")
+        self.assertEqual(self.update(None, "--rebaseline"), 1)
+
     def test_verify_refuses_a_changed_seed_baseline_that_drops_another_seed(self):
         self.run_eval()
         self.assertEqual(self.update(), 0)

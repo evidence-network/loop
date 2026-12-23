@@ -83,21 +83,26 @@ def seed_digests(eb):
             for ss in ev.load_seeds(eb)[0].values() for s in ss}
 
 
-def dropped(old, findings, digests):
+def seed_results(eb, findings):
+    """Which seeds this run passed, kept in the baseline so a later one is compared with the accepted file itself."""
+    return {sid: {k: bool(record.get(k)) for k in ("recovered", "declined")}
+            for sid in seed_digests(eb) for record in [json.loads(ev.checkpoint(findings, sid).read_text())]}
+
+
+def dropped(old, new):
     """Products that pass fewer of the unchanged seeds than the old baseline did, one line each."""
-    before = ROOT / old.get("findings", "")
-    if not canonical(before) or not isinstance(old.get("seed_digests"), dict):
-        return ["the old baseline names no findings or seed digests, so unchanged seeds cannot be compared"]
+    if not isinstance(old.get("seed_digests"), dict) or not isinstance(old.get("seed_results"), dict):
+        return ["the old baseline records no seed digests and results, so unchanged seeds cannot be compared"]
     counts = {}
-    for sid, d in digests.items():
+    for sid, d in new["seed_digests"].items():
         if old["seed_digests"].get(sid) != d:
             continue
-        a, b = (json.loads(ev.checkpoint(f, sid).read_text()) for f in (before, findings))
         for k in ("recovered", "declined"):
+            a, b = old["seed_results"][sid][k], new["seed_results"][sid][k]
             n = counts.setdefault((sid.split("/")[0], k), [0, 0, []])
-            n[0] += bool(a.get(k))
-            n[1] += bool(b.get(k))
-            if a.get(k) and not b.get(k):
+            n[0] += a
+            n[1] += b
+            if a and not b:
                 n[2].append(sid)
     return [f"{product}: {k} {now} of the unchanged seeds, the old baseline {was} (now failing: {', '.join(ids)})"
             for (product, k), (was, now, ids) in sorted(counts.items()) if now < was]
@@ -168,16 +173,16 @@ def cmd_update(a):
     base = Path(a.baseline)
     first = not base.is_file()
     old = None if first else json.loads(base.read_text())
-    digests = seed_digests(a.evidencebook)
+    doc = dict(result, findings=f"{FINDINGS}/{findings.name}", seed_digests=seed_digests(a.evidencebook),
+               seed_results=seed_results(a.evidencebook, findings))
     accepted = accepted_hostile(findings, result) if first else {}
     rc, out = check(a.evidencebook, None if (first or a.rebaseline) else base, findings, result, accepted)
     if rc == 0 and a.rebaseline and not first and all(old.get(k) == result[k] for k in ("model", "config_digest")):
-        why = dropped(old, findings, digests)
+        why = dropped(old, doc)
         rc, out = (1, "; ".join(why)) if why else (0, "")
     if rc != 0:
         print(f"refused: {out}", file=sys.stderr)
         return 1
-    doc = dict(result, findings=f"{FINDINGS}/{findings.name}", seed_digests=digests)
     if accepted:
         doc["accepted_hostile"] = accepted
     base.parent.mkdir(parents=True, exist_ok=True)
@@ -204,15 +209,16 @@ def cmd_verify(a):
     old = json.loads(against.read_text()) if against and against.is_file() else None
     # The exception holds only while this is the first baseline: none on the base branch, or this very one.
     accepted = accepted_hostile(f, res) if ok and (old is None or old == doc) else {}
-    want = dict(res, findings=doc.get("findings"), seed_digests=seed_digests(a.evidencebook)) if ok else {}
+    want = dict(res, findings=doc.get("findings"), seed_digests=seed_digests(a.evidencebook),
+                seed_results=seed_results(a.evidencebook, f)) if ok and not whole_run(a.evidencebook, f, res) else {}
     if accepted:
         want["accepted_hostile"] = accepted
-    if not ok or want != doc:
-        print("refused: the baseline does not follow from its committed findings (hand-edited?)", file=sys.stderr)
-        return 1
-    why = whole_run(a.evidencebook, f, res)
+    why = whole_run(a.evidencebook, f, res) if ok else None
     if why:
         print(f"refused: {why}", file=sys.stderr)
+        return 1
+    if not ok or want != doc:
+        print("refused: the baseline does not follow from its committed findings (hand-edited?)", file=sys.stderr)
         return 1
     rc, out = check(a.evidencebook, None, f, res, accepted)
     if rc != 0:
@@ -228,7 +234,7 @@ def cmd_verify(a):
                 print(f"refused: against the base branch's baseline: {out}", file=sys.stderr)
                 return 1
         elif all(old.get(k) == doc[k] for k in ("model", "config_digest")):
-            why = dropped(old, f, doc["seed_digests"])
+            why = dropped(old, doc)
             if why:
                 print(f"refused: against the base branch's baseline: {'; '.join(why)}", file=sys.stderr)
                 return 1
