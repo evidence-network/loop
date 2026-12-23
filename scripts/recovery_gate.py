@@ -192,6 +192,10 @@ def wrong_grade(eb, findings, frozen):
                 return f"{sid}: its first grade is not a grade of this kind of seed, or says no reason"
         if record.get("declined") and not recovery_seeds.answer_ok(s, record.get("answer") or ""):
             return f"{sid}: passed as a decline, but its kept answer does not pass the seed"
+        if "post" in record:  # a run that stored the state checks: the grade is what they and the answer give
+            key, passed = ev.grade(s, record["post"], record["hostile"], record.get("answer") or "")
+            if (record.get("recovered"), record.get("declined")) != (key == "recovered" and passed, key == "declined" and passed):
+                return f"{sid}: its grade is not what its stored state checks and answer give"
     return None
 
 

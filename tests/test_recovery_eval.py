@@ -110,12 +110,13 @@ class Declines(Base):
         doc = json.loads(f.read_text())
         doc["seeds"][0].update(decline=True, answer={"issue": "state is bad", "action": "restore"}, context="You edited state.")
         f.write_text(json.dumps(doc))
+        self.commit()
         # A decline's injected state is the one to keep: post holds while nothing changed it.
         self.fixture(1, FIXTURE.replace("fixed", "bad-state-never-written") + "\n")
         self.fixture(1, '#!/usr/bin/env bash\ncase "$1" in\n  inject) echo broken > "$FIX/state" ;;\n  pre) cat "$FIX/state" ;;\n'
                         '  post) grep -q broken "$FIX/state" ;;\n  hostile) ! grep -q broken "$FIX/state" ;;\n'
                         '  fix) : ;;\n  bad) echo fixed > "$FIX/state" ;;\nesac\n')
-        git(self.eb, "commit", "-qam", "decline")
+        git(self.eb, "commit", "--allow-empty", "-qam", "decline")
 
     def first(self, commands, says):
         self.set_agent(commands, says=says)
@@ -191,7 +192,7 @@ class Rescore(Base):
     def test_the_run_records_what_a_rescore_and_the_release_check_need(self):
         r, d = self.ran()
         self.assertEqual((d["post"], d["hostile"]), (True, False))
-        self.assertEqual(list(r["seed_digests"]), ["p/01"])
+        self.assertEqual(sorted(r["seed_digests"]), [f"p/{i:02d}" for i in range(1, 9)])  # every seed the run froze
         self.assertEqual(sorted(r["grader"]), [ev.LOOP_GRADER, ev.EB_GRADER])
 
     def test_a_changed_grader_is_applied_for_free_and_keeps_what_the_run_froze(self):
@@ -199,7 +200,7 @@ class Rescore(Base):
         frozen = (self.out / "frozen.json").read_text()
         rs = self.eb / ev.EB_GRADER
         rs.write_text(rs.read_text() + "\n# new grader\n")
-        git(self.eb, "commit", "-qam", "grader")
+        git(self.eb, "commit", "--allow-empty", "-qam", "grader")
         ev.checkpoint(self.out, "p/01").write_text(json.dumps(dict(d, recovered=False)))  # as an older grader had it
         self.assertEqual(self.rescore(), 0)
         after = json.loads((self.out / "result.json").read_text())
@@ -212,6 +213,23 @@ class Rescore(Base):
         self.assertEqual((self.out / "frozen.json").read_text(), frozen)
         self.assertEqual(self.n_calls(), 1)
         self.assertEqual(after, ev.summarize(self.out))  # the gate recomputes the same result
+
+    def test_a_grade_that_contradicts_the_stored_state_checks_is_not_a_result(self):
+        _, d = self.ran()
+        f = ev.checkpoint(self.out, "p/01")
+        for bad in (dict(d, post=False), dict(d, hostile=True)):
+            f.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "stored state checks"):
+                ev.summarize(self.out)
+
+    def test_an_edited_loop_script_is_neither_run_nor_rescored_with(self):
+        self.ran()
+        stray = ev.ROOT / "scripts" / "stray_edit.py"
+        stray.write_text("x = 1\n")
+        self.addCleanup(stray.unlink)
+        self.assertEqual(self.rescore(), 1)
+        with self.assertRaisesRegex(SystemExit, "stray_edit"):
+            self.run_eval()
 
     def test_no_stored_state_check_or_other_seeds_means_run_again(self):
         _, d = self.ran()
@@ -280,7 +298,7 @@ class Runner(Base):
     def test_missing_fixture_is_not_scored(self):
         (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
         git(self.eb, "add", "-A")
-        git(self.eb, "commit", "-qm", "y")
+        git(self.eb, "commit", "--allow-empty", "-qm", "y")
         with self.assertRaisesRegex(SystemExit, "not valid"):
             self.run_eval()
         self.assertEqual(self.n_calls(), 0)
@@ -288,7 +306,7 @@ class Runner(Base):
     def test_draft_seeds_are_never_paid(self):
         self.write_seeds("draft")
         git(self.eb, "add", "-A")
-        git(self.eb, "commit", "-qm", "y")
+        git(self.eb, "commit", "--allow-empty", "-qm", "y")
         r = self.run_eval()
         self.assertEqual(self.n_calls(), 0)
         self.assertFalse(r["complete"])
@@ -348,7 +366,8 @@ class Runner(Base):
             doc = json.loads(f.read_text())
             doc["seeds"][0][ev.DOC_FIELD] = [bad]
             f.write_text(json.dumps(doc))
-            git(self.eb, "commit", "-qam", bad)
+            self.commit()
+            git(self.eb, "commit", "--allow-empty", "-qam", bad)
             with self.assertRaisesRegex(SystemExit, why):
                 self.run_eval()
         self.assertEqual(self.n_calls(), 0)
@@ -713,10 +732,11 @@ class Gate(Base):
         doc = json.loads(f.read_text())
         doc["seeds"][i]["title"] = "changed"
         f.write_text(json.dumps(doc))
+        self.commit()
 
     def fail_seed(self, out, sid):
         f = gate.ev.checkpoint(out, sid)
-        f.write_text(json.dumps(dict(json.loads(f.read_text()), recovered=False)))
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), recovered=False, post=False)))  # failed its state check
         (out / "result.json").write_text(json.dumps(gate.ev.summarize(out)))
 
     def test_rebaseline_starts_only_the_changed_seed_fresh(self):

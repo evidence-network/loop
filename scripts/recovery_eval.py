@@ -43,6 +43,7 @@ from pathlib import Path
 import recovery_confine as confine  # the agent's sandbox settings and the free preflight that proves them (loop#666)
 from recovery_grade import (EB_GRADER, LOOP_GRADER, NOT_SCORED, RESCORE, first_call_date, grade, sha, summarize, usable_cost)  # noqa: E402
 
+ROOT = Path(__file__).resolve().parent.parent
 PROMPT_VERSION = "3"
 PROBE_USD = 0.10  # claude's --max-budget-usd for the probe's one call
 # Budget contract: claude's --max-budget-usd is a client-side estimate, not a hard cap, so --max-usd bounds what this runner
@@ -80,6 +81,14 @@ def uncommitted(eb, seen):
     tracked = git(eb, "status", "--porcelain", "--untracked-files=no", "--", "test/recovery-eval", *seen)
     added = git(eb, "status", "--porcelain", "--untracked-files=all", "--", "test/recovery-eval", cache)
     return sorted({line.split(maxsplit=1)[1] for line in (tracked + "\n" + added).splitlines() if line.strip()})
+
+
+def loop_dirty():
+    """This repository's scripts that differ from HEAD: a run or a rescore records HEAD's object ids for them."""
+    out = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=all", "--", "scripts",
+                          "recovery-eval", ".github/workflows/recovery-eval-run.yml", ":(exclude,glob)**/__pycache__/**"],
+                         check=True, capture_output=True, text=True).stdout
+    return sorted({line.split(maxsplit=1)[1] for line in out.splitlines() if line.strip()})
 
 
 def write_atomic(path, text):
@@ -387,7 +396,7 @@ def cmd_run(a):
     declared = json.loads((tool_dir(eb) / "products.json").read_text()).get("agent_sees", {})
     seen = {p for paths in declared.values() for p in paths} | {
         d for ss in seeds.values() for s in ss for d in s[DOC_FIELD] if ":" not in d}
-    dirty = uncommitted(eb, sorted(seen))
+    dirty = uncommitted(eb, sorted(seen)) + loop_dirty()
     if dirty:
         sys.exit(f"recovery_eval: the checkout differs from HEAD, so the run could not be recorded as HEAD's: "
                  f"{', '.join(dirty[:5])}; nothing was reserved")
@@ -496,8 +505,8 @@ def cmd_rescore(a):
     if lacking:  # before anything is written
         print(f"recovery_eval: not rescored: no stored state check for {', '.join(lacking[:5])}; run it again", file=sys.stderr)
         return 1
-    if uncommitted(eb, []):
-        print("recovery_eval: not rescored: the evidencebook checkout differs from HEAD", file=sys.stderr)
+    if uncommitted(eb, []) or loop_dirty():
+        print("recovery_eval: not rescored: a checkout holding a grader differs from HEAD", file=sys.stderr)
         return 1
     grader = grader_ids(eb)
     for f, d in records:
