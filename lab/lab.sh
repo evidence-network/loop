@@ -836,6 +836,9 @@ node_config() {
   local name=$1
   # The grant lets mesh-llm ask the plugin's admission hook at backend_selected (capsules-plugin INSTALL.md,
   # "Admit or refuse peers"); without it the plugin is never asked and seals no admission_decision (step 04).
+  # An explicit grant replaces what the plugin declares, so it names all of it (loop#677): the request_received phase, the two
+  # request headers and metadata. Since mesh-llm 0.81 the client nonce reaches the plugin only as a granted header, and without
+  # it the two halves of a deal are never tied (step 05). No body is granted.
   # deadline_ms 30000 is the host's maximum. The host takes the smaller of this grant and what the plugin declares (capsules
   # declares 30000 since Mesh-LLM/capsules-plugin#538, and declared 2000 before it, which cut a cold deposit payment off), and then
   # gives every hook of the phase the smallest of those. pay-lightning's hook, on the same phase, waits up to 28 s for the seller;
@@ -845,7 +848,8 @@ node_config() {
   # plugin keeps its required startup.
   printf 'version = 1\n\n[[plugin]]\nname = "capsules"\nenabled = true\ncommand = "%s"\nargs = []\n' "$(cap_cmd "$name")"
   printf '\n[plugin.openai_exchange_grant]\nendpoints = ["chat_completions", "completions", "responses"]\n'
-  printf 'phases = ["backend_selected"]\nadmission = true\ndeadline_ms = 30000\nmax_body_bytes = 1048576\n'
+  printf 'phases = ["request_received", "backend_selected"]\nmetadata = true\n'
+  printf 'headers = ["x-capsule-client-nonce", "x-mesh-twin-bracket"]\nadmission = true\ndeadline_ms = 30000\nmax_body_bytes = 1048576\n'
   printf 'max_queue_bytes = 4194304\nmax_in_flight = 32\nfailure_policy = "required"\n'
   # LAB-ONLY FAULT INJECTION (LAB_TWINS=1, twin B only): a per-model system prompt, so this node's answer
   # differs from twin A's under the same model hash and weights digest. Written to twin-fault.json by `twins`.

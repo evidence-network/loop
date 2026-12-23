@@ -286,7 +286,11 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.count("[plugin.openai_exchange_grant]"), 3)
         self.assertEqual(r.stdout.count("admission = true"), 3)
-        self.assertEqual(r.stdout.count('phases = ["backend_selected"]'), 3)
+        # loop#677: the whole declared grant, or the client nonce never reaches the plugin and no deal is tied
+        for line in ('phases = ["request_received", "backend_selected"]', "metadata = true",
+                     'headers = ["x-capsule-client-nonce", "x-mesh-twin-bracket"]'):
+            self.assertEqual(r.stdout.count(line), 3, line)
+        self.assertNotIn("request_body = true", r.stdout)
 
     def test_without_lab_twins_the_lab_is_three_nodes_with_no_fault(self):
         r = lab_sh("--dry-run", "start", env=self.env)
