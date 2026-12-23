@@ -401,11 +401,19 @@ class Failures(Base):
         self.assertIn("invalid x-api-key [key]", why)
         self.assertNotIn("sk-ant-test", why)
 
-    def test_probe(self):
+    def probe(self, spent="0"):
+        return self.main("probe", "--out", str(self.out), "--max-usd", "2", "--total-usd", "40", "--spent-before", spent)
+
+    def test_probe_reserves_settles_and_keeps_to_the_budget(self):
         self.set_agent([])
-        self.assertEqual(self.main("probe"), 0)
+        self.assertEqual(self.probe("13.5"), 0)
+        rows = [json.loads(x) for x in (self.out / "ledger.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["event"], r["total_usd"]) for r in rows], [("reserve", 13.65), ("settle", 13.6)])
         self.set_agent([], exit_code=1)
-        self.assertEqual(self.main("probe"), 1)
+        self.assertEqual(self.probe(), 1)
+        self.assertEqual(json.loads((self.out / "ledger.jsonl").read_text().splitlines()[-1])["event"], "reserve")
+        with self.assertRaises(SystemExit):
+            self.probe("39.9")
 
 
 class Prove(Base):

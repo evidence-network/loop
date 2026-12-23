@@ -68,6 +68,11 @@ jobs:
         run: |
           echo "a re-run repeats the old spent_before: dispatch the workflow again with the total spent by now" >&2
           exit 2
+      - name: One thing per dispatch
+        if: ${{ inputs.prove_only && inputs.probe_only }}
+        run: |
+          echo "prove_only is free and probe_only pays: choose one" >&2
+          exit 2
       - name: The spend cap of one run
         env:
           MAX_USD: ${{ inputs.max_usd }}
@@ -191,8 +196,13 @@ jobs:
         if: ${{ inputs.probe_only }}
         env:
           MODEL: ${{ inputs.model }}
+          MAX_USD: ${{ inputs.max_usd }}
+          SPENT_BEFORE: ${{ inputs.spent_before }}
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
-        run: python3 -B scripts/recovery_eval.py probe --evidencebook "$EB" --model "$MODEL"
+        run: |
+          [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 40" >&2; exit 2; }
+          python3 -B scripts/recovery_eval.py probe --evidencebook "$EB" --model "$MODEL" --out "$OUT" \
+            --max-usd "$MAX_USD" --total-usd 40 --spent-before "$SPENT_BEFORE"
       - name: The known-good deal the ard fixtures copy
         if: ${{ !inputs.probe_only }}
         run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"

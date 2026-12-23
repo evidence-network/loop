@@ -410,10 +410,18 @@ def cmd_probe(a):
     import sandbox as sbx
     if "{settings}" in a.agent_cmd and not os.environ.get("ANTHROPIC_API_KEY"):
         sys.exit("recovery_eval: ANTHROPIC_API_KEY is empty; nothing was called")
+    reserve = RESERVE * PROBE_USD
+    if reserve > a.max_usd or a.spent_before + reserve > a.total_usd:
+        sys.exit(f"recovery_eval: the probe's {reserve} could pass the cap {a.max_usd} or {a.total_usd} over all runs; nothing was called")
     confine.preflight(a.agent_cmd)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
     with sbx.Sandbox(eb) as s:
+        ledger_add(out, event="reserve", call="probe", usd=reserve, total_usd=rounded_up(a.spent_before + reserve))  # before the paid call
         p = call_agent(a, s, "Reply with the one word OK and use no tool.", PROBE_USD)
     cost, _, is_err = parse_agent(p.stdout)
+    if cost is not None and p.returncode == 0:  # a failed call keeps its reservation: what it cost is unknown
+        ledger_add(out, event="settle", call="probe", cost_usd=cost, total_usd=rounded_up(a.spent_before + cost))
     ok = p.returncode == 0 and cost is not None and not is_err
     print(f"recovery_eval: probe {'ok' if ok else 'FAILED'}: exit {p.returncode}, cost_usd {cost}: {said(p.stdout, p.stderr)}")
     return 0 if ok else 1
@@ -512,6 +520,10 @@ def main(argv=None):
     pb = sub.add_parser("probe")
     pb.add_argument("--evidencebook", required=True)
     pb.add_argument("--model", required=True)
+    pb.add_argument("--out", required=True)
+    pb.add_argument("--max-usd", type=usd, required=True)
+    pb.add_argument("--total-usd", type=usd, required=True)
+    pb.add_argument("--spent-before", type=usd, required=True)
     pb.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     pr = sub.add_parser("prove")
     pr.add_argument("--evidencebook", required=True)
