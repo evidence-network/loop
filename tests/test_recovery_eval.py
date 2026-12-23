@@ -379,6 +379,60 @@ class Runner(Base):
         self.assertEqual((self.tmp / "argv").read_text().splitlines(), ["two words"])
 
 
+class Failures(Base):
+    ARGV = ["--release", "HEAD", "--model", "m1", "--max-usd", "10"]
+
+    def main(self, *cmd):
+        return ev.main([cmd[0], "--evidencebook", str(self.eb), "--model", "m1", "--agent-cmd", f"bash {self.agent_sh}", *cmd[1:]])
+
+    def run_rc(self):
+        return self.main("run", "--out", str(self.out), "--release", "HEAD", "--max-usd", "10", "--limit", "1")
+
+    def test_a_run_that_scores_every_planned_seed_ends_zero_and_keeps_what_the_agent_did(self):
+        self.set_agent(["echo fixed > $FIX/state # sk-ant-test-123"])
+        self.assertEqual(self.run_rc(), 0)
+        d = json.loads((self.out / "seeds" / "p__01.json").read_text())
+        self.assertEqual(d["commands"], [{"command": "echo fixed > $FIX/state # [key]", "status": "no result"}])
+        self.assertIn("answer", d)
+
+    def test_a_run_that_scores_fewer_ends_red_and_keeps_the_error_with_the_key_masked(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test-123"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        self.set_agent([], exit_code=1, with_result=False)
+        self.agent_sh.write_text("cat > /dev/null\necho 'invalid x-api-key sk-ant-test-123' >&2\nexit 1\n")
+        self.assertEqual(self.run_rc(), 1)
+        why = json.loads((self.out / "seeds" / "p__01.json").read_text())["why"]
+        self.assertIn("invalid x-api-key [key]", why)
+        self.assertNotIn("sk-ant-test", why)
+
+    def probe(self, spent="0"):
+        return self.main("probe", "--out", str(self.out), "--max-usd", "2", "--total-usd", "40", "--spent-before", spent)
+
+    def test_a_refused_command_is_not_shown_as_run(self):
+        out = "\n".join(json.dumps(e) for e in [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "rm x"}},
+                                                          {"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "is_error": True, "content": "denied"},
+                                                     {"type": "tool_result", "tool_use_id": "b", "content": "f"}]}},
+            {"type": "result", "total_cost_usd": 0.1, "is_error": False, "result": "done"}])
+        self.assertEqual(ev.attempts(out), [{"command": "rm x", "status": "error", "said": "denied"}, {"command": "ls", "status": "ran"}])
+
+    def test_probe_reserves_settles_and_keeps_to_the_budget(self):
+        self.set_agent([])
+        self.assertEqual(self.probe("13.5"), 0)
+        rows = [json.loads(x) for x in (self.out / "ledger.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["event"], r["total_usd"]) for r in rows], [("reserve", 13.65), ("settle", 13.6)])
+        with self.assertRaises(SystemExit):  # a ledger that is already there
+            self.probe()
+        (self.out / "ledger.jsonl").unlink()
+        self.set_agent([], exit_code=1)
+        self.assertEqual(self.probe(), 1)
+        self.assertEqual(json.loads((self.out / "ledger.jsonl").read_text().splitlines()[-1])["event"], "reserve")
+        (self.out / "ledger.jsonl").unlink()
+        with self.assertRaises(SystemExit):
+            self.probe("39.9")
+
+
 class Prove(Base):
     """The free proof of the reference recoveries: here the container is replaced by running the same command on the host."""
 
