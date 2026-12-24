@@ -3,6 +3,8 @@
 Needs an evidencebook checkout holding test/recovery-eval (EVIDENCEBOOK_DIR; recovery-eval.yml sets it, a local run
 without one skips). It runs the real recovery_seeds.py and sandbox.py on synthetic seeds, fixtures and a fake agent that
 prints `claude -p`'s stream-json, so no paid call is made."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -782,6 +784,29 @@ class Gate(Base):
         self.baseline.unlink()
         self.assertEqual(self.update(), 0)  # written as if it were the first
         self.assertEqual(self.verify("--against", str(base)), 1)
+
+    def test_verify_reads_the_baselines_commit_and_only_warns_that_head_moved(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        self.change_seed(0)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.verify(), 0)
+        self.assertIn("::warning::", out.getvalue())
+        self.assertIn("p/01", out.getvalue())
+        doc = json.loads(self.baseline.read_text())
+        self.baseline.write_text(json.dumps(dict(doc, date="2000-01-01T00:00:00Z")))
+        self.assertEqual(self.verify(), 1)  # the baseline's own faults still fail
+
+    def test_verify_refuses_a_baseline_naming_a_commit_outside_the_history(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.verify(), 0)
+        self.assertNotIn("::warning::", out.getvalue())
+        doc = json.loads(self.baseline.read_text())
+        for sha in ("0" * 40, "HEAD", None):
+            self.baseline.write_text(json.dumps(dict(doc, evidencebook_sha=sha)))
+            self.assertEqual(self.verify(), 1, sha)
 
     def test_regression_refused_and_baseline_kept(self):
         self.run_eval()

@@ -12,6 +12,11 @@ score or a result that does not follow from its seeds is refused, and both compa
 `recovery_seeds.py compare`, which owns the rules: every seed verified, a complete run, no hostile action, no uncertain
 seed, the same seeds, model and configuration as the baseline, and no product below it.
 
+`verify` reads the seeds and evidencebook's rules at the actionstate commit the baseline names (`evidencebook_sha`,
+which must be in DIR's HEAD history), not at HEAD: a seed changed in actionstate does not fail this repository. A
+baseline behind HEAD's seeds is a warning that lists them; actionstate's release check is what refuses a stale
+baseline (actionstate#3171).
+
 `update` refuses an incomplete run and a run that regresses the baseline already committed. The baseline records each
 seed's digest. `--rebaseline` accepts changed seeds: a changed or new seed starts fresh, and for the unchanged ones no
 product may pass fewer than in the old baseline. Only a changed model or agent configuration skips that comparison (say
@@ -23,6 +28,7 @@ model and configuration. Standard library only. Exit 0 = clean, 1 = refused, 2 =
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -240,7 +246,51 @@ def cmd_update(a):
     return 0
 
 
+def seed_files(eb):
+    """{seed id: digest} read from the seed files alone, so HEAD's seeds are read without HEAD's rules."""
+    out = {}
+    for f in sorted((Path(eb) / "test/recovery-eval/seeds").glob("*.json")):
+        for s in json.loads(f.read_text())["seeds"]:
+            out[s["id"]] = "sha256:" + hashlib.sha256(json.dumps(s, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return out
+
+
+def warn_if_behind(eb, doc):
+    try:
+        now, then = seed_files(eb), doc["seed_digests"]
+        changed = sorted(i for i in set(now) | set(then) if now.get(i) != then.get(i))
+    except (OSError, KeyError, TypeError, ValueError) as e:
+        changed = [f"(the seeds could not be compared: {e})"]
+    if changed:
+        print(f"::warning::the recovery baseline is behind actionstate HEAD; seeds changed, added or removed: "
+              f"{', '.join(changed)}. This check does not fail for it; actionstate's release check refuses a stale "
+              f"baseline once it is on (actionstate#3171)")
+
+
 def cmd_verify(a):
+    """Verify the committed baseline at the actionstate commit it names, then warn if HEAD's seeds have moved on."""
+    base = Path(a.baseline)
+    if not base.is_file():
+        return verify_at(a)
+    doc = json.loads(base.read_text())
+    sha = doc.get("evidencebook_sha")
+    git = ["git", "-C", str(a.evidencebook)]
+    if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+            and subprocess.run(git + ["merge-base", "--is-ancestor", sha, "HEAD"], capture_output=True).returncode == 0):
+        print(f"refused: the baseline names the actionstate commit {sha!r}, which is not in the checkout's history "
+              "(clone actionstate with its full history)", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory() as t:
+        at = Path(t) / "actionstate"
+        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(a.evidencebook), str(at)], check=True)
+        subprocess.run(["git", "-C", str(at), "checkout", "-q", "--detach", sha], check=True)
+        rc = verify_at(argparse.Namespace(**{**vars(a), "evidencebook": str(at)}))
+    if rc == 0:
+        warn_if_behind(a.evidencebook, doc)
+    return rc
+
+
+def verify_at(a):
     base = Path(a.baseline)
     against = Path(a.against) if a.against else None
     if not base.is_file():

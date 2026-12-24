@@ -46,7 +46,7 @@ jobs:
       - name: evidencebook main, resolved now
         id: eb
         run: |
-          git clone --depth 1 https://github.com/action-state-group/evidencebook.git "$RUNNER_TEMP/evidencebook"
+          git clone https://github.com/action-state-group/actionstate.git "$RUNNER_TEMP/evidencebook"  # full history: the gate reads the baseline's commit
           echo "sha=$(git -C "$RUNNER_TEMP/evidencebook" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "EVIDENCEBOOK_DIR=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
       - name: The agent CLI and the sandbox tools its Bash tool needs on Linux (the free dry run of its env needs them; the confinement probe runs in the container below)
