@@ -211,10 +211,8 @@ mkdir -p "$shots"
 for view in live rehearsal; do
   for scheme in light dark; do
     dark=""; [ "$scheme" = dark ] && dark="--force-dark-mode"
-    "$chrome" --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-size=1300,1400 \
-      $dark --virtual-time-budget=5000 --screenshot="$shots/watch-$view-$scheme.png" \
-      "file://$site/watch/index.html#$view"
-    test "$(wc -c < "$shots/watch-$view-$scheme.png")" -gt 20000
+    scripts/chrome_screenshot.sh "$shots/watch-$view-$scheme.png" "$chrome" --headless=new --no-sandbox --disable-gpu \
+      --hide-scrollbars --window-size=1300,1400 $dark --virtual-time-budget=5000 "file://$site/watch/index.html#$view"
   done
 done
 if [ -n "${LEAK_LINT_TERMS:-}" ]; then
