@@ -18,6 +18,8 @@ on:
       - "steps/capsule-cli.setup.sh"
       - "scripts/check_versions_lock.py"
       - "steps/cargo-build-cached.sh"
+      - ".github/scripts/git-retry.sh"
+      - ".github/scripts/git-shim/**"
       - "population/rehearsal/**"
       - "scripts/resolve_deps.py"
       - "versions.lock"
