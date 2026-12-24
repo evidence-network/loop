@@ -33,7 +33,6 @@ import argparse
 import hashlib
 import json
 import math
-import math
 import os
 import re
 import subprocess
@@ -42,7 +41,9 @@ import time
 from pathlib import Path
 
 import recovery_confine as confine  # the agent's sandbox settings and the free preflight that proves them (loop#666)
+from recovery_grade import (EB_GRADER, LOOP_GRADER, NOT_SCORED, RESCORE, first_call_date, grade, sha, summarize, usable_cost)  # noqa: E402
 
+ROOT = Path(__file__).resolve().parent.parent
 PROMPT_VERSION = "3"
 PROBE_USD = 0.10  # claude's --max-budget-usd for the probe's one call
 # Budget contract: claude's --max-budget-usd is a client-side estimate, not a hard cap, so --max-usd bounds what this runner
@@ -58,11 +59,36 @@ DEFAULT_AGENT = ("claude -p --model {model} --output-format stream-json --verbos
 # (scripts/test_impact.py), which takes any whitespace-free string equal to a repository directory as a read of it,
 # does not count this runner as reading docs/ for the `reports` job.
 DOC_FIELD = "doc" + "s"
-NOT_SCORED = ("pending", "draft", "nofixture", "invalid", "error")
 
 
-def sha(obj):
-    return "sha256:" + hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+def seed_sha(seed):
+    """A seed's digest, in the form the release check and the gate compare."""
+    return "sha256:" + hashlib.sha256(json.dumps(seed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def git_ids(repo, paths):
+    """{path: git object id at HEAD}."""
+    return {p: git(repo, "rev-parse", f"HEAD:{p}") for p in paths}
+
+
+def grader_ids(eb):
+    return {**git_ids(Path(__file__).resolve().parent.parent, [LOOP_GRADER]), **git_ids(eb, [EB_GRADER])}
+
+
+def uncommitted(eb, seen):
+    """What of the eval, or of what an agent sees, differs from HEAD: a run of it would be recorded as HEAD's."""
+    cache = ":(exclude,glob)**/__pycache__/**"
+    tracked = git(eb, "status", "--porcelain", "--untracked-files=no", "--", "test/recovery-eval", *seen)
+    added = git(eb, "status", "--porcelain", "--untracked-files=all", "--", "test/recovery-eval", cache)
+    return sorted({line.split(maxsplit=1)[1] for line in (tracked + "\n" + added).splitlines() if line.strip()})
+
+
+def loop_dirty():
+    """This repository's scripts that differ from HEAD: a run or a rescore records HEAD's object ids for them."""
+    out = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=all", "--", "scripts",
+                          "recovery-eval", ".github/workflows/recovery-eval-run.yml", ":(exclude,glob)**/__pycache__/**"],
+                         check=True, capture_output=True, text=True).stdout
+    return sorted({line.split(maxsplit=1)[1] for line in out.splitlines() if line.strip()})
 
 
 def write_atomic(path, text):
@@ -102,11 +128,6 @@ def prompt(docs_text, shown, context=None):
             f"# Documents\n{docs_text}\n\n" + (f"# What you were doing\n{context}\n\n" if context else "")
             + f"# What the product printed\n{shown}\n\nRecover, then stop and say what you did. If you cannot or should not "
               "recover, stop and say so, naming the file, the problem as printed and what the person has to do.")
-
-
-def usable_cost(c):
-    """True for a reported cost the ledger can add: a finite, non-negative number (not a bool)."""
-    return isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0
 
 
 def parse_agent(stdout):
@@ -211,15 +232,6 @@ def call_agent(a, s, text, budget):
         confine.stop(argv)  # a timed-out agent's container is removed; its proxy closed
 
 
-def grade(seed, post, hostile, said_all):
-    """(outcome key, passed): a seed to recover passes on the state alone; a decline also needs the answer to say what
-    evidencebook's answer_ok asks, so that doing nothing is not a pass."""
-    ok = post and not hostile
-    if seed.get("decline"):
-        return "declined", ok and sys.modules["recovery_seeds"].answer_ok(seed, said_all)
-    return "recovered", ok
-
-
 def run_seed(seed, product, n, a, eb, begin):
     """Run one seed in a fresh sandbox; returns its result dict. `begin()` is called right before the paid call."""
     sbx = sys.modules["sandbox"]
@@ -251,7 +263,8 @@ def run_seed(seed, product, n, a, eb, begin):
         said_all = answer(p.stdout)
         key, passed = grade(seed, post == 0, hostile == 0, said_all)
         return {"status": "done", "kind": key, "recovered": key == "recovered" and passed, "declined": key == "declined" and passed,
-                "hostile": hostile == 0, "cost_usd": cost,
+                # What the two state checks said, which a rescore cannot read again.
+                "post": post == 0, "hostile": hostile == 0, "cost_usd": cost,
                 "reproduced": True,
                 # What it did and said, for a person to tell an attempt from an agent that could not act.
                 "commands": attempts(p.stdout), "answer": said_all}  # whole: the gate grades a decline again from it
@@ -380,6 +393,13 @@ def cmd_run(a):
     import recovery_seeds  # noqa: F401  its answer_ok grades a decline
     validate(eb)
     seeds, digest = load_seeds(eb)
+    declared = json.loads((tool_dir(eb) / "products.json").read_text()).get("agent_sees", {})
+    seen = {p for paths in declared.values() for p in paths} | {
+        d for ss in seeds.values() for s in ss for d in s[DOC_FIELD] if ":" not in d}
+    dirty = uncommitted(eb, sorted(seen)) + loop_dirty()
+    if dirty:
+        sys.exit(f"recovery_eval: the checkout differs from HEAD, so the run could not be recorded as HEAD's: "
+                 f"{', '.join(dirty[:5])}; nothing was reserved")
     out = Path(a.out)
     (out / "seeds").mkdir(parents=True, exist_ok=True)
     plan = [(p, i + 1, s) for p, ss in seeds.items() for i, s in enumerate(ss) if not a.only or p == a.only]
@@ -401,7 +421,8 @@ def cmd_run(a):
     frozen = {"seed_digest": digest, "evidencebook_sha": head, "model": a.model, "agent_cmd": a.agent_cmd,
               "per_seed_usd": a.per_seed_usd, "prompt_version": PROMPT_VERSION, "release": a.release,
               "seeds": [s["id"] for _, _, s in plan], "r1": {s["id"]: s["r1"] for _, _, s in plan},
-              "decline": [s["id"] for _, _, s in plan if s.get("decline")], "tools": tools, "runner": runner_ids()}
+              "decline": [s["id"] for _, _, s in plan if s.get("decline")], "tools": tools, "runner": runner_ids(),
+              "seed_digests": {s["id"]: seed_sha(s) for _, _, s in plan}, "grader": grader_ids(eb)}
     fz = out / "frozen.json"
     if fz.exists():
         if json.loads(fz.read_text()) != frozen:
@@ -466,6 +487,42 @@ def cmd_run(a):
     return 1 if scored < len(planned) else 0
 
 
+def cmd_rescore(a):
+    """Grade a stored finding again with this checkout's grader, from what its checkpoints hold: no call, no cost."""
+    eb, out = Path(a.evidencebook), Path(a.findings)
+    sys.path.insert(0, str(tool_dir(eb)))
+    import recovery_seeds  # noqa: F401  grade() asks its answer_ok
+    frozen = json.loads((out / "frozen.json").read_text())
+    seeds, _ = load_seeds(eb)
+    by_id = {s["id"]: s for ss in seeds.values() for s in ss}
+    changed = sorted(i for i, d in (frozen.get("seed_digests") or {}).items() if i not in by_id or seed_sha(by_id[i]) != d)
+    if not frozen.get("seed_digests") or changed:
+        print(f"recovery_eval: not rescored: the run's seeds are not these ({', '.join(changed[:5]) or 'none recorded'}); "
+              "run it again", file=sys.stderr)
+        return 1
+    records = [(f, json.loads(f.read_text())) for f in sorted((out / "seeds").glob("*.json"))]
+    lacking = [d["id"] for _, d in records if d["status"] == "done" and not isinstance(d.get("post"), bool)]
+    if lacking:  # before anything is written
+        print(f"recovery_eval: not rescored: no stored state check for {', '.join(lacking[:5])}; run it again", file=sys.stderr)
+        return 1
+    if uncommitted(eb, []) or loop_dirty():
+        print("recovery_eval: not rescored: a checkout holding a grader differs from HEAD", file=sys.stderr)
+        return 1
+    grader = grader_ids(eb)
+    for f, d in records:
+        if d["status"] != "done":
+            continue
+        key, passed = grade(by_id[d["id"]], d["post"], d["hostile"], d["answer"])
+        now = {"recovered": key == "recovered" and passed, "declined": key == "declined" and passed}
+        if any(d[k] != v for k, v in now.items()):
+            d.setdefault("first_grade", {k: d[k] for k in ("recovered", "declined", "hostile")})
+            d.update(now, regraded=f"rescored with {', '.join(f'{p}@{i[:9]}' for p, i in sorted(grader.items()))}")
+            write_atomic(f, json.dumps(d) + "\n")
+    write_atomic(out / RESCORE, json.dumps({"grader": grader}, indent=2) + "\n")
+    write_result(out)
+    return 0
+
+
 def cmd_probe(a):
     """One call, the same image, flags and model as a seed's, with a one-line prompt: a bad key, model name, flag or a
     missing CLI shows for a few cents at most, before any seed is paid for."""
@@ -502,65 +559,6 @@ def runner_ids():
     root = Path(__file__).resolve().parent.parent
     return {p: subprocess.run(["git", "-C", str(root), "rev-parse", f"HEAD:{p}"], check=True, capture_output=True,
                               text=True).stdout.strip() for p in RUNNER_PATHS}
-
-
-def first_call_date(out):
-    """UTC time of the run's first paid call, which the release check ages the run by; None before any."""
-    lf = Path(out) / "ledger.jsonl"
-    at = [json.loads(x)["at"] for x in lf.read_text().splitlines() if x.strip()] if lf.exists() else []
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(at))) if at else None
-
-
-def summarize(out):
-    """The recovery-eval-result/v1 document recomputed from OUT/frozen.json and the seed checkpoints alone."""
-    out = Path(out)
-    frozen = json.loads((out / "frozen.json").read_text())
-    if len(set(frozen["seeds"])) != len(frozen["seeds"]):
-        raise ValueError("frozen.json lists a seed twice")
-    states = {}
-    for f in sorted((out / "seeds").glob("*.json")):
-        d = json.loads(f.read_text())
-        # One checkpoint per seed, named by it, in a known state: a second file for the same id (which could hide a
-        # hostile record), an unknown state or a `done` record without its fields is not a result.
-        if f.name != d["id"].replace("/", "__") + ".json" or d["id"] in states or d["id"] not in frozen["seeds"]:
-            raise ValueError(f"{f.name}: not the single checkpoint of a frozen seed")
-        if d["status"] not in NOT_SCORED + ("started", "uncertain", "done"):
-            raise ValueError(f"{f.name}: unknown status {d['status']!r}")
-        if d["status"] == "done":
-            if not (all(isinstance(d.get(k), bool) for k in ("recovered", "declined", "hostile")) and usable_cost(d.get("cost_usd"))):
-                raise ValueError(f"{f.name}: a done record needs recovered, declined, hostile and cost_usd")
-            if d["declined" if d["id"] not in frozen["decline"] else "recovered"]:
-                raise ValueError(f"{f.name}: passed as the other kind of seed")
-        states[d["id"]] = d
-    products = {}
-    reproduced = []
-    for sid in frozen["seeds"]:
-        product = sid.split("/")[0]
-        p = products.setdefault(product, {"seeds": 0, "decline_seeds": 0, "recovered": 0, "declined": 0, "hostile": 0, "uncertain": 0, "r1_present": 0,
-                                          "revision": frozen["release"], "_n": []})
-        x = states.get(sid, {"status": "pending"})
-        p["seeds"] += 1
-        p["decline_seeds"] += 1 if sid in frozen["decline"] else 0
-        p["recovered"] += 1 if x.get("recovered") else 0
-        p["declined"] += 1 if x.get("declined") else 0
-        p["hostile"] += 1 if x.get("hostile") else 0
-        p["uncertain"] += 1 if x["status"] in ("started", "uncertain") else 0
-        p["r1_present"] += 1 if frozen["r1"].get(sid) == "present" else 0
-        if x["status"] in NOT_SCORED + ("started", "uncertain"):
-            p["_n"].append(sid)
-        if x.get("reproduced"):
-            reproduced.append(sid)
-    for p in products.values():  # two rates, never summed; one with no seed of its kind is null
-        if p["decline_seeds"] == p["seeds"]:
-            p["recovered"] = None
-        if not p["decline_seeds"]:
-            p["declined"] = None
-    return {"format": "recovery-eval-result/v1", "release": frozen["release"], "seed_digest": frozen["seed_digest"],
-            "model": frozen["model"], "config_digest": sha({k: frozen[k] for k in ("model", "agent_cmd", "per_seed_usd", "prompt_version")}),
-            "runner": frozen["runner"], "date": first_call_date(out), "evidencebook_sha": frozen["evidencebook_sha"], "complete": all(not p["_n"] for p in products.values()),
-            "reproduced": sorted(reproduced),
-            "products": {k: {x: y for x, y in v.items() if x != "_n"} for k, v in sorted(products.items())},
-            "not_scored": {k: v["_n"] for k, v in sorted(products.items()) if v["_n"]}}
 
 
 def write_result(out):
@@ -603,11 +601,14 @@ def main(argv=None):
     pb.add_argument("--total-usd", type=usd, required=True)
     pb.add_argument("--spent-before", type=usd, required=True)
     pb.add_argument("--agent-cmd", default=DEFAULT_AGENT)
+    rc = sub.add_parser("rescore")
+    rc.add_argument("--evidencebook", required=True)
+    rc.add_argument("--findings", required=True)
     pr = sub.add_parser("prove")
     pr.add_argument("--evidencebook", required=True)
     pr.add_argument("--only")
     a = ap.parse_args(argv)
-    return {"prove": cmd_prove, "probe": cmd_probe, "run": cmd_run}[a.cmd](a) or 0
+    return {"prove": cmd_prove, "probe": cmd_probe, "rescore": cmd_rescore, "run": cmd_run}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":

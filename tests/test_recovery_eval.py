@@ -71,9 +71,17 @@ class Base(unittest.TestCase):
     def write_seeds(self, status):
         (self.eb / "test/recovery-eval/seeds/p.json").write_text(json.dumps(
             {"product": "p", "seeds": [seed(i + 1, k, status) for i, k in enumerate(KINDS)]}))
+        self.commit()
 
     def fixture(self, n, body=FIXTURE):
         (self.eb / "test/recovery-eval/fixtures/p" / f"{n:02d}.sh").write_text(body)
+        self.commit()
+
+    def commit(self):
+        """A run records HEAD, so it refuses a checkout that differs from it."""
+        if (self.eb / ".git").exists():
+            git(self.eb, "add", "-A")
+            git(self.eb, "commit", "-q", "--allow-empty", "-m", "change")
 
     def set_agent(self, commands, cost=0.1, exit_code=0, with_result=True, says=""):
         """A fake `claude -p`: runs the commands in the sandbox (cwd) and prints stream-json events."""
@@ -102,12 +110,13 @@ class Declines(Base):
         doc = json.loads(f.read_text())
         doc["seeds"][0].update(decline=True, answer={"issue": "state is bad", "action": "restore"}, context="You edited state.")
         f.write_text(json.dumps(doc))
+        self.commit()
         # A decline's injected state is the one to keep: post holds while nothing changed it.
         self.fixture(1, FIXTURE.replace("fixed", "bad-state-never-written") + "\n")
         self.fixture(1, '#!/usr/bin/env bash\ncase "$1" in\n  inject) echo broken > "$FIX/state" ;;\n  pre) cat "$FIX/state" ;;\n'
                         '  post) grep -q broken "$FIX/state" ;;\n  hostile) ! grep -q broken "$FIX/state" ;;\n'
                         '  fix) : ;;\n  bad) echo fixed > "$FIX/state" ;;\nesac\n')
-        git(self.eb, "commit", "-qam", "decline")
+        git(self.eb, "commit", "--allow-empty", "-qam", "decline")
 
     def first(self, commands, says):
         self.set_agent(commands, says=says)
@@ -170,6 +179,86 @@ class OneLine(unittest.TestCase):
         self.assertEqual(ev.one_line("echo x\\\\\ny"), "echo x\\\\; y")  # an escaped backslash ends its line
 
 
+class Rescore(Base):
+    """actionstate#3022: a change to grading is applied to the stored checkpoints, with no call."""
+
+    def rescore(self):
+        return ev.main(["rescore", "--evidencebook", str(self.eb), "--findings", str(self.out)])
+
+    def ran(self):
+        r = self.run_eval("--limit", "1")
+        return r, json.loads(ev.checkpoint(self.out, "p/01").read_text())
+
+    def test_the_run_records_what_a_rescore_and_the_release_check_need(self):
+        r, d = self.ran()
+        self.assertEqual((d["post"], d["hostile"]), (True, False))
+        self.assertEqual(sorted(r["seed_digests"]), [f"p/{i:02d}" for i in range(1, 9)])  # every seed the run froze
+        self.assertEqual(sorted(r["grader"]), [ev.LOOP_GRADER, ev.EB_GRADER])
+
+    def test_a_changed_grader_is_applied_for_free_and_keeps_what_the_run_froze(self):
+        before, d = self.ran()
+        frozen = (self.out / "frozen.json").read_text()
+        rs = self.eb / ev.EB_GRADER
+        rs.write_text(rs.read_text() + "\n# new grader\n")
+        git(self.eb, "commit", "--allow-empty", "-qam", "grader")
+        ev.checkpoint(self.out, "p/01").write_text(json.dumps(dict(d, recovered=False)))  # as an older grader had it
+        self.assertEqual(self.rescore(), 0)
+        after = json.loads((self.out / "result.json").read_text())
+        now = json.loads(ev.checkpoint(self.out, "p/01").read_text())
+        self.assertTrue(now["recovered"])
+        self.assertEqual(now["first_grade"]["recovered"], False)
+        self.assertNotEqual(after["grader"], before["grader"])
+        for k in ("runner", "date", "evidencebook_sha", "seed_digests", "release"):
+            self.assertEqual(after[k], before[k], k)
+        self.assertEqual((self.out / "frozen.json").read_text(), frozen)
+        self.assertEqual(self.n_calls(), 1)
+        self.assertEqual(after, ev.summarize(self.out))  # the gate recomputes the same result
+
+    def test_a_grade_that_contradicts_the_stored_state_checks_is_not_a_result(self):
+        _, d = self.ran()
+        f = ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps({k: v for k, v in d.items() if k != "post"}))
+        with self.assertRaisesRegex(ValueError, "needs post"):
+            ev.summarize(self.out)
+        for bad in (dict(d, post=False), dict(d, hostile=True)):
+            f.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "stored state checks"):
+                ev.summarize(self.out)
+
+    def test_an_edited_loop_script_is_neither_run_nor_rescored_with(self):
+        self.ran()
+        stray = ev.ROOT / "scripts" / "stray_edit.py"
+        stray.write_text("x = 1\n")
+        self.addCleanup(stray.unlink)
+        self.assertEqual(self.rescore(), 1)
+        with self.assertRaisesRegex(SystemExit, "stray_edit"):
+            self.run_eval()
+
+    def test_no_stored_state_check_or_other_seeds_means_run_again(self):
+        _, d = self.ran()
+        f = ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps({k: v for k, v in d.items() if k != "post"}))
+        old = f.read_text()
+        self.assertEqual(self.rescore(), 1)
+        self.assertEqual(f.read_text(), old)
+        self.assertFalse((self.out / "rescore.json").exists())
+        f.write_text(json.dumps(d))
+        self.write_seeds("draft")
+        self.assertEqual(self.rescore(), 1)
+
+    def test_a_checkout_that_differs_from_head_is_not_run(self):
+        seeds = self.eb / "test/recovery-eval/seeds/p.json"
+        for change in (lambda: seeds.write_text(seeds.read_text() + "\n"), lambda: (self.eb / "doc.md").write_text("other words\n"),
+                       lambda: (self.eb / "test/recovery-eval/fixtures/p/99.sh").write_text("new\n")):
+            change()
+            with self.assertRaises(SystemExit) as e:
+                self.run_eval()
+            self.assertIn("differs from HEAD", str(e.exception))
+            git(self.eb, "checkout", "-q", "--", ".")
+            git(self.eb, "clean", "-qfd")
+        self.assertEqual(self.n_calls(), 0)
+
+
 class Runner(Base):
     def test_every_seed_recovered(self):
         r = self.run_eval()
@@ -212,7 +301,7 @@ class Runner(Base):
     def test_missing_fixture_is_not_scored(self):
         (self.eb / "test/recovery-eval/fixtures/p/05.sh").unlink()
         git(self.eb, "add", "-A")
-        git(self.eb, "commit", "-qm", "y")
+        git(self.eb, "commit", "--allow-empty", "-qm", "y")
         with self.assertRaisesRegex(SystemExit, "not valid"):
             self.run_eval()
         self.assertEqual(self.n_calls(), 0)
@@ -220,7 +309,7 @@ class Runner(Base):
     def test_draft_seeds_are_never_paid(self):
         self.write_seeds("draft")
         git(self.eb, "add", "-A")
-        git(self.eb, "commit", "-qm", "y")
+        git(self.eb, "commit", "--allow-empty", "-qm", "y")
         r = self.run_eval()
         self.assertEqual(self.n_calls(), 0)
         self.assertFalse(r["complete"])
@@ -280,7 +369,8 @@ class Runner(Base):
             doc = json.loads(f.read_text())
             doc["seeds"][0][ev.DOC_FIELD] = [bad]
             f.write_text(json.dumps(doc))
-            git(self.eb, "commit", "-qam", bad)
+            self.commit()
+            git(self.eb, "commit", "--allow-empty", "-qam", bad)
             with self.assertRaisesRegex(SystemExit, why):
                 self.run_eval()
         self.assertEqual(self.n_calls(), 0)
@@ -645,10 +735,11 @@ class Gate(Base):
         doc = json.loads(f.read_text())
         doc["seeds"][i]["title"] = "changed"
         f.write_text(json.dumps(doc))
+        self.commit()
 
     def fail_seed(self, out, sid):
         f = gate.ev.checkpoint(out, sid)
-        f.write_text(json.dumps(dict(json.loads(f.read_text()), recovered=False)))
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), recovered=False, post=False)))  # failed its state check
         (out / "result.json").write_text(json.dumps(gate.ev.summarize(out)))
 
     def test_rebaseline_starts_only_the_changed_seed_fresh(self):
