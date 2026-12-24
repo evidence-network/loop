@@ -1,4 +1,5 @@
 """scripts/chrome_screenshot.sh (loop#722): the screenshot file decides, not Chrome's exit code."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,11 +26,13 @@ class ChromeScreenshot(unittest.TestCase):
                               f"if os.path.exists({str(data)!r}): shutil.copy({str(data)!r}, dst)\n"
                               f"sys.exit({exit_code})\n")
             chrome.chmod(0o755)
-            if stuck:  # the old screenshot cannot be removed: its directory is read-only
-                d.chmod(0o555)
+            env = dict(os.environ)
+            if stuck:  # the old screenshot cannot be removed: an rm that fails, which a root user cannot get past either
+                (d / "rm").write_text("#!/bin/sh\nexit 1\n")
+                (d / "rm").chmod(0o755)
+                env["PATH"] = f"{d}:{env['PATH']}"
             r = subprocess.run(["bash", str(SCRIPT), str(out), str(chrome), "--headless=new", "file:///x"],
-                               capture_output=True, text=True, timeout=60)
-            d.chmod(0o755)
+                               capture_output=True, text=True, timeout=60, env=env)
             return r.returncode, r.stderr
 
     def test_a_complete_screenshot_passes_whatever_chrome_exits_with(self):
