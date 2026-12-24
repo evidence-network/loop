@@ -143,7 +143,7 @@ jobs:
           WORKFLOW_TOKEN: ${{ github.token }} # dispatching the checks stays with the job's own token
         run: source ops/live-ci/ci.sh && harvest
       - name: Make the failure visible
-        if: failure() || cancelled() || env.LIVE_STATE == 'failed' || env.LIVE_STATE == 'timeout'
+        if: (failure() || cancelled() || env.LIVE_STATE == 'failed' || env.LIVE_STATE == 'timeout') && env.LIVE_STATE != 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
         run: source ops/live-ci/ci.sh && report_failure "${LIVE_STATE}"
@@ -155,3 +155,9 @@ jobs:
       - name: Fail the run when the live run did
         if: env.LIVE_STATE == 'failed' || env.LIVE_STATE == 'timeout'
         run: exit 1
+      # Last, so nothing else is lost to the cancellation: a run that started nothing ends as cancelled, not green (loop#691).
+      - name: Cancel a run that started nothing
+        if: env.LIVE_STATE == 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: source ops/live-ci/ci.sh && cancel_skipped
