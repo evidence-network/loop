@@ -6,7 +6,7 @@
 set -uo pipefail
 out=$1 chrome=$2
 shift 2
-rm -f "$out"
+rm -f "$out" || exit 1 # an old file that stays would pass for this run's
 rc=0
 "$chrome" "$@" --screenshot="$out" || rc=$?
 if [ -f "$out" ] && [ "$(wc -c < "$out")" -gt 20000 ] &&
