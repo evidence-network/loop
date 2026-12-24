@@ -5,7 +5,7 @@
 #
 # A paid run is one frozen plan: a pilot is the same plan stopped by `limit`, and `resume_run` continues it (same release, same
 # ledger, finished seeds never rerun). A run spends at most 18 USD; the ceiling over all runs is the key's provider-side
-# limit, 40 USD a month.
+# limit, 52 USD a month.
 name: recovery-eval-run
 
 on:
@@ -19,7 +19,7 @@ on:
         required: true
         default: "claude-sonnet-5-5"
       max_usd:
-        description: "USD, at most 18 (two runs fit the key's 40 USD a month): the runner starts no call whose 1.5x reservation could pass this on top of what this run's ledger holds"
+        description: "USD, at most 18 (within the key's 52 USD a month): the runner starts no call whose 1.5x reservation could pass this on top of what this run's ledger holds"
         required: true
         default: "18"
       limit:
@@ -32,7 +32,7 @@ on:
         description: "Seed ids (space separated) whose unfinished checkpoint to run again"
         required: false
       spent_before:
-        description: "USD that earlier runs spent of the eval's 40 in total (the last total_usd of their ledgers; a resumed run's own ledger not included). Required unless prove_only"
+        description: "USD that earlier runs spent of the eval's 52 in total (the last total_usd of their ledgers; a resumed run's own ledger not included). Required unless prove_only"
         required: false
       only:
         description: "Score one product alone (a changed product's rerun)"
@@ -200,9 +200,9 @@ jobs:
           SPENT_BEFORE: ${{ inputs.spent_before }}
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
         run: |
-          [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 40" >&2; exit 2; }
+          [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 52" >&2; exit 2; }
           python3 -B scripts/recovery_eval.py probe --evidencebook "$EB" --model "$MODEL" --out "$OUT" \
-            --max-usd "$MAX_USD" --total-usd 40 --spent-before "$SPENT_BEFORE"
+            --max-usd "$MAX_USD" --total-usd 52 --spent-before "$SPENT_BEFORE"
       # A read of the model's entry: it shows the key is set and accepted and the model name is known, and costs nothing.
       - name: The eval key is there and takes the model (free, no model call)
         if: ${{ inputs.prove_only }}
@@ -240,12 +240,12 @@ jobs:
         run: |
           args=()
           [ -z "$LIMIT" ] || args+=(--limit "$LIMIT")
-          [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 40" >&2; exit 2; }
+          [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 52" >&2; exit 2; }
           for s in $REPLAY; do args+=(--replay "$s"); done
           [ -z "$ONLY" ] || args+=(--only "$ONLY")
           python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
             --out "$OUT" \
-            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --total-usd 40 --spent-before "$SPENT_BEFORE" --stop-at "$STOP_AT" \
+            --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --total-usd 52 --spent-before "$SPENT_BEFORE" --stop-at "$STOP_AT" \
             --tool-revision "core=$CORE_REVISION" --tool-revision "claude=$CLAUDE_VERSION" \
             --tool-revision "python=$PYTHON_REVISION" ${args[@]+"${args[@]}"}
       - uses: actions/upload-artifact@v4
