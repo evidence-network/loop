@@ -280,6 +280,16 @@ def cmd_verify(a):
         print(f"refused: the baseline names the actionstate commit {sha!r}, which is not in the checkout's history "
               "(clone actionstate with its full history)", file=sys.stderr)
         return 1
+    # A new baseline is graded at the base one's commit or a later one: an earlier commit's seeds would count as
+    # changed, and dropped() compares only unchanged seeds.
+    against = Path(a.against) if a.against else None
+    if against and against.is_file():
+        before = json.loads(against.read_text()).get("evidencebook_sha")
+        if not isinstance(before, str) or \
+                subprocess.run(git + ["merge-base", "--is-ancestor", before, sha], capture_output=True).returncode != 0:
+            print(f"refused: the baseline's actionstate commit {sha} is not the base branch baseline's {before!r} or "
+                  "a later one", file=sys.stderr)
+            return 1
     with tempfile.TemporaryDirectory() as t:
         at = Path(t) / "actionstate"
         subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(a.evidencebook), str(at)], check=True)

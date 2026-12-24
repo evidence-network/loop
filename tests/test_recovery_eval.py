@@ -808,6 +808,21 @@ class Gate(Base):
             self.baseline.write_text(json.dumps(dict(doc, evidencebook_sha=sha)))
             self.assertEqual(self.verify(), 1, sha)
 
+    def test_verify_refuses_a_new_baseline_graded_at_an_earlier_commit(self):
+        self.run_eval()
+        self.assertEqual(self.update(), 0)
+        earlier = self.baseline.read_text()
+        self.change_seed(0)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-22"
+        self.run_eval()
+        self.assertEqual(self.update(None, "--rebaseline"), 0)
+        base = self.tmp / "base-baseline.json"
+        shutil.copy(self.baseline, base)
+        self.assertEqual(self.verify("--against", str(base)), 0)
+        self.baseline.write_text(earlier)
+        self.assertEqual(self.verify(), 0)
+        self.assertEqual(self.verify("--against", str(base)), 1)
+
     def test_regression_refused_and_baseline_kept(self):
         self.run_eval()
         self.assertEqual(self.update(), 0)
