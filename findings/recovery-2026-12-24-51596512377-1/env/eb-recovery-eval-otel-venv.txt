@@ -1,0 +1,12 @@
+agent-action-capsule==0.25.0
+capsule-evidence==0.25.0
+cbor2==6.3.0
+cffi==2.1.1
+checkpointed-local-log==0.18.0
+cryptography==51.0.1
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-semantic-conventions==0.67b2
+pycparser==3.12
+scitt-cose==0.8.0
+typing_extensions==4.16.0
