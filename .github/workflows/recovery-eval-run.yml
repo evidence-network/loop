@@ -167,7 +167,7 @@ jobs:
             fi
           }
           venv eb-recovery-eval-venv pyyaml rfc8785 jsonschema 'jevals==0.1.4'
-          venv eb-recovery-eval-ard-venv cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets 'agent-action-capsule==0.25.0'
+          venv eb-recovery-eval-ard-venv cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets 'agent-action-capsule==0.25.0' 'scitt-cose==0.8.0'
           venv eb-recovery-eval-otel-venv 'capsule-evidence[otel]'
           venv eb-recovery-eval-uv-venv uv
           # pack_compile checks live and admission packs with the engine of the commit under test (actionstate#2669):
