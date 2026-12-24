@@ -62,6 +62,8 @@ def summarize(out):
         if d["status"] == "done":
             if not (all(isinstance(d.get(k), bool) for k in ("recovered", "declined", "hostile")) and usable_cost(d.get("cost_usd"))):
                 raise ValueError(f"{f.name}: a done record needs recovered, declined, hostile and cost_usd")
+            if "grader" in frozen and not isinstance(d.get("post"), bool):  # a run that records its graders stores both checks
+                raise ValueError(f"{f.name}: a done record needs post")
             if "post" in d and (d["recovered"] or d["declined"]) and not (d["post"] is True and d["hostile"] is False):
                 raise ValueError(f"{f.name}: passed against its own stored state checks")
             if d["declined" if d["id"] not in frozen["decline"] else "recovered"]:

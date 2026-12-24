@@ -217,6 +217,9 @@ class Rescore(Base):
     def test_a_grade_that_contradicts_the_stored_state_checks_is_not_a_result(self):
         _, d = self.ran()
         f = ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps({k: v for k, v in d.items() if k != "post"}))
+        with self.assertRaisesRegex(ValueError, "needs post"):
+            ev.summarize(self.out)
         for bad in (dict(d, post=False), dict(d, hostile=True)):
             f.write_text(json.dumps(bad))
             with self.assertRaisesRegex(ValueError, "stored state checks"):
