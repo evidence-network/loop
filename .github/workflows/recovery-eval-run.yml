@@ -167,7 +167,7 @@ jobs:
             fi
           }
           venv eb-recovery-eval-venv pyyaml rfc8785 jsonschema 'jevals==0.1.4'
-          venv eb-recovery-eval-ard-venv cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets
+          venv eb-recovery-eval-ard-venv cryptography pyyaml rfc8785 'mcp==2.3.0' 'dns-aid==0.28.1' websockets 'agent-action-capsule==0.25.0' 'scitt-cose==0.8.0'
           venv eb-recovery-eval-otel-venv 'capsule-evidence[otel]'
           venv eb-recovery-eval-uv-venv uv
           # pack_compile checks live and admission packs with the engine of the commit under test (actionstate#2669):
@@ -203,6 +203,19 @@ jobs:
           [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 40" >&2; exit 2; }
           python3 -B scripts/recovery_eval.py probe --evidencebook "$EB" --model "$MODEL" --out "$OUT" \
             --max-usd "$MAX_USD" --total-usd 40 --spent-before "$SPENT_BEFORE"
+      # A read of the model's entry: it shows the key is set and accepted and the model name is known, and costs nothing.
+      - name: The eval key is there and takes the model (free, no model call)
+        if: ${{ inputs.prove_only }}
+        env:
+          MODEL: ${{ inputs.model }}
+          ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
+        run: |
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "the RECOVERY_EVAL_ANTHROPIC_KEY secret is not set" >&2; exit 2; }
+          [[ "$MODEL" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "model is a model id" >&2; exit 2; }
+          printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" | curl -sS --fail -H @- \
+            -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$MODEL" \
+            | jq -e '.type == "model"' >/dev/null
+          echo "the key reads model $MODEL"
       - name: The known-good deal the ard fixtures copy
         if: ${{ !inputs.probe_only }}
         run: bash "$EB/test/recovery-eval/fixtures/ard/warm.sh"
