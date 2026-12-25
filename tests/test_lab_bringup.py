@@ -980,6 +980,7 @@ class RunningPaymentPluginsTest(LabRoot):
             time.sleep(0.05)
         (self.lab / "run").mkdir(parents=True, exist_ok=True)
         (self.lab / "run" / "lab-1.pid").write_text(f"{proc.pid}\n")
+        (self.lab / "run" / "lab-1.sh").write_text("#!/usr/bin/env bash\n")  # `running` reads a node's saved launcher
         return mesh
 
     def test_running_names_a_payment_plugin_that_is_not_the_checked_binary(self):

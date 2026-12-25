@@ -405,6 +405,21 @@ a new entry, the old entry kept), then restart the witness
 (`kill $(cat $LAB_DIR/run/witness.pid)`, then `lab/lab.sh witness`), and
 commit the listing.
 
+### The nodes' witness
+
+Each node's plugin offers its own checkpoints to the witness `LAB_WITNESS_URL` names: by default the hosted witness,
+`https://witness.agentactioncapsule.org` (run by Action State, its key pinned in the plugin), or `off`. The plugin
+names no witness by default (capsules-plugin#456), so `start` writes the setting into each launcher; a running or
+rolled node keeps its launcher, so stop and start the lab to change it. With two hosts set `LAB_WITNESS_URL` the same
+in both environment files; `running` refuses a difference. This is not the lab test witness above,
+which signs the join books' checkpoints.
+
+**Never restore a node's capsule ledger to an earlier state** once it has run since the copy was taken. The witness
+holds the newer checkpoints, the restored log does not, and the witness refuses it from then on (loop#726: restores
+on 2026-11-29 left three lab nodes unwitnessed). `lab.sh roll`'s rollback does not restore the capsule ledger; keep a
+hand rollback the same way. If a ledger must be restored, start a new history on that node
+(`evidence_start_new_history`) before it runs with a witness again.
+
 ### The entries
 
 ```sh
@@ -1052,7 +1067,8 @@ file only after the first good live run. Never print or read a seed.
 one that returns: copy it back to `nodes/lab-2` on the driver (tar, compare sha256) after archiving the mirror and the
 `lab-2.moved-<date>` copy as `lab-2.mirror` and `lab-2.premove`, never in place of it. Steps 01 and 02 sealed into the mirror's `join-book` during the remote period (it is the `book_dir` the population names), so copy that `join-book` over the restored home's too, or keep it as the book of record. Remove `.mirror`, unset `LAB_REMOTE_NODES`
 and `LAB_REMOTE_SSH`, and `start` with the same environment as before. Only if the second host's home is lost does the
-`premove` copy return, which rolls the chain and the wallet back to the time of the move.
+`premove` copy return, which rolls the chain and the wallet back to the time of the move; start a new history on it
+(`evidence_start_new_history`) before it runs with a witness ("The nodes' witness").
 
 ## The standing Nostr relay and a live cross run (evidence-network/loop#442, #443)
 
