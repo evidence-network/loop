@@ -35,6 +35,8 @@ DROPPED = (r"Looking up the current versions of the parts the demo uses\.\.\.",
            r"(?:\d{2}-[\w-]+|goose|capsule-cli|ledger-check)\.setup: .*")
 # What differs between two runs or two machines. Order matters: paths before the hex rule.
 REPLACED = (
+    # steps/older_reader.py's sentence(): said only while a node of the run still answers under an older interop version.
+    (r" Reader of the answers under evidence-interop/(?:0|1|0 and evidence-interop/1): the fixed older one \([\w.-]+/[\w.-]+ [\w./-]+\), not the run's own capsulectl\.", ""),
     (r"(?<![\w<.])/[^\s:]*?(?=/goose/)", "<findings>"),
     (r"(?<![\w<.>])/(?:Users|home|private|var|tmp)/[\w./+-]*", "<path>"),
     (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?", "<time>"),
@@ -78,7 +80,7 @@ def page(root):
             f"What your machine needs first: [README](README.md#run-the-goose-demo).\n\n"
             f"```sh\n{COMMAND}\n```\n\n{comment(root)}\n\n"
             f"## What it prints\n\nOne real run; paths, times and keys are replaced by placeholders, and the timed "
-            f"\"still working\" lines are left out. Refreshed with `python3 scripts/quickstart.py --capture`.\n\n"
+            f"\"still working\" lines and the sentence naming a fixed older reader are left out. Refreshed with `python3 scripts/quickstart.py --capture`.\n\n"
             f"```text\n{sample}```\n")
 
 

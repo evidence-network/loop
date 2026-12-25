@@ -12,7 +12,7 @@ The Goose rehearsal as a person runs it, `./loop.sh --ecosystem goose` (stage 1 
 
 ## What it prints
 
-One real run; paths, times and keys are replaced by placeholders, and the timed "still working" lines are left out. Refreshed with `python3 scripts/quickstart.py --capture`.
+One real run; paths, times and keys are replaced by placeholders, and the timed "still working" lines and the sentence naming a fixed older reader are left out. Refreshed with `python3 scripts/quickstart.py --capture`.
 
 ```text
 Running a simulated purchase between a buyer and a seller (2 to 3 minutes; nothing is paid)...
