@@ -263,7 +263,11 @@ class RenewTest(unittest.TestCase):
         self.assertIn("goose stores: report: would", r.stdout)
         self.assertEqual(tree(self.lab / "homes"), before)
         (self.root / "mode").write_text("yes\n")
-        self.assertIn("neither report nor renew", self.goose("renew", LOOP_GOOSE_RENEW_MODE=str(self.root / "mode")).stderr)
+        # As the daily run calls it, which holds the lock: another test's loop.sh on this machine would refuse it first.
+        (self.root / "run").mkdir(exist_ok=True)
+        (self.root / "run" / "LIVE_RUN").write_text("held")
+        r = self.goose("renew", LOOP_GOOSE_RENEW_MODE=str(self.root / "mode"), GOOSE_IN_LIVE_DAILY="1")
+        self.assertIn("neither report nor renew", r.stderr)
 
     def test_a_command_that_opens_the_homes_waits_for_no_one_who_holds_the_lab(self):
         (self.root / "run").mkdir()
