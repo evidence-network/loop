@@ -684,7 +684,15 @@ class Step08Live07Test(unittest.TestCase):
         self.assertTrue(f["detail"].endswith(step.older_reader.sentence({"evidence-interop/0"})), f["detail"])
 
     def test_live_07_needs_only_the_reader_of_its_replies(self):
-        with mock.patch.object(step.step_module("07-ask"), "tools", return_value=Path(self.tmp.name) / "no-capsulectl"):
+        # The tools directory without bin/, where the run's own capsulectl and capsulectl-book are.
+        tools = Path(self.tmp.name) / "tools"
+        tools.mkdir()
+        for f in Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache/evidence-network-loop").iterdir():
+            if f.name != "bin":
+                (tools / f.name).symlink_to(f)
+        with mock.patch.dict(os.environ, {"LOOP_TOOLS": str(tools)}):
+            os.environ.pop("CAPSULECTL", None)
+            self.assertFalse(step.step_module("07-ask").tools().exists())
             _, entries = self.verify()
         self.assertEqual(entries["07-ask"]["status"], "reproduced", entries["07-ask"]["problems"])
 
