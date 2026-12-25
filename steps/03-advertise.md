@@ -204,7 +204,7 @@ is replaced by:
 | `history_cards[].sha256` | 64 hex | sha256 of those bytes |
 
 Each card is checked as the /0 staple is (bytes against digest, the
-`evidence-interop/0` answer format, derivation `history_card/1`, presented by
+`evidence-interop/0` or `evidence-interop/3` answer format, derivation `history_card/1`, presented by
 the commitment's own subject), and also: its `stream` is the card's own log
 id (the `evidence_stream` its result names), no stream is stapled twice (compared without case, since step 12 writes a file per stream), its
 community is on the list, and a `checkpoint_key`, where present, is an Ed25519
@@ -263,7 +263,7 @@ This step always checks the shape and the digests' form. When the staple bytes
 are published beside the commitment (`nodes/commitments/standard_history/<node_id>.request.json`
 and `.reply.json`; the Goose rehearsal passes them as `standard_history_request`
 and `standard_history_reply` next to a node's signed commitment) it also checks
-that both digests match, that the reply is an `evidence-interop/0` answer, that
+that both digests match, that the reply is an `evidence-interop/0` or `evidence-interop/3` answer, that
 the request and the answer name `standard_history/1`, that the answer is
 presented by the commitment's `key_id`, and that its `request_digest` is
 `request_sha256`. Without the bytes the commitment still passes and the result

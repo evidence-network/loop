@@ -422,16 +422,24 @@ class NodeSignedTest(unittest.TestCase):
         self.assertEqual([e.split(":")[0] for e in cc.standard_errors(doc, other, reply)], [cc.STD_REQUEST])
 
     def test_a_standard_history_staple_is_read_under_each_accepted_profile_and_no_other(self):
+        v0, v1, v3 = "evidence-interop/0", "evidence-interop/1", "evidence-interop/3"
         key_id = alice_node_id()
-        request, reply = staple_parts(key_id)
-        for profile, want in (("evidence-interop/0", []), ("evidence-interop/3", []),
-                              ("evidence-interop/1", [cc.STD_NOT_ANSWER]), (None, [cc.STD_NOT_ANSWER])):
-            under = json.dumps({**json.loads(reply), "profile": profile}).encode()
+        asked, answered = map(json.loads, staple_parts(key_id))
+        cases = ((v0, v0, []), (v3, v3, []), (None, v0, []),  # a request with no profile is a /0 one
+                 (v0, v3, [cc.STD_REQUEST]), (v3, v0, [cc.STD_REQUEST]), (None, v3, [cc.STD_REQUEST]),
+                 (v1, v1, [cc.STD_NOT_ANSWER]), (v0, None, [cc.STD_NOT_ANSWER]))
+        for of_request, of_reply, want in cases:
+            question = {**asked, "profile": of_request}
+            if of_request is None:
+                del question["profile"]
+            request = json.dumps(question).encode()
+            reply = json.dumps({**answered, "profile": of_reply,
+                                "request_digest": hashlib.sha256(request).hexdigest()}).encode()
             doc = {"key_id": key_id, "standard_history": {"derivation": "standard_history/1",
                                                           "request_sha256": hashlib.sha256(request).hexdigest(),
-                                                          "reply_sha256": hashlib.sha256(under).hexdigest()}}
-            with self.subTest(profile):
-                self.assertEqual([e.split(":")[0] for e in cc.standard_errors(doc, request, under)], want)
+                                                          "reply_sha256": hashlib.sha256(reply).hexdigest()}}
+            with self.subTest(request=of_request, reply=of_reply):
+                self.assertEqual([e.split(":")[0] for e in cc.standard_errors(doc, request, reply)], want)
 
     def test_a_reply_that_is_not_an_answer_is_refused_by_name(self):
         key_id = alice_node_id()
