@@ -249,6 +249,8 @@ read -r -d '' -a NOSTR <<< "${LAB_NOSTR_NODES:-}" || true
 NOSTR_RELAY=${LAB_NOSTR_RELAY:-wss://relay.loop-lab.example}
 NODE_WITNESS=${LAB_WITNESS_URL:-https://witness.agentactioncapsule.org}
 [[ $NODE_WITNESS = off || $NODE_WITNESS =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] || die "LAB_WITNESS_URL must be one https URL, or off"
+[[ ! $NODE_WITNESS =~ ^https://[^/]*:([0-9]+) ]] || ((10#${BASH_REMATCH[1]} >= 1 && 10#${BASH_REMATCH[1]} <= 65535)) \
+  || die "LAB_WITNESS_URL names no usable port"
 for n in "${NOSTR[@]+"${NOSTR[@]}"}"; do
   [[ " ${NODES[*]} lab-4 " == *" $n "* ]] || die "LAB_NOSTR_NODES names $n, not a lab node"
   ! in_list "$n" "${REMOTE[@]+"${REMOTE[@]}"}" || die "LAB_NOSTR_NODES names $n, which runs on the second host: the relay listens on this host only"
@@ -943,7 +945,8 @@ natural_config_ok() { # NODE
 # launcher from before loop#726 names none and passes, so the lab as it stands is not refused until its next start.
 launcher_witness_ok() { # NODE
   local launcher=$LAB_DIR/run/$1.sh
-  ! grep -q ' CAPSULES_CHECKPOINT_WITNESS_URLS=' "$launcher" 2> /dev/null \
+  [ -r "$launcher" ] || return 1
+  ! grep -q ' CAPSULES_CHECKPOINT_WITNESS_URLS=' "$launcher" \
     || grep -qF " CAPSULES_CHECKPOINT_WITNESS_URLS=$NODE_WITNESS " "$launcher"
 }
 
