@@ -251,7 +251,8 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual((rec["status"], rec["renew"]), ("ran", said))
 
     def test_a_broken_note_about_the_stores_costs_the_mesh_run_nothing(self):
-        for text in ('{"mode": "ren', "[]", '{"mode": "renew", "status": "refused"}', "[" * 60000, "x" * 100000):
+        for text in ('{"mode": "ren', "[]", '{"mode": "renew", "status": "refused"}', "[" * 60000,
+                     '{"mode": "renew", "status": "renewed", "lines": []}'.ljust(65536) + "X"):
             note = self.lab / "note"
             note.write_text(text)
             r = self.run_daily(STUB_GOOSE_RENEW_FILE=str(note))

@@ -641,8 +641,11 @@ run = {"name": name, "head": head, "started": started, "window_from": since,
        "steps": steps, "gate_check_rc": int(gate_rc)}
 if g_renew:  # nothing in it may cost the Mesh run its record
     try:
-        with open(g_renew) as f:
-            renew = json.loads(f.read(65536))
+        with open(g_renew, "rb") as f:
+            text = f.read(65537)
+        if len(text) > 65536:
+            raise ValueError("too long")
+        renew = json.loads(text)
         renew = {"mode": str(renew["mode"]), "status": str(renew["status"]), "lines": [str(l) for l in renew["lines"]]}
     except Exception:
         renew = {"mode": "unknown", "status": "unreadable", "lines": []}
