@@ -26,6 +26,7 @@
 | `capsules` | `main` | the plugin's own main; main's 0.1.25 failed live step 12 only through capsules-plugin#445 (fixed at 8294e632, verified on the lab, loop#524) |
 | `demo-capsules` | fixed commit 251f6eb | the build the demo nodes Brattain and Shockley run; the demo finding pins it, so it is a record, not a lag behind main |
 | `lexe-wallet` | fixed commit | a pull request not merged upstream, which no daily branch carries |
+| `older-reader` | fixed release `actionstate/v0.45.0` | the published capsulectl and capsulectl-book that check answers under `evidence-interop/0` and `/1`, installed by the sha256 in `steps/older-reader.sha256`; main's books read `/3` only from evidencebook#3289 on, and a node with an older log keeps answering under the older versions. Findings name it when it checked an answer |
 | `reporter` | fixed commit | this repository's own reporter |
 
 A person outside ASG does not use these files: JOIN-LAB.md installs the latest published capsulectl and capsulectl-book binaries with `scripts/get_release_tools.py`, resolved at the time they run and digest-checked, so nothing is pinned by hand.

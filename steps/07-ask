@@ -149,6 +149,7 @@ import disclosure_pack  # noqa: E402
 import finding  # noqa: E402
 import ledger_proof  # noqa: E402
 import live  # noqa: E402
+import older_reader  # noqa: E402
 import report_layout as layout  # noqa: E402
 from refusal import (AMBIGUOUS_REASONS, LIMIT_REASONS, PROFILE_V0, PROFILE_V1, REFUSAL_ISSUE,  # noqa: E402,F401
                      REQUEST_REASONS, RETENTION_ISSUE, RETENTION_REASONS, V1_REQUEST_REASONS,
@@ -484,18 +485,19 @@ class Verifier:
 
     def __init__(self, work, capsulectl):
         self.home, self.capsulectl = Path(work), capsulectl
+        self.reader = None  # (capsulectl, plugin directory), chosen by check() for each request
         self.home.mkdir(parents=True)
         self.n = 0
 
     def cap(self, *args):
-        env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"),
-                   CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS",
-                                                          str(Path(self.capsulectl).parent)))
-        return subprocess.run([str(self.capsulectl), *args], env=env, capture_output=True, text=True)
+        core, plugins = self.reader
+        env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"), CAPSULECTL_PLUGIN_ROOTS=plugins)
+        return subprocess.run([str(core), *args], env=env, capture_output=True, text=True)
 
     def check(self, request_path, reply_path, key, checkpoint_key):
         """(outcome, refusal text) of the reply verified again for exactly these request bytes."""
         self.n += 1
+        self.reader = older_reader.choose(self.capsulectl, load(request_path).get("profile"))
         name, d = f"v{self.n}", self.home / f"v{self.n}"
         d.mkdir()
         keys = {}
@@ -1864,7 +1866,7 @@ def conclude(out, population, failures, not_checked, answered, proof, lines, sta
                 "sealed": which in ("book", "goose") or sealed_all(out)})
     proof = ["first-answered.json", *proof]
     result = "FAIL" if failures else ("NOT_CHECKED" if not_checked else "PASS")
-    detail = f"ask backend: {which}. " + "; ".join(failures or lines) + "."
+    detail = f"ask backend: {which}. " + "; ".join(failures or lines) + "." + older_reader.sentence()
     if which == "goose" and population == "live":
         detail += goose_live_limit(out)
     pinned = {"book": PINNED_BOOK, "goose": PINNED_GOOSE}.get(which, PINNED_REPORTER)

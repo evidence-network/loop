@@ -168,6 +168,7 @@ import daily_report  # noqa: E402
 import disclosure_pack  # noqa: E402
 import finding  # noqa: E402
 import live  # noqa: E402
+import older_reader  # noqa: E402
 import refusal  # noqa: E402
 import report_layout as layout  # noqa: E402
 import staple_verify  # noqa: E402
@@ -525,8 +526,9 @@ def verify_answers(node_dir, adv, capsulectl, work):
     shutil.copytree(st, home)
     for seed in home.glob("*.seed"):
         seed.chmod(0o600)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"),
-               CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent)))
+    # One book asked every question, so its answers share a profile.
+    capsulectl, plugins = older_reader.choose(capsulectl, load(node_dir / f"probe/{PROBES[0]}.answer.json").get("profile"))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"), CAPSULECTL_PLUGIN_ROOTS=plugins)
     prof = load(home / "profile.json")
 
     def cap(*args):
@@ -585,11 +587,21 @@ def verify_sealed_replies(asked, capsulectl, work):
     (`book request --request F --sent`, which keeps every member and adds none), then verifies the reply against it
     (`--for ID --response F`) (loop#290).
     One scratch book per call: the book refuses a nonce it has recorded."""
+    found, by_reader = {}, {}
+    for row in asked:
+        by_reader.setdefault(older_reader.choose(capsulectl, row[1].get("profile")), []).append(row)
+    for n, (book, rows) in enumerate(by_reader.items()):
+        found.update(verify_with(book, rows, Path(work) / f"reader-{n}"))
+    return found
+
+
+def verify_with(book, asked, work):
+    """verify_sealed_replies for the rows one reader checks."""
+    capsulectl, plugins = book
     work = Path(work)
     home = work / "sealed-replies"
     home.mkdir(parents=True)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"),
-               CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent)))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"), CAPSULECTL_PLUGIN_ROOTS=plugins)
 
     def cap(*args):
         return subprocess.run([str(capsulectl), *args], env=env, capture_output=True, text=True)
@@ -1759,7 +1771,7 @@ def conclude(out, population, failures, not_checked, proof, lines, started, whic
     pinned = (PINNED if which == "doctor" else GOOSE_PINNED if which == "goose"
               else ["capsules", "mesh-llm", *finding.mesh_pr_pins(), "reporter", "aac-go", "capsule-cli"])
     shown = (failures + [x for x in lines if f": {CHANGED}: " in x]) if failures else lines
-    detail = f"probe backend: {which}. " + "; ".join(shown) + "."
+    detail = f"probe backend: {which}. " + "; ".join(shown) + "." + older_reader.sentence()
     return finding.write(out, result=result, population=population, asserts=GOOSE_ASSERTS if which == "goose" else ASSERTS,
                          pinned=pinned, proof=proof, detail=detail,
                          not_checked=not_checked, started=started)
