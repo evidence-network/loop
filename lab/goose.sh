@@ -26,7 +26,8 @@
 #                commitments must answer within PT2M or longer (the node asks through no window under 90 seconds).
 #                Writes $LAB_DIR/goose/work/<UTC stamp>/population/population.json. Pays nothing
 #   renew        when a node's log is in the older format, give the node a new store with the same keys and keep the old one
-#                beside it (scripts/goose_renew.py says how and when it refuses). lab/goose-renew.mode holds `report` (say
+#                home beside it (scripts/goose_renew.py says how, when it refuses, and how it goes on after an interruption).
+#                lab/goose-renew.mode holds `report` (say
 #                what it would do, change nothing) or `renew`; --dry-run always only reports. run and pay do this first:
 #                a refused renew stops them before the session, a report never does. What it said goes to
 #                $LAB_DIR/run/goose-renew.json, which live_daily.sh puts in the run record
@@ -40,8 +41,8 @@
 #                3,000 msat per payment and 9,000 msat per direction per UTC day, LAB-BRINGUP.md). scripts/goose_lightning.py
 #                refuses before anything is sent unless the day's log ($LAB_DIR/goose/lightning/payments.jsonl) and the
 #                payer wallet's own count leave room and neither wallet has a payment pending. Findings go to
-#                findings/goose/<UTC date>-live-pay. It restarts no node and changes no config, so there is nothing to restore
-#                but the LIVE_RUN lock, which is removed on every exit
+#                findings/goose/<UTC date>-live-pay. Apart from a renewal of the stores (above, which stays), it restarts no
+#                node and changes no config, so there is nothing to restore but the LIVE_RUN lock, removed on every exit
 #
 # The relay is the lab's, in the session process: the commitments name wss://relay.loop-lab.example, which only a node
 # on this host reaches, and a node answers only while a run polls it, so the commitments' PT2M answer window holds
@@ -173,12 +174,14 @@ take_lock() {
     # Ours from here: removed on every exit, and a signal also stops the children (the session, loop.sh).
     trap 'rm -f "$lock"' EXIT
     trap 'pkill -P $$ 2> /dev/null || true; exit 143' INT TERM
-    if pgrep -f '(^|[/ ])(lab|loop|live_daily)\.sh( |$)' > /dev/null; then die "a lab.sh, loop.sh or live_daily.sh process runs"; fi
+    if [ "$CMD" = run ] || [ "$CMD" = pay ] || [ "$CMD" = renew ]; then
+      if pgrep -f '(^|[/ ])(lab|loop|live_daily)\.sh( |$)' > /dev/null; then die "a lab.sh, loop.sh or live_daily.sh process runs"; fi
+    fi
   fi
 }
 
 renew_mode() {
-  local m; m=$(cat "$ROOT/lab/goose-renew.mode")
+  local m; m=$(cat "${LOOP_GOOSE_RENEW_MODE:-$ROOT/lab/goose-renew.mode}")  # the variable is for the tests
   case "$m" in report|renew) echo "$m" ;; *) die "lab/goose-renew.mode holds neither report nor renew" ;; esac
 }
 
@@ -202,7 +205,6 @@ cmd_renew() {
     python3 -B "$ROOT/scripts/goose_renew.py" report --lab "$G" --tools "$TOOLS"
     return
   fi
-  take_lock
   renew_stores
 }
 
@@ -224,6 +226,10 @@ cmd_run() {
     --out "${LAB_OUT:-$ROOT/findings/goose/$(date -u +%F)-live${GOOSE_PAY:+-pay}}" < /dev/null
 }
 
+# Every command that opens the nodes' homes holds the lab's lock: a renewal moves them.
+case "$CMD" in
+  init|commitments|session|renew) [ "$DRY" = 1 ] || { need_tools; take_lock; } ;;
+esac
 case "$CMD" in
   tools) cmd_tools ;;
   init) cmd_init ;;

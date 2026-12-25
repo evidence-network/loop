@@ -288,6 +288,7 @@ def cmd_session(a):
         import goose_lightning as gl
         payer, payee = gl.Wallet(a.payer_port, a.payer_name), gl.Wallet(a.payee_port, a.payee_name)
         log = Path(a.lightning_log)
+        since = goose_renew.count_since(a.homes.parent, COUNT_SINCE)  # read before anything is paid
         try:
             gl.preflight(payer, payee, gl.AMOUNT_MSAT, log)  # refuse before the nodes start the deal
         except gl.Refused as e:
@@ -300,7 +301,7 @@ def cmd_session(a):
 
             async def deal(nodes):
                 return await pay_deal(nodes, node_ids, pop / "step06", lambda before_send: gl.pay(payer, payee, log, before_send=before_send),
-                                      lambda h, d: gl.mark_settled(log, h, d, f"{payer.name}>{payee.name}", since=goose_renew.count_since(a.homes.parent, COUNT_SINCE)),
+                                      lambda h, d: gl.mark_settled(log, h, d, f"{payer.name}>{payee.name}", since=since),
                                       lambda name, *args: profile_ctl(a.homes, name).run(*args))
             asyncio.run(with_nodes(a.homes, deal))
             steps.append("06")

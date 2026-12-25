@@ -639,10 +639,15 @@ run = {"name": name, "head": head, "started": started, "window_from": since,
        "goose": {"status": g_status, "name": g_name if g_status == "ran" else None, "reason": g_reason or None,
                  "exit": int(g_rc) if g_rc else None, "step_06": g_06 or None},
        "steps": steps, "gate_check_rc": int(gate_rc)}
-if g_renew:
-    run["goose"]["renew"] = json.loads(g_renew)
-    if g_status == "failed" and run["goose"]["renew"]["status"] == "refused":
-        run["goose"]["reason"] = "the nodes' stores were not renewed: " + run["goose"]["renew"]["lines"][-1]
+if g_renew:  # nothing in it may cost the Mesh run its record
+    try:
+        renew = json.loads(g_renew)
+        renew = {"mode": str(renew["mode"]), "status": str(renew["status"]), "lines": [str(l) for l in renew["lines"]]}
+    except (ValueError, KeyError, TypeError):
+        renew = {"mode": "unknown", "status": "unreadable", "lines": []}
+    run["goose"]["renew"] = renew
+    if g_status == "failed" and renew["status"] == "refused" and renew["lines"]:
+        run["goose"]["reason"] = "the nodes' stores were not renewed: " + renew["lines"][-1]
 Path(path).write_text(json.dumps(run, indent=2, sort_keys=True) + "\n")
 for step, result in steps.items():
     print(step, result)

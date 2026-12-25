@@ -249,6 +249,15 @@ class LiveDailyTest(unittest.TestCase):
         rec = self.record(f"{self.day()}-live-1")["goose"]
         self.assertEqual((rec["status"], rec["renew"]), ("ran", said))
 
+    def test_a_broken_note_about_the_stores_costs_the_mesh_run_nothing(self):
+        for i, text in enumerate(('{"mode": "ren', "[]", '{"mode": "renew", "status": "refused"}'), 1):
+            r = self.run_daily(STUB_GOOSE_RENEW=text)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rec = self.record(f"{self.day()}-live-{i}")
+            self.assertTrue(rec["steps"])
+            if i == 1:  # a later run of the day finds the Goose name taken and does not run the pass
+                self.assertEqual(rec["goose"]["renew"], {"mode": "unknown", "status": "unreadable", "lines": []})
+
     def test_a_refused_store_renewal_is_a_failed_goose_pass_with_its_reason(self):
         said = {"mode": "renew", "status": "refused", "lines": ["goose-2: no checkpoint.seed in deal"]}
         r = self.run_daily(STUB_GOOSE_RENEW=json.dumps(said), STUB_GOOSE_NONE="1")

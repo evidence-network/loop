@@ -5,33 +5,29 @@ Run: python3 -m unittest tests.test_goose_renew -v
 """
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import goose_renew  # noqa: E402
 import live_harvest  # noqa: E402
 
-CTL = r'''#!/usr/bin/env python3
-import os, sys
-from pathlib import Path
-name = sys.argv[3]
-p = Path(os.environ["XDG_CONFIG_HOME"]) / "capsule" / "profiles"
-(p / f"{name}.yaml").rename(p / f"{name}-retired-20261225.yaml")
-'''
 DEAL = r'''#!/usr/bin/env python3
 import json, os, sqlite3, sys
 from pathlib import Path
 a = sys.argv[1:]
+home = Path(os.environ["HOME"])
 if "init" in a:
-    if os.environ.get("STUB_INIT_FAILS") and "--signing-key-file" in a:
-        sys.exit(1)
     d = Path(a[a.index("--dir") + 1]); d.mkdir()
+    if os.environ.get("STUB_INIT_FAILS") and "--signing-key-file" in a:
+        sys.exit("no init at " + str(d))
     for flag, f in (("--signing-key-file", "signing.seed"), ("--checkpoint-key-file", "checkpoint.seed")):
         (d / f).write_text(Path(a[a.index(flag) + 1]).read_text() if flag in a else "x")
     state = {"size": "1"}
@@ -40,11 +36,13 @@ if "init" in a:
     db = sqlite3.connect(d / "deal.db")
     db.execute("CREATE TABLE cll_meta (log_id TEXT, state BLOB)")
     db.execute("INSERT INTO cll_meta VALUES ('l', ?)", (json.dumps(state).encode(),)); db.commit()
-    p = Path(os.environ["XDG_CONFIG_HOME"]) / "capsule" / "profiles"; p.mkdir(parents=True, exist_ok=True)
-    key = os.environ.get("STUB_KEY", "k")
-    (p / f"{a[1]}.yaml").write_text(f"database: {d}/deal.db\ntrusted_keys:\n    - {key}\n")
+    p = home / ".config" / "capsule" / "profiles"; p.mkdir(parents=True, exist_ok=True)
+    key = os.environ.get("STUB_KEY", "a") * 64
+    (p / f"{a[1]}.yaml").write_text(f"database: {d}/deal.db\ntrusted_keys:\n    - {key}\n    - {'b' * 64}\n")
 else:
-    home = Path(os.environ["HOME"]); (home / "deal" / "standard-history.json").write_text("{}")
+    if os.environ.get("STUB_DECLARE_FAILS"):
+        sys.exit(1)
+    (home / "deal" / "standard-history.json").write_text("{}")
 '''
 
 
@@ -52,44 +50,70 @@ def tree(root):
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file()}
 
 
+class Stopped(Exception):
+    pass
+
+
 class RenewTest(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = Path(t.name)
-        self.lab, tools = self.root / "goose", self.root / "tools"
-        self.ctl, self.deal = tools / "bin" / "capsulectl", tools / "goose" / "bin" / "capsulectl-deal"
-        for f, text in ((self.ctl, CTL), (self.deal, DEAL)):
-            f.parent.mkdir(parents=True)
-            f.write_text(text)
-            f.chmod(0o755)
-        self.addCleanup(self.env())
+        self.lab, self.tools = self.root / "goose", self.root / "tools"
+        self.deal = self.tools / "goose" / "bin" / "capsulectl-deal"
+        self.deal.parent.mkdir(parents=True)
+        self.deal.write_text(DEAL)
+        self.deal.chmod(0o755)
+        self.addCleanup(self.env)
+        self.env(STUB_OLD_LOGS="1")
         for name in goose_renew.NAMES:
-            home = self.lab / "homes" / name
+            home = self.home(name)
             home.mkdir(parents=True)
-            self.env(STUB_OLD_LOGS="1")
             goose_renew.run(home, self.deal, "--profile", name, "init", "--dir", home / "deal")
             (home / "deal" / "standard-history.json").write_text("{}")
+            (home / "mailbox.key").write_text("m")
         self.env()
 
     def env(self, **now):
-        for k in ("STUB_OLD_LOGS", "STUB_INIT_FAILS", "STUB_KEY"):
-            os.environ.pop(k, None)
+        for k in [k for k in os.environ if k.startswith("STUB_")]:
+            del os.environ[k]
         os.environ.update(now)
-        return self.env
-
-    def renew(self, mode="renew"):
-        return goose_renew.renew(self.lab, mode, self.ctl, self.deal)
 
     def home(self, name="goose-1"):
         return self.lab / "homes" / name
+
+    def kept(self, name="goose-1"):
+        return self.lab / "homes" / f"{name}{goose_renew.KEPT}"
+
+    def renew(self, mode="renew"):
+        return goose_renew.renew(self.lab, mode, self.deal)
+
+    def refused(self, why):
+        """The call refuses for `why` and changes neither home."""
+        before = tree(self.lab / "homes")
+        status, lines = self.renew()
+        self.assertEqual(status, "refused", lines)
+        self.assertIn(why, lines[-1])
+        self.assertNotIn(str(self.root), json.dumps(lines))
+        self.assertEqual(tree(self.lab / "homes"), before)
+
+    def assert_renewed(self, old):
+        for n in goose_renew.NAMES:
+            now, kept = tree(self.home(n)), tree(self.kept(n))
+            self.assertTrue(goose_renew.new_format(self.home(n) / "deal"))
+            prof = f".config/capsule/profiles/{n}.yaml"
+            self.assertEqual({k: v for k, v in kept.items() if k != prof}, {k: v for k, v in old[n].items() if k != prof})
+            self.assertIn(f"database: {self.kept(n)}/deal/deal.db\n", kept[prof].decode())
+            self.assertIn(f"database: {self.home(n)}/deal/deal.db\n", now[prof].decode())
+            for f in ("deal/signing.seed", "deal/checkpoint.seed", "mailbox.key"):
+                self.assertEqual(now[f], old[n][f])
 
     def test_a_report_says_what_it_would_do_and_changes_nothing(self):
         before = tree(self.lab)
         status, lines = self.renew("report")
         self.assertEqual(status, "would")
         for name in goose_renew.NAMES:
-            self.assertTrue(any(l.startswith(f"{name}: move deal (4 files, ") for l in lines), lines)
+            self.assertTrue(any(l.startswith(f"{name}: move the present home (6 files, ") for l in lines), lines)
         self.assertNotIn(str(self.root), json.dumps(lines))
         self.assertEqual(tree(self.lab), before)
 
@@ -100,92 +124,146 @@ class RenewTest(unittest.TestCase):
             self.assertEqual(self.renew(mode)[0], "waiting")
         self.assertEqual(tree(self.lab), before)
 
-    def test_it_keeps_the_old_store_and_the_keys_and_a_second_call_does_nothing(self):
-        old = {n: tree(self.home(n) / "deal") for n in goose_renew.NAMES}
+    def test_it_keeps_the_old_home_and_the_keys_and_a_second_call_does_nothing(self):
+        old = {n: tree(self.home(n)) for n in goose_renew.NAMES}
         self.assertEqual(self.renew()[0], "renewed")
-        for n in goose_renew.NAMES:
-            self.assertEqual(tree(self.home(n) / goose_renew.KEPT), old[n])
-            self.assertTrue(goose_renew.new_format(self.home(n) / "deal"))
-            for seed in goose_renew.SEEDS:
-                self.assertEqual((self.home(n) / "deal" / seed).read_bytes(), old[n][seed])
-            retired = goose_renew.profiles(self.home(n)) / f"{n}-retired-20261225.yaml"
-            self.assertIn(f"{self.home(n)}/{goose_renew.KEPT}/deal.db", retired.read_text())
-        # Not joined again yet: the next call asks for that again, and only for that.
-        before = tree(self.lab)
-        self.assertEqual(self.renew(), ("renewed", ["both stores are new; the nodes join again"]))
-        self.assertEqual(tree(self.lab), before)
-        goose_renew.main(["finish", "--lab", str(self.lab), "--tools", str(self.root / "tools")])
+        self.assert_renewed(old)
+        self.assertEqual(self.renew()[0], "renewed")  # not joined again yet: the next call asks for that again
+        self.assert_renewed(old)
+        goose_renew.finish(self.lab)
         before = tree(self.lab)
         self.assertEqual(self.renew(), ("nothing", ["both stores are already in the new format; nothing to do"]))
         self.assertEqual(tree(self.lab), before)
 
-    def test_a_missing_key_file_on_one_node_leaves_both_alone(self):
-        (self.home("goose-2") / "deal" / "checkpoint.seed").unlink()
-        before = tree(self.lab)
-        status, lines = self.renew()
-        self.assertEqual((status, lines[-1]), ("refused", "goose-2: no checkpoint.seed in deal"))
-        self.assertEqual(tree(self.lab), before)
+    def test_stopped_at_any_step_the_next_call_finishes_the_same_way(self):
+        # Every change goes through one of these three calls; stop before the nth, for each n, then call again.
+        old = {n: tree(self.home(n)) for n in goose_renew.NAMES}
+        calls = {"n": 0, "stop": None}
 
-    def test_a_move_that_lost_a_file_starts_no_new_store(self):
-        self.env(STUB_INIT_FAILS="1")
-        status, lines = self.renew()
-        self.assertEqual((status, lines[-1]), ("refused", "`capsulectl-deal init` exited 1"))
-        (self.home() / goose_renew.KEPT / "standard-history.json").unlink()
+        def stopping(real):
+            def f(*args, **kw):
+                calls["n"] += 1
+                if calls["n"] == calls["stop"]:
+                    raise Stopped
+                return real(*args, **kw)
+            return f
+        fresh = self.root / "fresh"
+        shutil.copytree(self.lab, fresh, symlinks=True)
+        for stop in range(1, 100):
+            shutil.rmtree(self.lab)
+            shutil.copytree(fresh, self.lab, symlinks=True)
+            calls.update(n=0, stop=stop)
+            with mock.patch.object(goose_renew, "run", stopping(goose_renew.run)), \
+                    mock.patch.object(goose_renew, "write_atomic", stopping(goose_renew.write_atomic)), \
+                    mock.patch.object(Path, "rename", stopping(Path.rename)):
+                try:
+                    self.renew()
+                    break
+                except Stopped:
+                    pass
+            self.assertEqual(self.renew()[0], "renewed", stop)
+            self.assert_renewed(old)
+        self.assertEqual(stop, 15)  # probe, two runs per node, the plan, then two renames and two profiles per node
+
+    def test_what_it_refuses_leaves_both_homes_alone(self):
+        for stub, why in (("STUB_INIT_FAILS", "`capsulectl-deal init` exited 1"),
+                          ("STUB_DECLARE_FAILS", "`capsulectl-deal standard-history declare` exited 1")):
+            self.env(**{stub: "1"})
+            self.refused(why)
+        self.env(STUB_KEY="c")
+        for _ in range(2):  # and again the next day
+            self.refused("goose-1: the new store's key ids are not the old one's")
         self.env()
-        status, lines = self.renew()
+        seed = self.home("goose-2") / "deal" / "checkpoint.seed"
+        seed.unlink()
+        self.refused("goose-2: no checkpoint.seed")
+        seed.write_text("x")
+        self.kept("goose-2").mkdir()
+        self.refused("exists beside a store in the older format")
+        self.kept("goose-2").rmdir()
+        (self.lab / goose_renew.DONE).write_text('{"since": "2026-')  # damaged: known before anything is paid
+        self.refused("JSONDecodeError")
+
+    def test_homes_that_are_missing_refuse(self):
+        shutil.rmtree(self.lab / "homes")
+        (self.lab / "homes").mkdir()
+        self.refused("goose-1: no signing.seed or checkpoint.seed")
+
+    def test_a_moved_home_that_lost_a_file_gets_no_new_store(self):
+        with mock.patch.object(goose_renew, "files", side_effect=[{"a": 1}, {"a": 1}, {"a": 1}, {"a": 1}, {}]):
+            status, lines = self.renew()
         self.assertEqual(status, "refused")
-        self.assertIn("does not hold the files that were moved", lines[-1])
-        self.assertFalse((self.home() / "deal").exists())
+        self.assertIn("goose-1-before-interop-3 does not hold the files that were moved", lines[-1])
+        self.assertFalse(self.home().exists())
+        self.assertTrue(self.home("goose-2").exists() and not self.kept("goose-2").exists())
 
-    def test_a_call_that_stopped_after_the_move_is_finished_by_the_next(self):
-        self.env(STUB_INIT_FAILS="1")
-        self.assertEqual(self.renew()[0], "refused")
-        self.env()
-        self.assertEqual(self.renew()[0], "renewed")
-        self.assertTrue(all(goose_renew.new_format(self.home(n) / "deal") for n in goose_renew.NAMES))
+    def test_the_two_nodes_are_renewed_together_or_not_at_all(self):
+        shutil.rmtree(self.home("goose-2") / "deal")
+        goose_renew.run(self.home("goose-2"), self.deal, "--profile", "goose-2", "init", "--dir", self.home("goose-2") / "deal")
+        self.refused("one node's store is in the new format and the other's is not")
 
-    def test_other_key_ids_or_a_second_kept_store_refuse(self):
-        self.env(STUB_KEY="other")
-        self.assertIn("key ids are not the old one's", self.renew()[1][-1])
-        (self.home("goose-2") / goose_renew.KEPT).mkdir()
-        self.env()
-        self.assertIn("exists beside a store in the older format", self.renew()[1][-1])
-
-    def test_an_unreadable_or_mixed_store_refuses(self):
-        db = sqlite3.connect(self.home() / "deal" / "deal.db")
-        db.execute("INSERT INTO cll_meta VALUES ('m', ?)", (b'{"leaf":"mmr-profile-01"}',))
-        db.commit()
+    def test_a_log_format_is_read_from_the_member_and_from_the_wal(self):
+        store = self.home() / "deal"
+        db = sqlite3.connect(store / "deal.db")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("UPDATE cll_meta SET state = ?", (b'{"leaf":""}',))
+        db.commit()  # still in the WAL while db is open
+        self.assertGreater((store / "deal.db-wal").stat().st_size, 0)
+        before = tree(store)
+        self.assertTrue(goose_renew.new_format(store))
+        self.assertEqual(tree(store), before)
+        for state in (b'{"size":"1"}', b"[]"):
+            db.execute("INSERT INTO cll_meta VALUES ('m', ?)", (state,))
+            db.commit()
+            with self.assertRaisesRegex(goose_renew.Refused, "logs in both formats"):
+                goose_renew.new_format(store)
         db.close()
-        self.assertIn("logs in both formats", self.renew()[1][-1])
-        (self.home() / "deal" / "deal.db").write_text("no database")
-        self.assertIn("cannot read the store's log format", self.renew()[1][-1])
+        (store / "deal.db").write_text("no database")
+        with self.assertRaisesRegex(goose_renew.Refused, "cannot read"):
+            goose_renew.new_format(store)
 
     def test_the_wallets_count_starts_at_the_new_stores(self):
         start = "2026-11-25T13:07:14Z"
         self.assertEqual(goose_renew.count_since(self.lab, start), start)
-        goose_renew.main(["finish", "--lab", str(self.lab), "--tools", str(self.root / "tools")])
+        self.renew()
+        goose_renew.finish(self.lab)
         self.assertGreater(goose_renew.count_since(self.lab, start), start)
 
     def test_the_pull_request_names_a_failed_pass_and_what_was_done_to_the_stores(self):
-        renew = {"mode": "renew", "status": "refused", "lines": ["goose-2: no checkpoint.seed in deal"]}
+        renew = {"mode": "renew", "status": "refused", "lines": ["goose-2: no checkpoint.seed"]}
         text = live_harvest.goose_lines({"goose": {"status": "failed", "reason": "why", "renew": renew}})
         self.assertIn("- Goose run: RED: why\n", text)
-        self.assertIn("- Goose stores (renew): refused: goose-2: no checkpoint.seed in deal\n", text)
+        self.assertIn("- Goose stores (renew): refused: goose-2: no checkpoint.seed\n", text)
         self.assertEqual(live_harvest.goose_lines({"goose": {"status": "ran", "renew": {"mode": "report", "status": "nothing", "lines": []}}}), "")
         self.assertEqual(live_harvest.goose_lines({}), "")
 
-    def test_goose_sh_reads_the_mode_from_the_repository_and_a_dry_run_only_reports(self):
-        self.assertIn((ROOT / "lab" / "goose-renew.mode").read_text(), ("report\n", "renew\n"))
-        python = self.root / "tools" / "goose" / "venv" / "bin" / "python"
-        python.parent.mkdir(parents=True)
-        python.symlink_to(sys.executable)
+    def goose(self, *args, **env):
+        python = self.tools / "goose" / "venv" / "bin" / "python"
+        if not python.exists():
+            python.parent.mkdir(parents=True)
+            python.symlink_to(sys.executable)
         (self.lab / "ids.json").write_text("{}")
-        before = tree(self.lab)
-        r = subprocess.run([str(ROOT / "lab" / "goose.sh"), "--dry-run", "renew"], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, env={**os.environ, "LAB_DIR": str(self.root), "LOOP_TOOLS": str(self.root / "tools")})
+        return subprocess.run([str(ROOT / "lab" / "goose.sh"), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              env={**os.environ, "LAB_DIR": str(self.root), "LOOP_TOOLS": str(self.tools), **env})
+
+    def test_goose_sh_takes_the_mode_from_the_repository_and_a_dry_run_only_reports(self):
+        self.assertIn((ROOT / "lab" / "goose-renew.mode").read_text(), ("report\n", "renew\n"))
+        (self.root / "mode").write_text("renew\n")
+        before = tree(self.lab / "homes")
+        r = self.goose("--dry-run", "renew", LOOP_GOOSE_RENEW_MODE=str(self.root / "mode"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("goose stores: report: would", r.stdout)
-        self.assertEqual(tree(self.lab), before)
+        self.assertEqual(tree(self.lab / "homes"), before)
+        (self.root / "mode").write_text("yes\n")
+        self.assertIn("neither report nor renew", self.goose("renew", LOOP_GOOSE_RENEW_MODE=str(self.root / "mode")).stderr)
+
+    def test_a_command_that_opens_the_homes_waits_for_no_one_who_holds_the_lab(self):
+        (self.root / "run").mkdir()
+        (self.root / "run" / "LIVE_RUN").write_text("held")
+        for cmd in ("init", "commitments", "session", "renew"):
+            r = self.goose(cmd)
+            self.assertEqual(r.returncode, 2, cmd)
+            self.assertIn("LIVE_RUN exists", r.stderr, cmd)
 
 
 if __name__ == "__main__":
