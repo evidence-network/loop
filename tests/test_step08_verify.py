@@ -683,6 +683,11 @@ class Step08Live07Test(unittest.TestCase):
         self.assertEqual(e["older_reader"], ["evidence-interop/0"])
         self.assertTrue(f["detail"].endswith(step.older_reader.sentence({"evidence-interop/0"})), f["detail"])
 
+    def test_live_07_needs_only_the_reader_of_its_replies(self):
+        with mock.patch.object(step.step_module("07-ask"), "tools", return_value=Path(self.tmp.name) / "no-capsulectl"):
+            _, entries = self.verify()
+        self.assertEqual(entries["07-ask"]["status"], "reproduced", entries["07-ask"]["problems"])
+
     def test_live_07_without_the_fixed_reader_is_not_reproduced_and_not_a_failure(self):
         with mock.patch.object(step.older_reader, "choose", side_effect=step.older_reader.Missing("the reader is not there")):
             f, entries = self.verify()

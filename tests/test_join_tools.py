@@ -18,6 +18,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import test_deps  # noqa: E402
+sys.path.insert(0, str(ROOT / "steps"))
+import older_reader  # noqa: E402,F401  (test_loop.py reads it from here)
 
 test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 

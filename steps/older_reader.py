@@ -21,7 +21,9 @@ import get_release_tools as grt  # noqa: E402
 PROFILES = ("evidence-interop/0", "evidence-interop/1")
 ROW = "older-reader"
 DIGESTS = Path(__file__).resolve().parent / "older-reader.sha256"
-used = set()  # the older versions whose answers the fixed reader checked, since the judgment began (step 08 clears it)
+# The older versions whose answers the fixed reader checked: `used` since the last finding, which sentence() empties, and `seen`
+# since step 08 began to judge a step again, which it reads whether or not that judge wrote a finding.
+used, seen = set(), set()
 
 
 class Missing(SystemExit):
@@ -37,6 +39,7 @@ class Reader(NamedTuple):
         """Say that this reader now checks an answer; called where the answer is handed to it, not where it is chosen."""
         if self.profile:
             used.add(self.profile)
+            seen.add(self.profile)
 
 
 def directory():
@@ -57,15 +60,19 @@ def wanted(suffix, digests=None):
 
 
 @functools.lru_cache(maxsize=None)
-def _sha256(path, size, mtime_ns, inode):
+def _sha256(path, *file_state):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def runs(path):
+    return Path(path).is_file() and os.access(path, os.X_OK)
 
 
 def has_digest(path, digest):
     """Whether the file is there with these bytes; it is read again only when it changed."""
     try:
         s = os.stat(path)
-        return _sha256(str(path), s.st_size, s.st_mtime_ns, s.st_ino) == digest
+        return _sha256(str(path), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) == digest
     except OSError:
         return False
 
@@ -77,22 +84,26 @@ def choose(capsulectl, profile):
     if profile not in PROFILES:
         r = Reader(Path(capsulectl), os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent)), "")
         for f in (r.core, Path(r.plugins) / "capsulectl-book"):
-            if not f.is_file():
-                raise Missing(f"no {f}: run steps/12-join.setup.sh")
+            if not runs(f):
+                raise Missing(f"no executable {f}: run steps/12-join.setup.sh")
         return r
     suffix = grt.platform_suffix()
     if suffix is None:
         raise Missing(f"no released capsulectl for this platform, which would check answers under {profile}")
     for tool, (_, digest) in wanted(suffix).items():
-        if not has_digest(directory() / tool, digest):
-            raise Missing(f"{directory() / tool}, which checks answers under {profile}, is not there with its listed sha256: "
+        if not runs(directory() / tool) or not has_digest(directory() / tool, digest):
+            raise Missing(f"{directory() / tool}, which checks answers under {profile}, is not there, executable, with its listed sha256: "
                           "run steps/older-reader.setup.sh")
     return Reader(directory() / "capsulectl", str(directory()), profile)
 
 
 def sentence(versions=None):
-    """What a finding says of the fixed reader, for the versions it checked answers under; empty when it checked none."""
-    versions = sorted(used if versions is None else versions)
+    """What a finding says of the fixed reader, for the versions it checked answers under; empty when it checked none. With no
+    `versions`, those since the last finding, and the next one starts again."""
+    if versions is None:
+        versions = set(used)
+        used.clear()
+    versions = sorted(versions)
     if not versions:
         return ""
     repo, ref = finding.need(ROW)

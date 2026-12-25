@@ -716,7 +716,7 @@ class ReporterBackendTest(Tmp):
             r = self.run_live(VERIFIED, ledger=self.ledger())
         self.assertEqual(r["result"], "NOT_CHECKED", r["detail"])
         self.assertIn(step.BOOK_ISSUE, self.issues(r))
-        self.assertIn(step.BOOK_MISSING, [i["why"] for i in r["not_checked"]])
+        self.assertIn(f"{step.BOOK_MISSING} (not installed)", [i["why"] for i in r["not_checked"]])
 
     def test_a_reply_the_book_refuses_is_a_fail(self):
         with mock.patch.object(step, "verify_reply_with_book", return_value=["the reply does not verify"]):

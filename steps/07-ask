@@ -171,7 +171,7 @@ ASSERTS = ("a later exchange request is sealed in the asker's book before it is 
            "a refusal is not of a subject the asked node's advertised policy answers; the deadline is the "
            "commitment's answers_within, and an answer after it counts as an absence")
 BOOK_ISSUE = "evidence-network/loop#290"
-BOOK_MISSING = "capsulectl or capsulectl-book is not installed where 07 ran (steps/07-ask.setup.sh), so the reply was checked by openssl only"
+BOOK_MISSING = "the capsulectl that reads this reply is not installed where 07 ran, so the reply was checked by openssl only"
 PINNED_BOOK = ["capsulectl", "capsulectl-book"]
 PINNED_GOOSE = ["capsulectl", "capsulectl-book", "goose-g1"]
 PINNED_REPORTER = ["capsules", "mesh-llm", *finding.mesh_pr_pins(), "reporter", "capsulectl", "capsulectl-book"]
@@ -1723,11 +1723,11 @@ def judge_reporter_in(pop, out, book_tool, book_work, stop=False):
                         failures += [f"{name}: {qname}: {e}" for e in
                                      verify_reply_with_book(attempt / f"{stem}.response.json", extract,
                                                             entry["key_id"], book_tool, book_work)]
-                    except older_reader.Missing:
+                    except older_reader.Missing as e:
                         if stop:
                             raise
                         merge(not_checked, [{"what": f"{name}: {qname}: the reply through the pinned capsulectl-book",
-                                             "why": BOOK_MISSING, "issue": BOOK_ISSUE}])
+                                             "why": f"{BOOK_MISSING} ({e})", "issue": BOOK_ISSUE}])
                 if isinstance(extract, dict) and extract.get("ledger") == "read":
                     perrs, pnotes = judge_ledger_proof(out, pop, how, attempt, stem, extract, entry["node_id"],
                                                        request, sent_at, back)

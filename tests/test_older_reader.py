@@ -29,8 +29,9 @@ class ReaderCase(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("CAPSULECTL_PLUGIN_ROOTS", None)
-        older_reader.used.clear()
-        self.addCleanup(older_reader.used.clear)
+        for marks in (older_reader.used, older_reader.seen):
+            marks.clear()
+            self.addCleanup(marks.clear)
 
 
 class Choose(ReaderCase):
@@ -41,6 +42,7 @@ class Choose(ReaderCase):
             d.mkdir()
             for t in ("capsulectl", "capsulectl-book"):
                 (d / t).write_text(t)
+                (d / t).chmod(0o755)
         listed = self.tools / "digests"
         listed.write_text("".join(f"{hashlib.sha256(t.encode()).hexdigest()}  {t}-v0.0.1-linux-amd64\n" for t in ("capsulectl", "capsulectl-book")))
         for patch in (mock.patch.object(older_reader, "DIGESTS", listed),
@@ -69,11 +71,23 @@ class Choose(ReaderCase):
             (self.reader / t).write_text(t.upper())  # the same length: the bytes are read again after a change
             with self.assertRaisesRegex(older_reader.Missing, f"{t}, which .* run steps/older-reader.setup.sh"):
                 self.choose(None)
+            (self.reader / t).write_text(t)
+            self.choose(None)
+            was = (self.reader / t).stat()
+            (self.reader / t).write_text(t.upper())
+            os.utime(self.reader / t, ns=(was.st_atime_ns, was.st_mtime_ns))
+            with self.assertRaises(older_reader.Missing):
+                self.choose(None)
+            (self.reader / t).write_text(t)
+            (self.reader / t).chmod(0o644)
+            with self.assertRaises(older_reader.Missing):
+                self.choose(None)
             (self.reader / t).unlink()
             with self.assertRaisesRegex(older_reader.Missing, "run steps/older-reader.setup.sh"):
                 self.choose(None)
             self.choose("evidence-interop/3")  # needs only the run's own tools
             (self.reader / t).write_text(t)
+            (self.reader / t).chmod(0o755)
         with mock.patch.object(older_reader.grt, "platform_suffix", lambda: None), \
                 self.assertRaisesRegex(older_reader.Missing, "no released capsulectl for this platform"):
             self.choose(None)
@@ -89,6 +103,9 @@ class Choose(ReaderCase):
             self.choose(profile).checks()
         want = " Reader of the answers under {}: the fixed older one ({} {}), not the run's own capsulectl."
         self.assertEqual(older_reader.sentence(), want.format("evidence-interop/0 and evidence-interop/1", *finding.need("older-reader")))
+        self.choose("evidence-interop/3").checks()
+        self.assertEqual(older_reader.sentence(), "", "the next finding in the same process starts again")
+        self.assertEqual(older_reader.seen, {"evidence-interop/0", "evidence-interop/1"})
         self.assertEqual(older_reader.sentence({"evidence-interop/1"}), want.format("evidence-interop/1", *finding.need("older-reader")))
 
 

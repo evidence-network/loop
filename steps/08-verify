@@ -438,8 +438,6 @@ def rederive_07_live(m, c):
     if not openssl_ed25519():  # step 03's checker verifies each kept commitment with it
         raise Unreproducible("step 07: its judge, run again here",
                              "openssl 3.0 or later (Ed25519 pkeyutl -rawin) is not installed where 08 runs")
-    need(m.tools(), "step 07", "capsulectl")  # 07 verifies each reply again with the pinned capsulectl-book
-    need(m.step12.book_plugin(m.tools()), "step 07", "capsulectl-book")
     pop = load(c.pop / "population.json")
     if m.backend(pop) != "reporter":
         raise Unreproducible("step 07: its live result re-derived from its proof bytes",
@@ -1281,13 +1279,15 @@ def verify_step(d, pop_dir, population, tmp):
             for n in again_files:
                 (work / n).unlink()
         older_reader.used.clear()  # this judgment's only
+        older_reader.seen.clear()
         try:
             again = rederive(m, c)
         except older_reader.Missing as e:
             raise Unreproducible(f"{entry['dir']}: its judge, run again here", str(e)) from None
         finally:
-            if older_reader.used:  # also when the judge broke after it
-                entry["older_reader"] = sorted(older_reader.used)
+            if older_reader.seen:  # also when the judge broke after it
+                entry["older_reader"] = sorted(older_reader.seen)
+            older_reader.used.clear()
     except Unreproducible as e:
         what, why, issue = e.args
         entry["not_checked"] = {"what": what, "why": why, "issue": issue}

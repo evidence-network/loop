@@ -75,7 +75,7 @@ def main(argv):
         return 0
     if a.check:
         want = older_reader.wanted(grt.platform_suffix(), DIGESTS)
-        return 0 if all(older_reader.has_digest(Path(a.dest) / t, d) and os.access(Path(a.dest) / t, os.X_OK)
+        return 0 if all(older_reader.runs(Path(a.dest) / t) and older_reader.has_digest(Path(a.dest) / t, d)
                         for t, (_, d) in want.items()) else 1
     try:
         new = install(a.dest)

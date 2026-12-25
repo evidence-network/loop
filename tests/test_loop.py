@@ -296,7 +296,7 @@ class LoopTest(unittest.TestCase):
             (tools / f).chmod(0o755)
         self.assertEqual(subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, stdin=subprocess.DEVNULL,
                                         env={**{k: v for k, v in os.environ.items() if k != "LOOP_DEPS"}, "LOOP_TOOLS": str(tools)}).returncode,
-                         1, "the fixed reader of older answers is a tool too")
+                         0 if test_join_tools.older_reader.grt.platform_suffix() is None else 1, "the fixed reader of older answers is a tool too")
         test_join_tools.stand_in_reader(types.SimpleNamespace(tmp=self.dir, addCleanup=self.addCleanup))
         (self.dir / "tools" / "reader").rename(tools / "reader")
         check = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
