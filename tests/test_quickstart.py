@@ -44,6 +44,11 @@ class Quickstart(unittest.TestCase):
             said = older_reader.sentence(versions)
             self.assertTrue(said)
             self.assertEqual(quickstart.normalise(f"  the deal.{said} More.\n"), "  the deal. More.\n")
+        said = older_reader.sentence(["evidence-interop/0"])
+        for other in (said.replace("interop/0", "interop/3"), said.replace("v0.45.0", "v0.45.0; signature verification failed"),
+                      said.replace(": the", ", unchecked: the")):
+            self.assertNotEqual(other, said)
+            self.assertIn(other, quickstart.normalise(f"  the deal.{other}\n"))
 
     def compare(self, text):
         with tempfile.TemporaryDirectory() as d:
