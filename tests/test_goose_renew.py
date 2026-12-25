@@ -197,6 +197,14 @@ class RenewTest(unittest.TestCase):
         self.assertFalse(self.home().exists())
         self.assertTrue(self.home("goose-2").exists() and not self.kept("goose-2").exists())
 
+    def test_a_plan_that_is_not_whole_moves_nothing_and_is_never_called_done(self):
+        good = {n: {"staged": f"staged-{n}-x", "files": {}} for n in goose_renew.NAMES}
+        for plan in ({}, {"goose-1": good["goose-1"]}, {**good, "goose-2": {"staged": "../x", "files": {}}}):
+            (self.lab / goose_renew.PLAN).write_text(json.dumps(plan))
+            self.refused("renewing.json is not a plan for both nodes")
+        (self.lab / goose_renew.PLAN).write_text(json.dumps(good))  # neither staged home exists, and nothing was moved
+        self.refused("FileNotFoundError")
+
     def test_the_two_nodes_are_renewed_together_or_not_at_all(self):
         shutil.rmtree(self.home("goose-2") / "deal")
         goose_renew.run(self.home("goose-2"), self.deal, "--profile", "goose-2", "init", "--dir", self.home("goose-2") / "deal")

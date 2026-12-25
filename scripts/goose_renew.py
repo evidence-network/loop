@@ -162,6 +162,21 @@ def swap(lab, name, step):
     return f"{name}: new store with the same keys in place; the older home is kept whole as {kept.name}"
 
 
+def read_plan(lab):
+    plan = json.loads((lab / PLAN).read_text())
+    if set(plan) != set(NAMES) or not all(
+            re.fullmatch(rf"staged-{n}-\w+", s["staged"]) and isinstance(s["files"], dict) for n, s in plan.items()):
+        raise Refused(f"{PLAN} is not a plan for both nodes")
+    return plan
+
+
+def swap_both(lab, plan):
+    lines = [swap(lab, name, plan[name]) for name in NAMES]
+    if not all([is_new(lab, name) for name in NAMES]):
+        raise Refused("a node's store is still in the older format after the renewal")
+    return lines
+
+
 def read_since(path):
     since = json.loads(path.read_text())["since"]
     datetime.datetime.strptime(since, STAMP)
@@ -183,9 +198,7 @@ def renew(lab, mode, deal_tool):
         if (lab / PLAN).is_file():  # an earlier call stopped after it wrote the plan
             if mode == "report":
                 return "would", ["go on with the renewal that stopped, then join again"]
-            for name, step in json.loads((lab / PLAN).read_text()).items():
-                lines.append(swap(lab, name, step))
-            return "renewed", lines
+            return "renewed", swap_both(lab, read_plan(lab))
         count_since(lab, "")  # a damaged renewed.json refuses here, never after a payment
         new = {name: is_new(lab, name) for name in NAMES}
         if all(new.values()):
@@ -204,13 +217,11 @@ def renew(lab, mode, deal_tool):
             return "waiting", ["the installed tools still start logs in the older format, so nothing is done yet; later:"] + lines
         if mode == "report":
             return "would", lines
-        lines = []  # what was done, from here
+        lines = []  # that was the plan; a refusal from here names only its reason
         staged = {name: stage(lab, name, deal_tool) for name in NAMES}
         plan = {name: {"staged": staged[name], "files": files(lab / "homes" / name)} for name in NAMES}
         write_atomic(lab / PLAN, json.dumps(plan, indent=2, sort_keys=True) + "\n")
-        for name in NAMES:
-            lines.append(swap(lab, name, plan[name]))
-        return "renewed", lines
+        return "renewed", swap_both(lab, plan)
     except (Refused, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired) as e:
         # Only a Refused message is written for the public record; another error may name the lab host's paths.
         why = str(e) if isinstance(e, Refused) else type(e).__name__

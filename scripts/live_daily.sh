@@ -566,7 +566,7 @@ else
     waited timeout -k 30 "$gt" env LAB_DIR="$LAB_DIR" LAB_OUT="$GOUT" GOOSE_IN_LIVE_DAILY=1 "$GOOSE_SH" pay > "$LAB_DIR/logs/live-goose.log" 2>&1
     goose_rc=$?
     # What goose.sh said about the nodes' stores (lab/goose-renew.mode); written by this pass only.
-    goose_renew=$(cat "$LAB_DIR/run/goose-renew.json" 2> /dev/null || true)
+    [ -f "$LAB_DIR/run/goose-renew.json" ] && goose_renew=$LAB_DIR/run/goose-renew.json
     # The Goose findings were made under the same snapshot (LOOP_DEPS, exported above) and keep a copy, as the Mesh run's do.
     [ -d "$GOUT" ] && cp "$LOOP_DEPS" "$GOUT/deps.json"
     if ! compgen -G "$GOUT/*/finding.json" > /dev/null; then
@@ -622,7 +622,7 @@ pack=("findings/$NAME")
 tar czf "$OUT_DIR/$NAME.tgz.tmp" -C "$ROOT" "${pack[@]}" && mv "$OUT_DIR/$NAME.tgz.tmp" "$OUT_DIR/$NAME.tgz" \
   || refuse 2 "cannot write $OUT_DIR/$NAME.tgz"
 (cd "$OUT_DIR" && sha256 "$NAME.tgz" > "$NAME.tgz.sha256") || refuse 2 "cannot hash $NAME.tgz"
-python3 -B - "$OUT" "$OUT_DIR/$NAME.json" "$NAME" "$HEAD" "$STARTED_AT" "$SINCE" "$refused" "$paid_status" "$gate_rc" "$lab3_status" "$circulate" "$goose_status" "$goose_reason" "$goose_rc" "$goose_step06" "$GNAME" "$goose_renew" << 'PY'
+python3 -B - "$OUT" "$OUT_DIR/$NAME.json" "$NAME" "$HEAD" "$STARTED_AT" "$SINCE" "$refused" "$paid_status" "$gate_rc" "$lab3_status" "$circulate" "$goose_status" "$goose_reason" "$goose_rc" "$goose_step06" "$GNAME" "$goose_renew" << 'PY' || refuse 2 "cannot write $OUT_DIR/$NAME.json"
 import json, sys
 from pathlib import Path
 out, path, name, head, started, since, refused, status, gate_rc, lab3_status, circulate, g_status, g_reason, g_rc, g_06, g_name, g_renew = sys.argv[1:]
@@ -641,9 +641,10 @@ run = {"name": name, "head": head, "started": started, "window_from": since,
        "steps": steps, "gate_check_rc": int(gate_rc)}
 if g_renew:  # nothing in it may cost the Mesh run its record
     try:
-        renew = json.loads(g_renew)
+        with open(g_renew) as f:
+            renew = json.loads(f.read(65536))
         renew = {"mode": str(renew["mode"]), "status": str(renew["status"]), "lines": [str(l) for l in renew["lines"]]}
-    except (ValueError, KeyError, TypeError):
+    except Exception:
         renew = {"mode": "unknown", "status": "unreadable", "lines": []}
     run["goose"]["renew"] = renew
     if g_status == "failed" and renew["status"] == "refused" and renew["lines"]:

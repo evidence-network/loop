@@ -92,6 +92,7 @@ w() { python3 -B "$STUB_ROOT/write_finding.py" "$LAB_OUT/$1" "$2"; }
 case "$cmd" in
   pay)
     [ -n "${STUB_GOOSE_HANG:-}" ] && sleep 60
+    [ -n "${STUB_GOOSE_RENEW_FILE:-}" ] && cp "$STUB_GOOSE_RENEW_FILE" "$LAB_DIR/run/goose-renew.json"
     [ -n "${STUB_GOOSE_RENEW:-}" ] && echo "$STUB_GOOSE_RENEW" > "$LAB_DIR/run/goose-renew.json"
     [ -n "${STUB_GOOSE_REFUSED:-}" ] && echo "goose_live: payment refused: lab-1 has 1 pending payment(s): the lab is not idle" >&2
     [ -n "${STUB_GOOSE_NONE:-}" ] && exit 2
@@ -250,13 +251,16 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual((rec["status"], rec["renew"]), ("ran", said))
 
     def test_a_broken_note_about_the_stores_costs_the_mesh_run_nothing(self):
-        for i, text in enumerate(('{"mode": "ren', "[]", '{"mode": "renew", "status": "refused"}'), 1):
-            r = self.run_daily(STUB_GOOSE_RENEW=text)
+        for text in ('{"mode": "ren', "[]", '{"mode": "renew", "status": "refused"}', "[" * 60000, "x" * 100000):
+            note = self.lab / "note"
+            note.write_text(text)
+            r = self.run_daily(STUB_GOOSE_RENEW_FILE=str(note))
             self.assertEqual(r.returncode, 0, r.stderr)
-            rec = self.record(f"{self.day()}-live-{i}")
+            rec = self.record(f"{self.day()}-live-1")
             self.assertTrue(rec["steps"])
-            if i == 1:  # a later run of the day finds the Goose name taken and does not run the pass
-                self.assertEqual(rec["goose"]["renew"], {"mode": "unknown", "status": "unreadable", "lines": []})
+            self.assertEqual(rec["goose"]["renew"], {"mode": "unknown", "status": "unreadable", "lines": []})
+            for f in (self.lab / "out").glob("*"):
+                f.unlink()
 
     def test_a_refused_store_renewal_is_a_failed_goose_pass_with_its_reason(self):
         said = {"mode": "renew", "status": "refused", "lines": ["goose-2: no checkpoint.seed in deal"]}
