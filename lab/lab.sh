@@ -1357,7 +1357,7 @@ cmd_running() {
     if [ "$TWINS" = 1 ] && [ "$TWIN_DIFF" = injected ] && [ "$n" = "$TWIN_B" ] && ! grep -q '^system_prompt' "$(home_of "$n")/config.toml" 2> /dev/null; then
       fails+=("$n's config.toml holds no injected system prompt: stop and start the lab")
     fi
-    launcher_witness_ok "$n" || fails+=("$n was started with another witness than LAB_WITNESS_URL names: stop and start the lab")
+    launcher_witness_ok "$n" || fails+=("$n's launcher is unreadable or names another witness than LAB_WITNESS_URL does: stop and start the lab")
     p=$(pid_of "$n")
     [ "$(sha256sum < "/proc/$p/exe" 2> /dev/null | cut -d' ' -f1)" = "$mesh_sha" ] \
       || { fails+=("$n (pid $p) does not run MESH_LLM_BIN"); continue; }
