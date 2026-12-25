@@ -92,6 +92,8 @@ w() { python3 -B "$STUB_ROOT/write_finding.py" "$LAB_OUT/$1" "$2"; }
 case "$cmd" in
   pay)
     [ -n "${STUB_GOOSE_HANG:-}" ] && sleep 60
+    [ -n "${STUB_GOOSE_RENEW_FILE:-}" ] && cp "$STUB_GOOSE_RENEW_FILE" "$LAB_DIR/run/goose-renew.json"
+    [ -n "${STUB_GOOSE_RENEW:-}" ] && echo "$STUB_GOOSE_RENEW" > "$LAB_DIR/run/goose-renew.json"
     [ -n "${STUB_GOOSE_REFUSED:-}" ] && echo "goose_live: payment refused: lab-1 has 1 pending payment(s): the lab is not idle" >&2
     [ -n "${STUB_GOOSE_NONE:-}" ] && exit 2
     for s in 01-seal 02-book 03-advertise 07-ask; do w $s PASS; done
@@ -240,6 +242,34 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual(rec["goose"]["step_06"], "NOT_CHECKED")
         self.assertEqual(rec["goose"]["exit"], 1)
         self.assertEqual(rec["goose"]["status"], "ran")
+
+    def test_the_record_carries_what_was_said_about_the_goose_stores(self):
+        said = {"mode": "report", "status": "would", "lines": ["goose-1: retire the profile goose-1"]}
+        r = self.run_daily(STUB_GOOSE_RENEW=json.dumps(said))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rec = self.record(f"{self.day()}-live-1")["goose"]
+        self.assertEqual((rec["status"], rec["renew"]), ("ran", said))
+
+    def test_a_broken_note_about_the_stores_costs_the_mesh_run_nothing(self):
+        for text in ('{"mode": "ren', "[]", '{"mode": "renew", "status": "refused"}', "[" * 60000,
+                     '{"mode": "renew", "status": "renewed", "lines": []}'.ljust(65536) + "X"):
+            note = self.lab / "note"
+            note.write_text(text)
+            r = self.run_daily(STUB_GOOSE_RENEW_FILE=str(note))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rec = self.record(f"{self.day()}-live-1")
+            self.assertTrue(rec["steps"])
+            self.assertEqual(rec["goose"]["renew"], {"mode": "unknown", "status": "unreadable", "lines": []})
+            for f in (self.lab / "out").glob("*"):
+                f.unlink()
+
+    def test_a_refused_store_renewal_is_a_failed_goose_pass_with_its_reason(self):
+        said = {"mode": "renew", "status": "refused", "lines": ["goose-2: no checkpoint.seed in deal"]}
+        r = self.run_daily(STUB_GOOSE_RENEW=json.dumps(said), STUB_GOOSE_NONE="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rec = self.record(f"{self.day()}-live-1")["goose"]
+        self.assertEqual((rec["status"], rec["reason"]),
+                         ("failed", "the nodes' stores were not renewed: goose-2: no checkpoint.seed in deal"))
 
     def test_a_member_the_harvest_would_refuse_keeps_the_goose_findings_out_of_the_pack(self):
         for link in ('ln -s /etc/hosts "$LAB_OUT/06-settle/link"', 'ln "$LAB_OUT/06-settle/proof.txt" "$LAB_OUT/01-seal/hard"'):

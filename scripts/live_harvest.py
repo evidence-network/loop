@@ -284,6 +284,17 @@ def privacy(tree, where, code, findings=True):
         raise Refuse(6, f"steps/finding.py check refused {where}: {p.stderr.strip()[:300]}")
 
 
+def goose_lines(record):
+    """The pull request's lines for a Goose pass that failed (a red one, whatever the day before said) and for what the
+    pass said about the nodes' stores (scripts/goose_renew.py)."""
+    g = record.get("goose") or {}
+    out = f"- Goose run: RED: {g.get('reason')}\n" if g.get("status") == "failed" else ""
+    r = g.get("renew")
+    if r and r.get("status") != "nothing":
+        out += f"- Goose stores ({r['mode']}): {r['status']}: {'; '.join(r['lines'])}\n"
+    return out
+
+
 def goose_archive(goose_full, gname, dest):
     """dest/<gname>.tgz holding only findings/goose/<gname> (as the run's tgz held it); its sha256."""
     path = dest / f"{gname}.tgz"
@@ -459,6 +470,7 @@ def harvest(args, work, wt):
         + (f"- Goose run (loop#363): NOT harvested: {goose_skipped}. The Mesh findings are unaffected.\n" if goose_skipped else "")
         + (f"- Goose run (loop#363): `findings/goose/{gname}`, step 06 {record['goose'].get('step_06')}; its proof bytes are the release asset "
            f"[{gname}.tgz]({goose_url}) (sha256 `{goose_digest}`), and no baseline moves for it.\n" if gname else "")
+        + goose_lines(record)
         + "- The diff holds only `findings/<date>-live-<N>/`, `findings/goose/<date>-live/` and `baseline/live.json` (`harvest-allowlist`). "
         "Preimage and personal-data checks ran on the full archive before it was published and on what is committed.\n"
         "- A human merges this pull request until Steven has approved auto-merge.\n")

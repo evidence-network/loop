@@ -541,6 +541,7 @@ goose_status=ran
 goose_reason=""
 goose_rc=""
 goose_step06=""
+goose_renew=""
 goose_skip() { goose_status=$1; goose_reason=$2; log "goose: $1: $2"; }
 if [ "$POP_TOUCHED" = 1 ]; then git -C "$ROOT" checkout -q -- "$POP" && POP_TOUCHED=0; fi
 unset LOOP_SEALED_SINCE
@@ -561,8 +562,11 @@ else
     OWN_GOUT=1
     mkdir -p "$(dirname "$GOUT")"
     # Reasons name files by their short names only: the record is published (the lab's paths are not).
+    rm -f "$LAB_DIR/run/goose-renew.json"
     waited timeout -k 30 "$gt" env LAB_DIR="$LAB_DIR" LAB_OUT="$GOUT" GOOSE_IN_LIVE_DAILY=1 "$GOOSE_SH" pay > "$LAB_DIR/logs/live-goose.log" 2>&1
     goose_rc=$?
+    # What goose.sh said about the nodes' stores (lab/goose-renew.mode); written by this pass only.
+    [ -f "$LAB_DIR/run/goose-renew.json" ] && goose_renew=$LAB_DIR/run/goose-renew.json
     # The Goose findings were made under the same snapshot (LOOP_DEPS, exported above) and keep a copy, as the Mesh run's do.
     [ -d "$GOUT" ] && cp "$LOOP_DEPS" "$GOUT/deps.json"
     if ! compgen -G "$GOUT/*/finding.json" > /dev/null; then
@@ -618,10 +622,10 @@ pack=("findings/$NAME")
 tar czf "$OUT_DIR/$NAME.tgz.tmp" -C "$ROOT" "${pack[@]}" && mv "$OUT_DIR/$NAME.tgz.tmp" "$OUT_DIR/$NAME.tgz" \
   || refuse 2 "cannot write $OUT_DIR/$NAME.tgz"
 (cd "$OUT_DIR" && sha256 "$NAME.tgz" > "$NAME.tgz.sha256") || refuse 2 "cannot hash $NAME.tgz"
-python3 -B - "$OUT" "$OUT_DIR/$NAME.json" "$NAME" "$HEAD" "$STARTED_AT" "$SINCE" "$refused" "$paid_status" "$gate_rc" "$lab3_status" "$circulate" "$goose_status" "$goose_reason" "$goose_rc" "$goose_step06" "$GNAME" << 'PY'
+python3 -B - "$OUT" "$OUT_DIR/$NAME.json" "$NAME" "$HEAD" "$STARTED_AT" "$SINCE" "$refused" "$paid_status" "$gate_rc" "$lab3_status" "$circulate" "$goose_status" "$goose_reason" "$goose_rc" "$goose_step06" "$GNAME" "$goose_renew" << 'PY' || refuse 2 "cannot write $OUT_DIR/$NAME.json"
 import json, sys
 from pathlib import Path
-out, path, name, head, started, since, refused, status, gate_rc, lab3_status, circulate, g_status, g_reason, g_rc, g_06, g_name = sys.argv[1:]
+out, path, name, head, started, since, refused, status, gate_rc, lab3_status, circulate, g_status, g_reason, g_rc, g_06, g_name, g_renew = sys.argv[1:]
 steps = {}
 for f in sorted(Path(out).glob("*/finding.json")):
     steps[f.parent.name] = json.loads(f.read_text())["result"]
@@ -635,6 +639,19 @@ run = {"name": name, "head": head, "started": started, "window_from": since,
        "goose": {"status": g_status, "name": g_name if g_status == "ran" else None, "reason": g_reason or None,
                  "exit": int(g_rc) if g_rc else None, "step_06": g_06 or None},
        "steps": steps, "gate_check_rc": int(gate_rc)}
+if g_renew:  # nothing in it may cost the Mesh run its record
+    try:
+        with open(g_renew, "rb") as f:
+            text = f.read(65537)
+        if len(text) > 65536:
+            raise ValueError("too long")
+        renew = json.loads(text)
+        renew = {"mode": str(renew["mode"]), "status": str(renew["status"]), "lines": [str(l) for l in renew["lines"]]}
+    except Exception:
+        renew = {"mode": "unknown", "status": "unreadable", "lines": []}
+    run["goose"]["renew"] = renew
+    if g_status == "failed" and renew["status"] == "refused" and renew["lines"]:
+        run["goose"]["reason"] = "the nodes' stores were not renewed: " + renew["lines"][-1]
 Path(path).write_text(json.dumps(run, indent=2, sort_keys=True) + "\n")
 for step, result in steps.items():
     print(step, result)

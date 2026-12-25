@@ -56,8 +56,10 @@ STEPS = ["01", "03", "07"]  # the steps a session gives a Goose input; `session 
 PRICE_MINOR, CURRENCY = 50, "USD"
 # When the lab nodes' capsulectl-deal profiles started: the start of the lab cutover (its backup,
 # goose-cutover-20261125T130714Z, loop#477). The lab payment log is older; each node's settlement disclosure counts only
-# its profile's deals, so the wallets' count (step 06's ledger_count) starts here too. A home made again moves it.
+# its profile's deals, so the wallets' count (step 06's ledger_count) starts here too. A home made again moves it
+# (scripts/goose_renew.py count_since).
 COUNT_SINCE = "2026-11-25T13:07:14Z"
+
 SRC = Path(os.environ["LOOP_GOOSE_SRC"]) / "python" / "examples" / "goose" if "LOOP_GOOSE_SRC" in os.environ else None
 # The tools steps/goose.setup.sh installed: LOOP_GOOSE_SRC is <tools>/goose/src.
 TOOLS = Path(os.environ["LOOP_GOOSE_SRC"]).parent if "LOOP_GOOSE_SRC" in os.environ else None
@@ -253,6 +255,7 @@ def cmd_advertise(a):
 
 def cmd_session(a):
     import goose_ask_session as asks
+    import goose_renew
     work = Path(a.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
     sealed = work / "sealed-goose-2.json"
@@ -285,6 +288,7 @@ def cmd_session(a):
         import goose_lightning as gl
         payer, payee = gl.Wallet(a.payer_port, a.payer_name), gl.Wallet(a.payee_port, a.payee_name)
         log = Path(a.lightning_log)
+        since = goose_renew.count_since(a.homes.parent, COUNT_SINCE)  # read before anything is paid
         try:
             gl.preflight(payer, payee, gl.AMOUNT_MSAT, log)  # refuse before the nodes start the deal
         except gl.Refused as e:
@@ -297,7 +301,7 @@ def cmd_session(a):
 
             async def deal(nodes):
                 return await pay_deal(nodes, node_ids, pop / "step06", lambda before_send: gl.pay(payer, payee, log, before_send=before_send),
-                                      lambda h, d: gl.mark_settled(log, h, d, f"{payer.name}>{payee.name}", since=COUNT_SINCE),
+                                      lambda h, d: gl.mark_settled(log, h, d, f"{payer.name}>{payee.name}", since=since),
                                       lambda name, *args: profile_ctl(a.homes, name).run(*args))
             asyncio.run(with_nodes(a.homes, deal))
             steps.append("06")
