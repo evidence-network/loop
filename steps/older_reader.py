@@ -3,7 +3,7 @@
 The books on main speak evidence-interop/3 only once evidencebook#3289 is merged. A lab node whose log predates it goes on
 answering under /0 or /1, and so do the findings this repository keeps. Those answers are checked by one released pair, capsulectl
 and capsulectl-book of the `older-reader` row in versions.lock, installed into $LOOP_TOOLS/reader by steps/older-reader.setup.sh.
-Every finding with an answer it checked says so (sentence()). The row and this file go when no lab node and no kept finding a
+Every finding with an answer it read says so (sentence()). The row and this file go when no lab node and no kept finding a
 test reads answers under /0 or /1.
 """
 import os
@@ -42,4 +42,4 @@ def sentence():
     versions = " and ".join(sorted(used))
     used.clear()
     repo, ref = finding.need(ROW)
-    return f" Answers under {versions} were checked by the fixed older reader ({repo} {ref}), not by the run's own capsulectl."
+    return f" Reader of the answers under {versions}: the fixed older one ({repo} {ref}), not the run's own capsulectl."

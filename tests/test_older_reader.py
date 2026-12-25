@@ -55,8 +55,8 @@ class Choose(ReaderCase):
         self.install()
         for profile in ("evidence-interop/1", None, "evidence-interop/1"):
             older_reader.choose("/run/bin/capsulectl", profile)
-        self.assertEqual(older_reader.sentence(), " Answers under evidence-interop/0 and evidence-interop/1 were checked by the fixed older "
-                         "reader ({} {}), not by the run's own capsulectl.".format(*finding.need("older-reader")))
+        self.assertEqual(older_reader.sentence(), " Reader of the answers under evidence-interop/0 and evidence-interop/1: the fixed older one "
+                         "({} {}), not the run's own capsulectl.".format(*finding.need("older-reader")))
         self.assertEqual(older_reader.sentence(), "", "a second finding in the same process starts again")
 
 
