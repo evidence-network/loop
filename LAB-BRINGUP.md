@@ -405,6 +405,20 @@ a new entry, the old entry kept), then restart the witness
 (`kill $(cat $LAB_DIR/run/witness.pid)`, then `lab/lab.sh witness`), and
 commit the listing.
 
+### The nodes' witness
+
+Each node's plugin offers its own checkpoints to the witness `LAB_WITNESS_URL` names: by default the hosted witness,
+`https://witness.agentactioncapsule.org` (run by Action State, its key pinned in the plugin), or `off`. The plugin
+names no witness by default (capsules-plugin#456), so `start` writes the setting into each launcher; a running or
+rolled node keeps its launcher, so stop and start the lab to change it. This is not the lab test witness above,
+which signs the join books' checkpoints.
+
+**Never restore a node's capsule ledger to an earlier state** once it has run since the copy was taken. The witness
+holds the newer checkpoints, the restored log does not, and the witness refuses it from then on (loop#726: restores
+on 2026-11-29 left three lab nodes unwitnessed). `lab.sh roll`'s rollback does not restore the capsule ledger; keep a
+hand rollback the same way. If a ledger must be restored, start a new history on that node
+(`evidence_start_new_history`) before it runs with a witness again.
+
 ### The entries
 
 ```sh

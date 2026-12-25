@@ -149,6 +149,10 @@
 #             alone gets `system_prompt = LAB_FAULT_SYSTEM_PROMPT` (default: reply with the single word PINEAPPLE) in its
 #             config.toml [models.request_defaults]: LAB-ONLY FAULT INJECTION, so the pair differs under
 #             the same model hash and weights digest. No temperature, seed or sampler override. Read by start
+#   LAB_WITNESS_URL     the witness every node's plugin offers its checkpoints to: one https URL (default
+#             https://witness.agentactioncapsule.org, run by Action State, whose key the plugin pins) or `off`. Named in
+#             each launcher, so neither the plugin's default nor an inherited environment decides (loop#726).
+#             Read by start: stop and start the lab to change it
 #   LAB_NOSTR_NODES     the nodes that advertise (advertise_evidence_requests on) and read and answer their Nostr mailbox on the
 #             lab's relay (loop#442): space separated, off when unset; on this host only (the relay listens on 127.0.0.1).
 #             Their launchers get CAPSULES_ADVERTISE_EVIDENCE_REQUESTS=on, CAPSULES_NOSTR_RELAYS=$LAB_NOSTR_RELAY and
@@ -243,6 +247,8 @@ ONLY=(); read -r -d '' -a ONLY <<< "${LAB_ONLY:-}" || true
 NOSTR=()
 read -r -d '' -a NOSTR <<< "${LAB_NOSTR_NODES:-}" || true
 NOSTR_RELAY=${LAB_NOSTR_RELAY:-wss://relay.loop-lab.example}
+NODE_WITNESS=${LAB_WITNESS_URL:-https://witness.agentactioncapsule.org}
+[[ $NODE_WITNESS = off || $NODE_WITNESS =~ ^https://[A-Za-z0-9._~:/-]+$ ]] || die "LAB_WITNESS_URL must be one https URL, or off"
 for n in "${NOSTR[@]+"${NOSTR[@]}"}"; do
   [[ " ${NODES[*]} lab-4 " == *" $n "* ]] || die "LAB_NOSTR_NODES names $n, not a lab node"
   ! in_list "$n" "${REMOTE[@]+"${REMOTE[@]}"}" || die "LAB_NOSTR_NODES names $n, which runs on the second host: the relay listens on this host only"
@@ -940,8 +946,11 @@ write_launcher() { # NAME EXTRA_ARGS...: the script tmux runs for one node
   local -a envs=(HOME="$home" XDG_DATA_HOME="$home/.local/share"
     MESH_LLM_NODE_KEY_PATH="$home/.mesh-llm/key" MESH_LLM_RUNTIME_ROOT="$home/.mesh-llm/runtime"
     MESH_LLM_NATIVE_RUNTIME_CACHE_DIR="$home/.mesh-llm/runtime-cache"
-    CAPSULES_HOST_CONSOLE_URL="$(console "$name")")
+    CAPSULES_HOST_CONSOLE_URL="$(console "$name")"
+    CAPSULES_CHECKPOINT_WITNESS_URLS="$NODE_WITNESS" CAPSULES_CHECKPOINT_WITNESS_KEYS=)
   [ -n "${MESH_LLM_RUNTIME:-}" ] && envs+=(MESH_LLM_NATIVE_RUNTIME_BUNDLE_DIR="$MESH_LLM_RUNTIME")
+  # The empty key list replaces an inherited one, which would override the key the plugin pins for the hosted witness
+  # (capsules-plugin reads an empty variable as unset).
   # The plugin reads share_record_at_completion from this env var before its config
   # (capsules-plugin share_policy.rs), so a named node pushes whatever its config says.
   shares "$name" && envs+=(CAPSULES_SHARE_RECORD_AT_COMPLETION=counterparty)
@@ -1100,7 +1109,7 @@ cmd_node_id() { node_id "${1:-}"; }
 config_digest() {
   local n; local -a nodes=(${REMOTE[@]+"${REMOTE[@]}"} ${ONLY[@]+"${ONLY[@]}"})
   {
-    printf 'twins=%s difference=%s cache=%s a=%s b=%s referee=%s requester=%s model=%s base=%s fault=%s paymentplugin=%s\n' "$TWINS" "$TWIN_DIFF" "$TWIN_CACHE" "$TWIN_A" "$TWIN_B" "$REFEREE" "$REQUESTER" "$MODEL_REF" "$BASE" "$FAULT_PROMPT" "$PAY_PLUGIN"
+    printf 'twins=%s difference=%s cache=%s a=%s b=%s referee=%s requester=%s model=%s base=%s fault=%s paymentplugin=%s witness=%s\n' "$TWINS" "$TWIN_DIFF" "$TWIN_CACHE" "$TWIN_A" "$TWIN_B" "$REFEREE" "$REQUESTER" "$MODEL_REF" "$BASE" "$FAULT_PROMPT" "$PAY_PLUGIN" "$NODE_WITNESS"
     for n in "${nodes[@]}"; do
       printf '%s share=%s pays=%s\n' "$n" "$(shares "$n" && echo 1 || echo 0)" "$(pays "$n" && echo 1 || echo 0)"
     done
