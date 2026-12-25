@@ -24,8 +24,8 @@ events over and logs when it received each (carrier.jsonl). Three asks go each w
   exchange_late  the same exchange request, whose answer is posted only after the deadline: the asker records an
                  absence at the deadline and keeps the late reply
 
-  mesh -> goose  the mesh node seals the request in its book (`capsulectl book request --sent`, the request carries its
-                 own `deadline`, the commitment's answers_within after it was sealed), posts it as a kind 4700 event to
+  mesh -> goose  the mesh node seals the request in its book (`capsulectl book request`, which names the interop profile the
+                 book speaks and adds a nonce; the request carries its own `deadline`, the commitment's answers_within after it was sealed), posts it as a kind 4700 event to
                  the goose node's mailbox, the goose node polls (loop_mailbox_poll) and answers, the mesh node records
                  the answer (`--response`) or its absence (`--absent-until`).
   goose -> mesh  the goose node asks through loop_ask_mailbox and polls for the answer (loop_ask_mailbox_poll); the
@@ -227,7 +227,7 @@ class Pair:
                 deadline = (now() + WITHIN + dt.timedelta(seconds=2)).replace(microsecond=0)
                 (d / "request.in.json").write_text(json.dumps(request_map(name, self.mesh.node.first_record, deadline)))
                 r = self.mesh.node.cap("book", "request", "--request", str(d / "request.in.json"), "--responder",
-                                       self.gkey, "--sent", "--output", str(d / "request.json"))
+                                       self.gkey, "--output", str(d / "request.json"))
                 (d / "request.in.json").unlink()
                 if deadline - now() >= WITHIN + dt.timedelta(seconds=0.25):
                     break
