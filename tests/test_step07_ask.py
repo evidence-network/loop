@@ -711,9 +711,9 @@ class ReporterBackendTest(Tmp):
         self.assertEqual(timing["answers_within"], "PT1M")
         self.assertFalse(timing["late"])
 
-    def test_without_capsulectl_the_book_check_is_not_checked_and_the_run_does_not_stop(self):
-        with mock.patch.object(step, "tools", return_value=Path(self.tmp.name) / "no-capsulectl"):
-            r = self.run_live(VERIFIED)
+    def test_without_its_reader_the_book_check_is_not_checked_and_the_run_does_not_stop(self):
+        with mock.patch.object(step, "verify_reply_with_book", side_effect=step.older_reader.Missing("not installed")):
+            r = self.run_live(VERIFIED, ledger=self.ledger())
         self.assertEqual(r["result"], "NOT_CHECKED", r["detail"])
         self.assertIn(step.BOOK_ISSUE, self.issues(r))
         self.assertIn(step.BOOK_MISSING, [i["why"] for i in r["not_checked"]])

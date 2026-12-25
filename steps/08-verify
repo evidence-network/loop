@@ -64,6 +64,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_commitment as cc  # noqa: E402
 import finding  # noqa: E402
+import older_reader  # noqa: E402
 import staple_verify  # noqa: E402
 
 # Who owns each kind of gap 08 leaves NOT_CHECKED.
@@ -451,7 +452,7 @@ def rederive_07_live(m, c):
     elif m.ledger_proof.checker() is None:  # 07's verdict rests on that check, so a missing tool is not a result
         raise Unreproducible("step 07: its ledger checkpoint check, run again here",
                              "loop-ledger-check is not installed where 08 runs (steps/ledger-check.setup.sh)", LIVE_ISSUE)
-    return m.conclude(c.work, c.population, *m.judge_reporter(pop, c.work), c.started, "reporter")
+    return m.conclude(c.work, c.population, *m.judge_reporter(pop, c.work, stop=True), c.started, "reporter")
 
 
 def openssl_ed25519():
@@ -1279,7 +1280,14 @@ def verify_step(d, pop_dir, population, tmp):
         if population != "rehearsal":
             for n in again_files:
                 (work / n).unlink()
-        again = rederive(m, c)
+        older_reader.used.clear()  # this judgment's only
+        try:
+            again = rederive(m, c)
+        except older_reader.Missing as e:
+            raise Unreproducible(f"{entry['dir']}: its judge, run again here", str(e)) from None
+        finally:
+            if older_reader.used:  # also when the judge broke after it
+                entry["older_reader"] = sorted(older_reader.used)
     except Unreproducible as e:
         what, why, issue = e.args
         entry["not_checked"] = {"what": what, "why": why, "issue": issue}
@@ -1384,7 +1392,8 @@ def main(argv=None):
         else:
             lines.append(f"{e['dir']}: did not hold: {'; '.join(e['problems'])}")
     detail = (f"run {out.parent.name}, offline, from the bundle and the repository's keys only: "
-              + ("; ".join(lines) or "no step findings") + ". The manifest, per step, is this step's proof file.")
+              + ("; ".join(lines) or "no step findings") + ". The manifest, per step, is this step's proof file."
+              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])}))
     pinned = sorted({n for e in entries if e["status"] == "reproduced"
                      for n in load(out.parent / e["dir"] / "finding.json")["pinned"]})
     finding.write(out, result=result, population=population, asserts=ASSERTS, pinned=pinned, proof=["verified.json"],

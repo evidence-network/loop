@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LOOP = ROOT / "loop.sh"
 sys.path.insert(0, str(ROOT / "steps"))
 import finding  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+import test_join_tools  # noqa: E402
 POPULATION = ROOT / "population"
 GOOSE_TOOLS = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache" / "evidence-network-loop")) / "goose"
 
@@ -291,6 +294,11 @@ class LoopTest(unittest.TestCase):
             (tools / f).parent.mkdir(parents=True, exist_ok=True)
             (tools / f).write_text("")
             (tools / f).chmod(0o755)
+        self.assertEqual(subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, stdin=subprocess.DEVNULL,
+                                        env={**{k: v for k, v in os.environ.items() if k != "LOOP_DEPS"}, "LOOP_TOOLS": str(tools)}).returncode,
+                         1, "the fixed reader of older answers is a tool too")
+        test_join_tools.stand_in_reader(types.SimpleNamespace(tmp=self.dir, addCleanup=self.addCleanup))
+        (self.dir / "tools" / "reader").rename(tools / "reader")
         check = lambda: subprocess.run([str(ROOT / "scripts" / "goose_tools.sh"), "--check"], capture_output=True, text=True,
                                        env={**{k: v for k, v in os.environ.items() if k != "LOOP_DEPS"}, "LOOP_TOOLS": str(tools)},
                                        stdin=subprocess.DEVNULL).returncode

@@ -679,6 +679,17 @@ class Step08Live07Test(unittest.TestCase):
                          :len(step.LIVE_RELIES_ON["07"])],
                          step.LIVE_RELIES_ON["07"])
         self.assertEqual(finding.check(self.run), [])
+        # The replies were made under evidence-interop/0, so this finding too names the fixed reader that checked them again.
+        self.assertEqual(e["older_reader"], ["evidence-interop/0"])
+        self.assertTrue(f["detail"].endswith(step.older_reader.sentence({"evidence-interop/0"})), f["detail"])
+
+    def test_live_07_without_the_fixed_reader_is_not_reproduced_and_not_a_failure(self):
+        with mock.patch.object(step.older_reader, "choose", side_effect=step.older_reader.Missing("the reader is not there")):
+            f, entries = self.verify()
+        e = entries["07-ask"]
+        self.assertEqual((e["status"], e["problems"], e["not_checked"]["why"]), ("not_reproduced", [], "the reader is not there"))
+        self.assertNotIn("older_reader", e)
+        self.assertEqual(f["result"], "NOT_CHECKED", f["detail"])
 
     def test_live_10_and_11_then_read_not_checked_on_the_judge_key(self):
         self.verify()

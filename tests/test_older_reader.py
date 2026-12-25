@@ -3,6 +3,9 @@
 Run: python3 -m unittest discover -s tests -p test_older_reader.py -v
 """
 import hashlib
+import importlib.machinery
+import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -31,33 +34,84 @@ class ReaderCase(unittest.TestCase):
 
 
 class Choose(ReaderCase):
-    def install(self):
-        (self.tools / "reader").mkdir()
-        for t in ("capsulectl", "capsulectl-book"):
-            (self.tools / "reader" / t).write_text("x")
+    def setUp(self):
+        super().setUp()
+        self.reader, self.run_tools = self.tools / "reader", self.tools / "bin"
+        for d in (self.reader, self.run_tools):
+            d.mkdir()
+            for t in ("capsulectl", "capsulectl-book"):
+                (d / t).write_text(t)
+        listed = self.tools / "digests"
+        listed.write_text("".join(f"{hashlib.sha256(t.encode()).hexdigest()}  {t}-v0.0.1-linux-amd64\n" for t in ("capsulectl", "capsulectl-book")))
+        for patch in (mock.patch.object(older_reader, "DIGESTS", listed),
+                      mock.patch.object(older_reader.grt, "platform_suffix", lambda: "linux-amd64")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def choose(self, profile):
+        return older_reader.choose(self.run_tools / "capsulectl", profile)
 
     def test_older_versions_and_none_go_to_the_fixed_reader(self):
-        self.install()
         for profile in ("evidence-interop/0", "evidence-interop/1", None):
-            tool, plugins = older_reader.choose("/run/bin/capsulectl", profile)
-            self.assertEqual((tool, plugins), (self.tools / "reader/capsulectl", str(self.tools / "reader")), profile)
+            r = self.choose(profile)
+            self.assertEqual((r.core, r.plugins, r.profile), (self.reader / "capsulectl", str(self.reader), profile or "evidence-interop/0"))
 
     def test_every_other_version_stays_with_the_runs_own_tools(self):
         for profile in ("evidence-interop/3", "evidence-interop/2", "", 7, ["evidence-interop/0"]):
-            self.assertEqual(older_reader.choose("/run/bin/capsulectl", profile), (Path("/run/bin/capsulectl"), "/run/bin"), profile)
+            r = self.choose(profile)
+            self.assertEqual(r, (self.run_tools / "capsulectl", str(self.run_tools), ""), profile)
+            r.checks()
         self.assertEqual(older_reader.sentence(), "")
 
-    def test_a_missing_reader_stops_and_names_its_setup(self):
-        with self.assertRaisesRegex(SystemExit, "steps/older-reader.setup.sh"):
-            older_reader.choose("/run/bin/capsulectl", None)
+    def test_a_reader_that_is_absent_or_not_the_listed_bytes_stops_and_names_its_setup(self):
+        for t in ("capsulectl", "capsulectl-book"):
+            self.choose(None)
+            (self.reader / t).write_text(t.upper())  # the same length: the bytes are read again after a change
+            with self.assertRaisesRegex(older_reader.Missing, f"{t}, which .* run steps/older-reader.setup.sh"):
+                self.choose(None)
+            (self.reader / t).unlink()
+            with self.assertRaisesRegex(older_reader.Missing, "run steps/older-reader.setup.sh"):
+                self.choose(None)
+            self.choose("evidence-interop/3")  # needs only the run's own tools
+            (self.reader / t).write_text(t)
+        with mock.patch.object(older_reader.grt, "platform_suffix", lambda: None), \
+                self.assertRaisesRegex(older_reader.Missing, "no released capsulectl for this platform"):
+            self.choose(None)
+        (self.run_tools / "capsulectl-book").unlink()
+        self.choose(None)  # needs only the fixed pair
+        with self.assertRaisesRegex(older_reader.Missing, "run steps/12-join.setup.sh"):
+            self.choose("evidence-interop/3")
 
-    def test_the_sentence_names_the_versions_and_the_release_once(self):
-        self.install()
+    def test_the_sentence_names_the_versions_it_checked_answers_under_and_the_release(self):
+        self.choose("evidence-interop/1")
+        self.assertEqual(older_reader.sentence(), "", "chosen, but it read no answer")
         for profile in ("evidence-interop/1", None, "evidence-interop/1"):
-            older_reader.choose("/run/bin/capsulectl", profile)
-        self.assertEqual(older_reader.sentence(), " Reader of the answers under evidence-interop/0 and evidence-interop/1: the fixed older one "
-                         "({} {}), not the run's own capsulectl.".format(*finding.need("older-reader")))
-        self.assertEqual(older_reader.sentence(), "", "a second finding in the same process starts again")
+            self.choose(profile).checks()
+        want = " Reader of the answers under {}: the fixed older one ({} {}), not the run's own capsulectl."
+        self.assertEqual(older_reader.sentence(), want.format("evidence-interop/0 and evidence-interop/1", *finding.need("older-reader")))
+        self.assertEqual(older_reader.sentence({"evidence-interop/1"}), want.format("evidence-interop/1", *finding.need("older-reader")))
+
+
+class Step12(ReaderCase):
+    def test_each_answer_gets_the_reader_of_its_own_request(self):
+        loader = importlib.machinery.SourceFileLoader("step12", str(ROOT / "steps/12-join"))
+        step = importlib.util.module_from_spec(importlib.util.spec_from_loader("step12", loader))
+        loader.exec_module(step)
+        node = self.tools / "node"
+        rows = [("probe/checkpoints", "checkpoints", "k"), ("probe/history_card", "history_card", "k"), ("probe/cards/b", "history_card of b", "k")]
+        said = {"checkpoints": ("evidence-interop/3", "evidence-interop/3"), "history_card": (None, None), "b": ("evidence-interop/0", "evidence-interop/3")}
+        for base, _, _ in rows:
+            for kind, profile in zip(("request", "answer"), said[Path(base).name]):
+                f = node / f"{base}.{kind}.json"
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(json.dumps({"profile": profile} if profile else {}))
+        got = []
+        with mock.patch.object(step, "asked_of", lambda *a: rows), \
+                mock.patch.object(older_reader, "choose", lambda tool, p: older_reader.Reader(tool, "", "" if p == "evidence-interop/3" else "older")), \
+                mock.patch.object(step, "verify_rows", lambda n, adv, reader, asked, home: got.append((reader.profile, [r[0] for r in asked])) or []):
+            errs = step.verify_answers(node, {}, "/run/capsulectl", self.tools / "work")
+        self.assertEqual(got, [("", ["probe/checkpoints"]), ("older", ["probe/history_card", "probe/cards/b"])])
+        self.assertEqual(errs, ["the history_card of b answer names profile 'evidence-interop/3', not its request's 'evidence-interop/0'"])
 
 
 class Install(ReaderCase):
@@ -106,11 +160,25 @@ class Install(ReaderCase):
             self.run_install(down)
         self.assertEqual(len(self.asked), 3)
 
+    def test_check_wants_both_files_executable_with_their_digests(self):
+        check = lambda: gor.main(["x", "--check"])
+        with mock.patch.object(gor, "DIGESTS", self.digests), mock.patch.object(gor.grt, "platform_suffix", lambda: "linux-amd64"):
+            self.assertEqual(check(), 1)
+            self.run_install()
+            self.assertEqual(check(), 0)
+            (self.tools / "reader/capsulectl").chmod(0o644)
+            self.assertEqual(check(), 1)
+            (self.tools / "reader/capsulectl").chmod(0o755)
+            (self.tools / "reader/capsulectl-book").write_text("another build")
+            self.assertEqual(check(), 1)
+        with mock.patch.object(gor.grt, "platform_suffix", lambda: None):  # nothing to install there, and nothing to stop for
+            self.assertEqual((check(), gor.main(["x"])), (0, 0))
+
     def test_the_kept_list_has_one_of_each_tool_for_each_platform(self):
         for suffix in ("darwin-arm64", "linux-amd64", "linux-arm64"):
-            self.assertEqual(sorted(gor.wanted(suffix)), ["capsulectl", "capsulectl-book"])
+            self.assertEqual(sorted(older_reader.wanted(suffix)), ["capsulectl", "capsulectl-book"])
         with self.assertRaisesRegex(ValueError, "lists 0"):
-            gor.wanted("plan9-mips")
+            older_reader.wanted("plan9-mips")
 
 
 if __name__ == "__main__":

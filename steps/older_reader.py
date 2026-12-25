@@ -1,45 +1,99 @@
-"""Which capsulectl checks an answer, by the interop version it was made under.
+"""Which capsulectl checks an answer, by the interop version of the request it answers.
 
 The books on main speak evidence-interop/3 only once evidencebook#3289 is merged. A lab node whose log predates it goes on
 answering under /0 or /1, and so do the findings this repository keeps. Those answers are checked by one released pair, capsulectl
-and capsulectl-book of the `older-reader` row in versions.lock, installed into $LOOP_TOOLS/reader by steps/older-reader.setup.sh.
-Every finding with an answer it read says so (sentence()). The row and this file go when no lab node and no kept finding a
-test reads answers under /0 or /1.
+and capsulectl-book of the `older-reader` row in versions.lock, installed into $LOOP_TOOLS/reader by steps/older-reader.setup.sh
+and used only while each file has the sha256 steps/older-reader.sha256 lists. Every finding with an answer it read says so
+(sentence()). The row and this file go when no lab node and no kept finding a test reads answers under /0 or /1.
 """
+import functools
+import hashlib
 import os
+import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import finding
 
+sys.path.insert(1, str(Path(__file__).resolve().parent.parent / "scripts"))
+import get_release_tools as grt  # noqa: E402
+
 PROFILES = ("evidence-interop/0", "evidence-interop/1")
 ROW = "older-reader"
-used = set()  # the versions the fixed reader was chosen for since the last sentence()
+DIGESTS = Path(__file__).resolve().parent / "older-reader.sha256"
+used = set()  # the older versions whose answers the fixed reader checked, since the judgment began (step 08 clears it)
+
+
+class Missing(SystemExit):
+    """A reader is not installed. Uncaught it stops a step with its message, as any missing tool does."""
+
+
+class Reader(NamedTuple):
+    core: Path     # capsulectl
+    plugins: str   # its plugin directory
+    profile: str   # the older version it is the fixed reader of, else ""
+
+    def checks(self):
+        """Say that this reader now checks an answer; called where the answer is handed to it, not where it is chosen."""
+        if self.profile:
+            used.add(self.profile)
 
 
 def directory():
     return Path(os.environ.get("LOOP_TOOLS") or Path.home() / ".cache/evidence-network-loop") / "reader"
 
 
+def wanted(suffix, digests=None):
+    """{tool: (asset name, sha256)} for this platform; ValueError names what the list lacks."""
+    digests = Path(digests or DIGESTS)
+    listed = grt.sums(digests.read_text(encoding="utf-8"))
+    out = {}
+    for tool in grt.TOOLS:
+        names = [n for n in listed if n.startswith(f"{tool}-v") and n.endswith(f"-{suffix}")]
+        if len(names) != 1:
+            raise ValueError(f"{digests.name} lists {len(names)} {tool} binaries for {suffix}, not one")
+        out[tool] = (names[0], listed[names[0]])
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def _sha256(path, size, mtime_ns, inode):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def has_digest(path, digest):
+    """Whether the file is there with these bytes; it is read again only when it changed."""
+    try:
+        s = os.stat(path)
+        return _sha256(str(path), s.st_size, s.st_mtime_ns, s.st_ino) == digest
+    except OSError:
+        return False
+
+
 def choose(capsulectl, profile):
-    """(capsulectl, its plugin directory) that checks an answer to a request under `profile`; None, a request that names
-    none, is evidence-interop/0. Any version but the two older ones is the run's own tools' to judge."""
+    """The Reader of an answer to a request under `profile`; None, a request that names none, is evidence-interop/0. Any version
+    but the two older ones is the run's own tools' to judge. Missing when that reader is not installed."""
     profile = PROFILES[0] if profile is None else profile
     if profile not in PROFILES:
-        return Path(capsulectl), os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent))
-    tool = directory() / "capsulectl"
-    for f in (tool, directory() / "capsulectl-book"):
-        if not f.is_file():
-            raise SystemExit(f"no {f}, which checks answers under {profile}: run steps/older-reader.setup.sh")
-    used.add(profile)
-    return tool, str(directory())
+        r = Reader(Path(capsulectl), os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent)), "")
+        for f in (r.core, Path(r.plugins) / "capsulectl-book"):
+            if not f.is_file():
+                raise Missing(f"no {f}: run steps/12-join.setup.sh")
+        return r
+    suffix = grt.platform_suffix()
+    if suffix is None:
+        raise Missing(f"no released capsulectl for this platform, which would check answers under {profile}")
+    for tool, (_, digest) in wanted(suffix).items():
+        if not has_digest(directory() / tool, digest):
+            raise Missing(f"{directory() / tool}, which checks answers under {profile}, is not there with its listed sha256: "
+                          "run steps/older-reader.setup.sh")
+    return Reader(directory() / "capsulectl", str(directory()), profile)
 
 
-def sentence():
-    """What the finding says of the fixed reader, empty when it checked nothing; the count starts again, so that a process
-    writing two findings (step 08) does not carry one's into the other."""
-    if not used:
+def sentence(versions=None):
+    """What a finding says of the fixed reader, for the versions it checked answers under; empty when it checked none."""
+    versions = sorted(used if versions is None else versions)
+    if not versions:
         return ""
-    versions = " and ".join(sorted(used))
-    used.clear()
     repo, ref = finding.need(ROW)
-    return f" Reader of the answers under {versions}: the fixed older one ({repo} {ref}), not the run's own capsulectl."
+    return f" Reader of the answers under {' and '.join(versions)}: the fixed older one ({repo} {ref}), not the run's own capsulectl."

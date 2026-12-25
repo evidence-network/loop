@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the released capsulectl and capsulectl-book that check answers under evidence-interop/0 and /1 (steps/older_reader.py).
 
-Usage: get_older_reader.py [--dest DIR]      (default: ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/reader)
+Usage: get_older_reader.py [--check] [--dest DIR]      (default: ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/reader)
 
 The release is the `older-reader` row of versions.lock, and each file must have the sha256 steps/older-reader.sha256 lists: the
 digests are kept here, so neither a branch nor a changed release can change the reader. Files already installed with those digests
@@ -21,19 +21,8 @@ import finding  # noqa: E402
 import get_release_tools as grt  # noqa: E402
 import older_reader  # noqa: E402
 
-DIGESTS = ROOT / "steps/older-reader.sha256"
-
-
-def wanted(suffix, digests=DIGESTS):
-    """{tool: (asset name, sha256)} for this platform; ValueError names what the list lacks."""
-    listed = grt.sums(Path(digests).read_text(encoding="utf-8"))
-    out = {}
-    for tool in grt.TOOLS:
-        names = [n for n in listed if n.startswith(f"{tool}-v") and n.endswith(f"-{suffix}")]
-        if len(names) != 1:
-            raise ValueError(f"{Path(digests).name} lists {len(names)} {tool} binaries for {suffix}, not one")
-        out[tool] = (names[0], listed[names[0]])
-    return out
+# The tests of the scripts that call this one install a stand-in pair with their own list; the steps never read this variable.
+DIGESTS = Path(os.environ.get("LOOP_OLDER_READER_DIGESTS") or older_reader.DIGESTS)
 
 
 def fetched(url, fetch, tries=3, wait=5):
@@ -49,13 +38,10 @@ def fetched(url, fetch, tries=3, wait=5):
 def install(dest, fetch=grt.get, suffix=None, digests=DIGESTS, wait=5):
     """The tools written, none when every file was already in place; ValueError says why nothing was installed."""
     suffix = suffix or grt.platform_suffix()
-    if suffix is None:
-        raise ValueError(f"no released binary for this platform ({sys.platform})")
     repo, tag = finding.need(older_reader.ROW)
-    dest, want, data = Path(dest), wanted(suffix, digests), {}
+    dest, want, data = Path(dest), older_reader.wanted(suffix, digests), {}
     for tool, (name, digest) in want.items():
-        have = dest / tool
-        if have.is_file() and hashlib.sha256(have.read_bytes()).hexdigest() == digest:
+        if older_reader.has_digest(dest / tool, digest):
             continue
         body = fetched(f"https://github.com/{repo}/releases/download/{tag}/{name}", fetch, wait=wait)
         got = hashlib.sha256(body).hexdigest()
@@ -81,7 +67,16 @@ def install(dest, fetch=grt.get, suffix=None, digests=DIGESTS, wait=5):
 def main(argv):
     ap = argparse.ArgumentParser(prog="get_older_reader.py")
     ap.add_argument("--dest", default=str(older_reader.directory()))
+    ap.add_argument("--check", action="store_true", help="install nothing; exit 1 unless both files are there, executable, with their digests")
     a = ap.parse_args(argv[1:])
+    if grt.platform_suffix() is None:  # everything else still works here; a step that meets an older answer says why it stops
+        print("get_older_reader: no released binary for this platform: answers under the older versions cannot be checked here",
+              file=sys.stderr)
+        return 0
+    if a.check:
+        want = older_reader.wanted(grt.platform_suffix(), DIGESTS)
+        return 0 if all(older_reader.has_digest(Path(a.dest) / t, d) and os.access(Path(a.dest) / t, os.X_OK)
+                        for t, (_, d) in want.items()) else 1
     try:
         new = install(a.dest)
         repo, tag = finding.need(older_reader.ROW)
