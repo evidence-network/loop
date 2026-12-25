@@ -586,7 +586,7 @@ def standard_errors(doc, request, reply):
     if not isinstance(asked, dict) or not isinstance(answered, dict) or answered.get("profile") not in STAPLE_PROFILES:
         return [f"{STD_NOT_ANSWER}: the staple's reply is not an answer under {' or '.join(STAPLE_PROFILES)} to a JSON request"]
     # A request with no profile member is an evidence-interop/0 one.
-    if (asked.get("profile") or STAPLE_PROFILES[0]) != answered["profile"]:
+    if asked.get("profile", STAPLE_PROFILES[0]) != answered["profile"]:
         errs.append(f"{STD_REQUEST}: the staple's answer is under {answered['profile']}, not its request's profile")
     if asked.get("derivation") != STANDARD_DERIVATION or answered.get("derivation") != STANDARD_DERIVATION:
         errs.append(f"{STD_DERIVATION}: the staple's request and answer must both name {STANDARD_DERIVATION}")

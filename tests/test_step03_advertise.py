@@ -425,12 +425,14 @@ class NodeSignedTest(unittest.TestCase):
         v0, v1, v3 = "evidence-interop/0", "evidence-interop/1", "evidence-interop/3"
         key_id = alice_node_id()
         asked, answered = map(json.loads, staple_parts(key_id))
-        cases = ((v0, v0, []), (v3, v3, []), (None, v0, []),  # a request with no profile is a /0 one
-                 (v0, v3, [cc.STD_REQUEST]), (v3, v0, [cc.STD_REQUEST]), (None, v3, [cc.STD_REQUEST]),
+        absent = object()  # a request with no profile member is a /0 one; a null or empty one is not
+        cases = ((v0, v0, []), (v3, v3, []), (absent, v0, []), (absent, v3, [cc.STD_REQUEST]),
+                 (v0, v3, [cc.STD_REQUEST]), (v3, v0, [cc.STD_REQUEST]),
+                 (None, v0, [cc.STD_REQUEST]), ("", v0, [cc.STD_REQUEST]),
                  (v1, v1, [cc.STD_NOT_ANSWER]), (v0, None, [cc.STD_NOT_ANSWER]))
         for of_request, of_reply, want in cases:
             question = {**asked, "profile": of_request}
-            if of_request is None:
+            if of_request is absent:
                 del question["profile"]
             request = json.dumps(question).encode()
             reply = json.dumps({**answered, "profile": of_reply,
@@ -438,7 +440,7 @@ class NodeSignedTest(unittest.TestCase):
             doc = {"key_id": key_id, "standard_history": {"derivation": "standard_history/1",
                                                           "request_sha256": hashlib.sha256(request).hexdigest(),
                                                           "reply_sha256": hashlib.sha256(reply).hexdigest()}}
-            with self.subTest(request=of_request, reply=of_reply):
+            with self.subTest(request="absent" if of_request is absent else of_request, reply=of_reply):
                 self.assertEqual([e.split(":")[0] for e in cc.standard_errors(doc, request, reply)], want)
 
     def test_a_reply_that_is_not_an_answer_is_refused_by_name(self):
