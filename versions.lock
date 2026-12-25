@@ -90,6 +90,10 @@ aac-rust action-state-group/agent-action-capsule main
 # The capsulectl-book plugin the join creates and probes the book with (`book doctor --probe`),
 # built from the evidencebook tag's capsulectl/ module.
 capsulectl-book action-state-group/evidencebook main
+# The released pair (capsulectl v0.1.26, capsulectl-book v0.45.0) that checks answers under evidence-interop/0 and /1, which main's
+# books stop reading with evidencebook#3289 (steps/older_reader.py). Fixed on purpose: a node with a log from before it keeps
+# answering under them. A change of tag also changes steps/older-reader.sha256.
+older-reader action-state-group/actionstate actionstate/v0.45.0
 # The capsule-cli release whose `capsulectl verify --history` checks the history_card/1 a commitment staples
 # (steps 03 and 12; scripts/staple_verify.py, steps/capsule-cli.setup.sh builds it from this tag). Not the capsulectl
 # pin above, which is the core evidencebook builds with. Every capsule-cli release before v0.1.1 (2026-11-27)

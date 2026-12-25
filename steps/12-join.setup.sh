@@ -31,6 +31,8 @@ tighten() { chmod go-w "$bin" "$(dirname "$bin")"; for f in "$bin/capsulectl" "$
 tighten
 # The capsule-cli whose `verify --history` checks the stapled history_card/1 (its own pin, built by its own script).
 [ "$preflight" = yes ] || "$root/steps/capsule-cli.setup.sh"
+# The released pair that checks answers under the older interop versions (steps/older_reader.py).
+[ "$preflight" = yes ] || "$root/steps/older-reader.setup.sh"
 
 # shellcheck source=steps/deps.sh
 ROOT="$root"; . "$root/steps/deps.sh"

@@ -93,6 +93,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_nodes  # noqa: E402
 import finding  # noqa: E402
+import older_reader  # noqa: E402
 import history_cards  # noqa: E402
 
 
@@ -523,7 +524,7 @@ def conclude(out, population, d, started, pinned=PINNED):
     proof = proof_of(out, d["rows"])
     result, nc = d["result"], d["not_checked"]
     return finding.write(out, result=result, population=population, asserts=ASSERTS, pinned=pinned, proof=proof,
-                         detail=d["detail"], not_checked=nc if result != "PASS" else [], started=started)
+                         detail=d["detail"] + older_reader.sentence(), not_checked=nc if result != "PASS" else [], started=started)
 
 
 def keys_of(pop):

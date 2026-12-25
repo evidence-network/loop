@@ -168,6 +168,7 @@ import daily_report  # noqa: E402
 import disclosure_pack  # noqa: E402
 import finding  # noqa: E402
 import live  # noqa: E402
+import older_reader  # noqa: E402
 import refusal  # noqa: E402
 import report_layout as layout  # noqa: E402
 import staple_verify  # noqa: E402
@@ -520,17 +521,38 @@ def verify_answers(node_dir, adv, capsulectl, work):
     what did not verify.
     """
     node_dir, work = Path(node_dir), Path(work)
-    st = node_dir / "probe" / "stranger"
-    home = work / "stranger"
-    shutil.copytree(st, home)
+    asked = asked_of(node_dir, adv)
+    errs, by_reader = [], {}
+    for row in asked:
+        request, answer = (load(node_dir / f"{row[0]}.{f}.json").get("profile") for f in ("request", "answer"))
+        if (request or older_reader.PROFILES[0]) != (answer or older_reader.PROFILES[0]):
+            errs.append(f"the {row[1]} answer names profile {answer!r}, not its request's {request!r}")
+        by_reader.setdefault(older_reader.choose(capsulectl, request), []).append(row)
+    for n, (reader, rows) in enumerate(by_reader.items()):
+        errs += verify_rows(node_dir, adv, reader, rows, work / f"stranger-{n}")
+    return errs
+
+
+def asked_of(node_dir, adv):
+    """[(files' base under node_dir, probe, checkpoint key)] of every answer verify_answers checks."""
+    # The own book's two answers under its checkpoint key; each other card under the key its entry names.
+    asked = [(f"probe/{probe}", probe, adv["checkpoint_key"]) for probe in PROBES]
+    asked += [(card_probe(adv, stream, node_dir), f"history_card of {stream}", key)
+              for stream, key in sorted(adv["card_keys"].items())
+              if stream and key and card_probe(adv, stream, node_dir) and not own_card(adv, stream, node_dir)]
+    return asked
+
+
+def verify_rows(node_dir, adv, reader, asked, home):
+    """verify_answers for the answers one reader checks, in a copy of the stranger's book made at `home`."""
+    shutil.copytree(node_dir / "probe" / "stranger", home)
     for seed in home.glob("*.seed"):
         seed.chmod(0o600)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"),
-               CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent)))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"), CAPSULECTL_PLUGIN_ROOTS=reader.plugins)
     prof = load(home / "profile.json")
 
     def cap(*args):
-        return subprocess.run([str(capsulectl), *args], env=env, capture_output=True, text=True)
+        return subprocess.run([str(reader.core), *args], env=env, capture_output=True, text=True)
 
     r = cap("profile", "create", "--name", "stranger", "--type", "jsonl", "--jsonl-path", str(home / "store"),
             "--log", "book", "--log-id", prof["log_id"], "--operator", prof["operator"],
@@ -543,13 +565,9 @@ def verify_answers(node_dir, adv, capsulectl, work):
     if r.returncode != 0:
         raise RuntimeError(f"could not make the stranger's profile again: {r.stderr.strip()}")
     errs = []
-    # The own book's two answers under its checkpoint key; each other card under the key its entry names.
-    asked = [(f"probe/{probe}", probe, adv["checkpoint_key"]) for probe in PROBES]
-    asked += [(card_probe(adv, stream, node_dir), f"history_card of {stream}", key)
-              for stream, key in sorted(adv["card_keys"].items())
-              if stream and key and card_probe(adv, stream, node_dir) and not own_card(adv, stream, node_dir)]
     for base, probe, checkpoint_key in asked:
         rid = load(node_dir / f"{base}.asked.json")["record_id"]
+        reader.checks()
         r = cap("book", "request", "--profile", "stranger", "--for", rid,
                 "--response", str(node_dir / f"{base}.answer.json"),
                 "--responder-key", adv["node_key"], "--responder-checkpoint-key", checkpoint_key)
@@ -585,14 +603,23 @@ def verify_sealed_replies(asked, capsulectl, work):
     (`book request --request F --sent`, which keeps every member and adds none), then verifies the reply against it
     (`--for ID --response F`) (loop#290).
     One scratch book per call: the book refuses a nonce it has recorded."""
+    found, by_reader = {}, {}
+    for row in asked:
+        by_reader.setdefault(older_reader.choose(capsulectl, row[1].get("profile")), []).append(row)
+    for n, (reader, rows) in enumerate(by_reader.items()):
+        found.update(verify_with(reader, rows, Path(work) / f"reader-{n}"))
+    return found
+
+
+def verify_with(reader, asked, work):
+    """verify_sealed_replies for the rows one reader checks."""
     work = Path(work)
     home = work / "sealed-replies"
     home.mkdir(parents=True)
-    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"),
-               CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent)))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(home / "config"), CAPSULECTL_PLUGIN_ROOTS=reader.plugins)
 
     def cap(*args):
-        return subprocess.run([str(capsulectl), *args], env=env, capture_output=True, text=True)
+        return subprocess.run([str(reader.core), *args], env=env, capture_output=True, text=True)
 
     def last(r):
         out = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
@@ -627,6 +654,7 @@ def verify_sealed_replies(asked, capsulectl, work):
         if r.returncode != 0 or not rid:
             found[label] = [f"the sealed request is not one the book records as sent: {r.stderr.strip()}"]
             continue
+        reader.checks()
         r = cap("book", "request", "--profile", "sealed", "--for", rid, "--response", str(files["reply"]),
                 "--responder-key", responder_key, "--responder-checkpoint-key", checkpoint_key)
         verdict = last(r)
@@ -1759,7 +1787,7 @@ def conclude(out, population, failures, not_checked, proof, lines, started, whic
     pinned = (PINNED if which == "doctor" else GOOSE_PINNED if which == "goose"
               else ["capsules", "mesh-llm", *finding.mesh_pr_pins(), "reporter", "aac-go", "capsule-cli"])
     shown = (failures + [x for x in lines if f": {CHANGED}: " in x]) if failures else lines
-    detail = f"probe backend: {which}. " + "; ".join(shown) + "."
+    detail = f"probe backend: {which}. " + "; ".join(shown) + "." + older_reader.sentence()
     return finding.write(out, result=result, population=population, asserts=GOOSE_ASSERTS if which == "goose" else ASSERTS,
                          pinned=pinned, proof=proof, detail=detail,
                          not_checked=not_checked, started=started)

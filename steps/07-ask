@@ -149,6 +149,7 @@ import disclosure_pack  # noqa: E402
 import finding  # noqa: E402
 import ledger_proof  # noqa: E402
 import live  # noqa: E402
+import older_reader  # noqa: E402
 import report_layout as layout  # noqa: E402
 from refusal import (AMBIGUOUS_REASONS, LIMIT_REASONS, PROFILE_V0, PROFILE_V1, REFUSAL_ISSUE,  # noqa: E402,F401
                      REQUEST_REASONS, RETENTION_ISSUE, RETENTION_REASONS, V1_REQUEST_REASONS,
@@ -170,7 +171,7 @@ ASSERTS = ("a later exchange request is sealed in the asker's book before it is 
            "a refusal is not of a subject the asked node's advertised policy answers; the deadline is the "
            "commitment's answers_within, and an answer after it counts as an absence")
 BOOK_ISSUE = "evidence-network/loop#290"
-BOOK_MISSING = "capsulectl or capsulectl-book is not installed where 07 ran (steps/07-ask.setup.sh), so the reply was checked by openssl only"
+BOOK_MISSING = "the capsulectl that reads this reply is not installed where 07 ran, so the reply was checked by openssl only"
 PINNED_BOOK = ["capsulectl", "capsulectl-book"]
 PINNED_GOOSE = ["capsulectl", "capsulectl-book", "goose-g1"]
 PINNED_REPORTER = ["capsules", "mesh-llm", *finding.mesh_pr_pins(), "reporter", "capsulectl", "capsulectl-book"]
@@ -484,18 +485,18 @@ class Verifier:
 
     def __init__(self, work, capsulectl):
         self.home, self.capsulectl = Path(work), capsulectl
+        self.reader = None  # chosen by check() for each request
         self.home.mkdir(parents=True)
         self.n = 0
 
     def cap(self, *args):
-        env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"),
-                   CAPSULECTL_PLUGIN_ROOTS=os.environ.get("CAPSULECTL_PLUGIN_ROOTS",
-                                                          str(Path(self.capsulectl).parent)))
-        return subprocess.run([str(self.capsulectl), *args], env=env, capture_output=True, text=True)
+        env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"), CAPSULECTL_PLUGIN_ROOTS=self.reader.plugins)
+        return subprocess.run([str(self.reader.core), *args], env=env, capture_output=True, text=True)
 
     def check(self, request_path, reply_path, key, checkpoint_key):
         """(outcome, refusal text) of the reply verified again for exactly these request bytes."""
         self.n += 1
+        self.reader = older_reader.choose(self.capsulectl, load(request_path).get("profile"))
         name, d = f"v{self.n}", self.home / f"v{self.n}"
         d.mkdir()
         keys = {}
@@ -520,6 +521,7 @@ class Verifier:
         if (d / "request.json").read_bytes() != Path(request_path).read_bytes():
             return None, "the verifier book seals other bytes than the request's"
         rid = json.loads(r.stdout.strip().splitlines()[-1])["record_id"]
+        self.reader.checks()
         r = self.cap("book", "request", "--profile", name, "--for", rid, "--response", str(reply_path),
                      "--responder-key", key, "--responder-checkpoint-key", checkpoint_key)
         if r.returncode != 0:
@@ -1599,18 +1601,16 @@ def verify_reply_with_book(reply_path, extract, listed_key, capsulectl, work):
                                         tempfile.mkdtemp(dir=work))["reply"]
 
 
-def judge_reporter(pop, out):
+def judge_reporter(pop, out, stop=False):
     """(failures, not_checked, answered, proof, lines) of the reporter backend; the replies are verified by the
-    pinned capsulectl-book (verify_reply_with_book), in a scratch directory made for the call. Without the tools
-    that check is NOT_CHECKED; 08 needs them, so it does not re-derive such a run."""
-    book_tool = tools()
-    if not (book_tool.is_file() and step12.book_plugin(book_tool).is_file()):
-        book_tool = None  # each reply is then NOT_CHECKED through the book (the openssl check still holds)
+    pinned capsulectl-book (verify_reply_with_book), in a scratch directory made for the call. A reply whose reader
+    (steps/older_reader.py) is not installed is NOT_CHECKED through the book (the openssl check still holds); with
+    `stop` (08, which then re-derives nothing) older_reader.Missing goes to the caller."""
     with tempfile.TemporaryDirectory() as work:
-        return judge_reporter_in(pop, out, book_tool, work)
+        return judge_reporter_in(pop, out, tools(), work, stop)
 
 
-def judge_reporter_in(pop, out, book_tool, book_work):
+def judge_reporter_in(pop, out, book_tool, book_work, stop=False):
     """(failures, not_checked, answered, proof, lines) of the reporter backend, from the files run_reporter kept
     under `out` and the repository (the nodes/ listings, nodes/commitments and lab/runs) only: no console and no
     data dir is read, so step 08 gets the same verdict from the cited proof."""
@@ -1719,13 +1719,15 @@ def judge_reporter_in(pop, out, book_tool, book_work):
                 if saw in ("verified", "refusal", "no_checkpoint_yet") and (attempt / f"{stem}.response.json").is_file():
                     failures += [f"{name}: {qname}: {e}" for e in
                                  verify_reply_signature(attempt / f"{stem}.response.json", extract, entry["key_id"])]
-                    if book_tool is None:
-                        merge(not_checked, [{"what": f"{name}: {qname}: the reply through the pinned capsulectl-book",
-                                             "why": BOOK_MISSING, "issue": BOOK_ISSUE}])
-                    else:
+                    try:
                         failures += [f"{name}: {qname}: {e}" for e in
                                      verify_reply_with_book(attempt / f"{stem}.response.json", extract,
                                                             entry["key_id"], book_tool, book_work)]
+                    except older_reader.Missing as e:
+                        if stop:
+                            raise
+                        merge(not_checked, [{"what": f"{name}: {qname}: the reply through the pinned capsulectl-book",
+                                             "why": f"{BOOK_MISSING} ({e})", "issue": BOOK_ISSUE}])
                 if isinstance(extract, dict) and extract.get("ledger") == "read":
                     perrs, pnotes = judge_ledger_proof(out, pop, how, attempt, stem, extract, entry["node_id"],
                                                        request, sent_at, back)
@@ -1864,7 +1866,7 @@ def conclude(out, population, failures, not_checked, answered, proof, lines, sta
                 "sealed": which in ("book", "goose") or sealed_all(out)})
     proof = ["first-answered.json", *proof]
     result = "FAIL" if failures else ("NOT_CHECKED" if not_checked else "PASS")
-    detail = f"ask backend: {which}. " + "; ".join(failures or lines) + "."
+    detail = f"ask backend: {which}. " + "; ".join(failures or lines) + "." + older_reader.sentence()
     if which == "goose" and population == "live":
         detail += goose_live_limit(out)
     pinned = {"book": PINNED_BOOK, "goose": PINNED_GOOSE}.get(which, PINNED_REPORTER)

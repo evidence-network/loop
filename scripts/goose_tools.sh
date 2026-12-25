@@ -32,6 +32,7 @@ if [ "${1:-}" = --check ]; then
            bin/capsulectl-book capsule-cli/bin/capsulectl 02-book/bin/loop-step02-book; do
     [ -x "$T/$f" ] || exit 1
   done
+  python3 -B "$ROOT/scripts/get_older_reader.py" --check || exit 1  # reads answers under the older interop versions
   exit 0
 fi
 

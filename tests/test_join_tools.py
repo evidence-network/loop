@@ -13,10 +13,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import test_deps  # noqa: E402
+sys.path.insert(0, str(ROOT / "steps"))
+import older_reader  # noqa: E402,F401  (test_loop.py reads it from here)
 
 test_deps.ensure()  # a snapshot of made-up commits unless the runner or CI exported LOOP_DEPS
 
@@ -95,6 +98,22 @@ class JoinPackPolicyTest(Tmp):
         self.assertFalse((self.tmp / "out").exists())
 
 
+def stand_in_reader(case):
+    """The fixed older reader already installed, by a list of its own, so the setup downloads nothing."""
+    import hashlib
+    d = case.tmp / "tools" / "reader"
+    d.mkdir(parents=True)
+    names = [f"{s}-{a}" for s in ("darwin", "linux") for a in ("arm64", "amd64")]
+    listed = case.tmp / "reader.sha256"
+    listed.write_text("".join(f"{hashlib.sha256(t.encode()).hexdigest()}  {t}-v0-{n}\n" for t in ("capsulectl", "capsulectl-book") for n in names))
+    for t in ("capsulectl", "capsulectl-book"):
+        (d / t).write_text(t)
+        (d / t).chmod(0o755)
+    env = mock.patch.dict(os.environ, {"LOOP_OLDER_READER_DIGESTS": str(listed)})
+    env.start()
+    case.addCleanup(env.stop)
+
+
 class SetupPermissionsTest(Tmp):
     """steps/12-join.setup.sh with every tool already built: nothing is fetched or built, so the made-up commits of the test
     snapshot never reach the network. The viewer's tag list is read from a local repository (LOOP_DEPS_BASE), the one lookup the
@@ -124,6 +143,7 @@ class SetupPermissionsTest(Tmp):
         self.git("init", "-q")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
         self.stamp_it()
+        stand_in_reader(self)
         self.bin.chmod(0o775)
         self.bin.parent.chmod(0o775)
 
@@ -364,6 +384,7 @@ class ViewerFetchTest(Tmp):
         cli_bin.mkdir(parents=True)
         write_tool(cli_bin / "capsulectl", cli, 0o755)
         (cli_bin / "capsule-cli.built-from").write_text(f"action-state-group/capsule-cli {cli} {cli}\n")
+        stand_in_reader(self)
         r = subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, PATH=node20_path(self.tmp), LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps),
                                     LOOP_DEPS_BASE=str(self.tmp / "remote")))
