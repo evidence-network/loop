@@ -1052,6 +1052,9 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(load(again / "08-verify" / "finding.json")["result"], "NOT_CHECKED", r.stderr)  # steps of stage 1 not in the base run
         got = load(again / "08-verify" / "verified.json")
         want = load(committed / "verified.json")
+        # The committed manifest is from before the fixed reader (steps/older_reader.py); it differs only in naming it.
+        readers = {e["step"]: e.pop("older_reader") for e in got["steps"] if "older_reader" in e}
+        self.assertEqual(set(map(tuple, readers.values())), {("evidence-interop/0",)}, readers)
         self.assertEqual({**got, "run": None}, {**want, "run": None})
 
 
