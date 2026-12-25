@@ -39,7 +39,7 @@ reply_sha256}, the derivation `standard_history/1` and the sha256 of the staple'
 Book.Staple: the holder's own request and the signed envelope its book answered with). Only digests: the card is
 shown when the other side asks, so the commitment never carries it. Where the staple bytes are supplied
 (`standard_history/<node_id>.request.json` and `.reply.json` beside the commitment), their digests must match and the
-reply must be an evidence-interop/0 answer to that request, presented by key_id. The staple's own signature, anchor and nonce are not checked here:
+reply must be an answer to that request under evidence-interop/0 or /3, presented by key_id. The staple's own signature, anchor and nonce are not checked here:
 step 03 runs the pinned capsule-cli's `verify --history` on the bytes (scripts/staple_verify.py). Each refusal starts with `standard_history.<name>:` (the STD_* constants).
 
 COUNT RULE. A commitment says what a node can answer, never what it has done.
@@ -72,7 +72,8 @@ import history_cards as hc
 PROFILE = hc.PROFILE_0
 PROFILE_1 = hc.PROFILE_1
 POLICY_PROFILE = "disclosure-policy/0"
-STAPLE_PROFILE = "evidence-interop/0"
+# The interop profiles a staple may be answered under. A node on an older release still answers under /0.
+STAPLE_PROFILES = ("evidence-interop/0", "evidence-interop/3")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # A /1 card's stream: a book's log id as join.sh accepts one, plain names joined by "/" (the old Goose node wrote
 # goose/node; the capsulectl-deal one writes deal-cadence/<id>). Step 12 makes file paths from it: no segment can be "." or "..", or empty, so they stay in its directory.
@@ -528,8 +529,8 @@ def card_errors(member, name, key_id):
         card = json.loads(raw)
     except ValueError:
         return [(CARD_NOT_ANSWER, f"{name}.bytes are not a JSON answer")], None
-    if not isinstance(card, dict) or card.get("profile") != STAPLE_PROFILE:
-        return [(CARD_NOT_ANSWER, f"{name} is not an {STAPLE_PROFILE} answer")], None
+    if not isinstance(card, dict) or card.get("profile") not in STAPLE_PROFILES:
+        return [(CARD_NOT_ANSWER, f"{name} is not an answer under {' or '.join(STAPLE_PROFILES)}")], None
     found = []
     if card.get("derivation") not in CARD_DERIVATIONS or card.get("derivation") != member.get("derivation"):
         found.append((CARD_DERIVATION, f"{name} answer's derivation is not the stapled {member.get('derivation')} "
@@ -582,8 +583,8 @@ def standard_errors(doc, request, reply):
         asked, answered = json.loads(request), json.loads(reply)
     except ValueError:
         return [f"{STD_NOT_ANSWER}: the staple's request and reply are not JSON"]
-    if not isinstance(asked, dict) or not isinstance(answered, dict) or answered.get("profile") != STAPLE_PROFILE:
-        return [f"{STD_NOT_ANSWER}: the staple's reply is not an {STAPLE_PROFILE} answer to a JSON request"]
+    if not isinstance(asked, dict) or not isinstance(answered, dict) or answered.get("profile") not in STAPLE_PROFILES:
+        return [f"{STD_NOT_ANSWER}: the staple's reply is not an answer under {' or '.join(STAPLE_PROFILES)} to a JSON request"]
     if asked.get("derivation") != STANDARD_DERIVATION or answered.get("derivation") != STANDARD_DERIVATION:
         errs.append(f"{STD_DERIVATION}: the staple's request and answer must both name {STANDARD_DERIVATION}")
     if answered.get("responder") != key_id:
