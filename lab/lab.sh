@@ -248,7 +248,7 @@ NOSTR=()
 read -r -d '' -a NOSTR <<< "${LAB_NOSTR_NODES:-}" || true
 NOSTR_RELAY=${LAB_NOSTR_RELAY:-wss://relay.loop-lab.example}
 NODE_WITNESS=${LAB_WITNESS_URL:-https://witness.agentactioncapsule.org}
-[[ $NODE_WITNESS = off || $NODE_WITNESS =~ ^https://[A-Za-z0-9._~:/-]+$ ]] || die "LAB_WITNESS_URL must be one https URL, or off"
+[[ $NODE_WITNESS = off || $NODE_WITNESS =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] || die "LAB_WITNESS_URL must be one https URL, or off"
 for n in "${NOSTR[@]+"${NOSTR[@]}"}"; do
   [[ " ${NODES[*]} lab-4 " == *" $n "* ]] || die "LAB_NOSTR_NODES names $n, not a lab node"
   ! in_list "$n" "${REMOTE[@]+"${REMOTE[@]}"}" || die "LAB_NOSTR_NODES names $n, which runs on the second host: the relay listens on this host only"
@@ -939,6 +939,14 @@ natural_config_ok() { # NODE
   [ "$want" = 0 ] || [ "$(grep -c "^cache_type_[kv] = \"$TWIN_CACHE\"\$" "$config")" = 2 ]
 }
 
+# A saved launcher that names another witness than LAB_WITNESS_URL does: the node was started before the setting changed. A
+# launcher from before loop#726 names none and passes, so the lab as it stands is not refused until its next start.
+launcher_witness_ok() { # NODE
+  local launcher=$LAB_DIR/run/$1.sh
+  ! grep -q ' CAPSULES_CHECKPOINT_WITNESS_URLS=' "$launcher" 2> /dev/null \
+    || grep -qF " CAPSULES_CHECKPOINT_WITNESS_URLS=$NODE_WITNESS " "$launcher"
+}
+
 write_launcher() { # NAME EXTRA_ARGS...: the script tmux runs for one node
   local name=$1; shift
   local home launcher
@@ -1346,6 +1354,7 @@ cmd_running() {
     if [ "$TWINS" = 1 ] && [ "$TWIN_DIFF" = injected ] && [ "$n" = "$TWIN_B" ] && ! grep -q '^system_prompt' "$(home_of "$n")/config.toml" 2> /dev/null; then
       fails+=("$n's config.toml holds no injected system prompt: stop and start the lab")
     fi
+    launcher_witness_ok "$n" || fails+=("$n was started with another witness than LAB_WITNESS_URL names: stop and start the lab")
     p=$(pid_of "$n")
     [ "$(sha256sum < "/proc/$p/exe" 2> /dev/null | cut -d' ' -f1)" = "$mesh_sha" ] \
       || { fails+=("$n (pid $p) does not run MESH_LLM_BIN"); continue; }

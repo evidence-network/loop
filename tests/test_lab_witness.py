@@ -1,10 +1,12 @@
 """lab.sh LAB_WITNESS_URL: every node's launcher names the witness, whatever the plugin's default or the shell holds."""
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_lab_bringup import lab_sh
+from test_lab_bringup import LAB, lab_sh
 
 HOSTED = "https://witness.agentactioncapsule.org"
 
@@ -47,7 +49,7 @@ class WitnessSettingTest(unittest.TestCase):
 
     def test_anything_but_one_https_url_or_off_is_refused(self):
         for value in ("http://witness.example", "witness.example", "https://a.example,https://b.example",
-                      "https://a.example https://b.example", 'https://a.example"', "OFF"):
+                      "https://a.example https://b.example", 'https://a.example"', "https://host:bad", "https://:443", "OFF"):
             r = lab_sh("--dry-run", "start", env={**self.env, "LAB_WITNESS_URL": value})
             self.assertEqual(r.returncode, 2, value)
             self.assertIn("LAB_WITNESS_URL", r.stderr)
@@ -60,6 +62,21 @@ class WitnessSettingTest(unittest.TestCase):
 
         self.assertEqual(digest(), digest(LAB_WITNESS_URL=HOSTED))
         self.assertNotEqual(digest(), digest(LAB_WITNESS_URL="off"))
+
+    def test_running_tells_a_launcher_that_names_another_witness(self):
+        lab = self.tmp / "lab"
+        (lab / "run").mkdir(parents=True)
+
+        def ok(line):
+            (lab / "run" / "lab-1.sh").write_text(line + "\n")
+            script = 'eval "$(sed -n "/^launcher_witness_ok()/,/^}/p" "$LAB")"; launcher_witness_ok lab-1'
+            env = {**os.environ, "LAB": str(LAB), "LAB_DIR": str(lab), "NODE_WITNESS": HOSTED}
+            return subprocess.run(["bash", "-c", script], env=env).returncode == 0
+
+        self.assertTrue(ok(f"exec env CAPSULES_CHECKPOINT_WITNESS_URLS={HOSTED} /opt/mesh-llm"))
+        self.assertFalse(ok("exec env CAPSULES_CHECKPOINT_WITNESS_URLS=off /opt/mesh-llm"))
+        self.assertFalse(ok(f"exec env CAPSULES_CHECKPOINT_WITNESS_URLS={HOSTED}/a /opt/mesh-llm"))
+        self.assertTrue(ok("exec env HOME=/h /opt/mesh-llm"), "a launcher from before the setting is not refused")
 
     def test_the_setting_leaves_config_toml_alone(self):
         def configs(out):
