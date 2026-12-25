@@ -37,7 +37,7 @@ class ToolchainTest(unittest.TestCase):
         self.go_tar = self.dir / "go.tar.gz"
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as t:
-            body = b"#!/bin/sh\necho 'go version go1.27.4 linux/amd64'\n"
+            body = b"#!/bin/sh\necho 'go version go1.27.5 linux/amd64'\n"
             info = tarfile.TarInfo("go/bin/go")
             info.size, info.mode = len(body), 0o755
             t.addfile(info, io.BytesIO(body))
@@ -53,7 +53,7 @@ class ToolchainTest(unittest.TestCase):
         # The URL bases hold the files under the paths the script builds.
         self.base = self.dir / "dl"
         for plat in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"):
-            shutil.copy(self.go_tar, self.base_path(f"go/go1.27.4.{plat}.tar.gz"))
+            shutil.copy(self.go_tar, self.base_path(f"go/go1.27.5.{plat}.tar.gz"))
         for triple in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"):
             shutil.copy(self.rustup, self.base_path(f"rustup/1.29.3/{triple}/rustup-init"))
 
@@ -63,7 +63,7 @@ class ToolchainTest(unittest.TestCase):
         return p
 
     def write_lock(self, go_sha, rustup_sha):
-        rows = ["min-go 1.27.0", "min-rust 1.88.0", "go 1.27.4", "rustup 1.29.3", "rust 1.100.1"]
+        rows = ["min-go 1.27.0", "min-rust 1.88.0", "go 1.27.5", "rustup 1.29.3", "rust 1.100.1"]
         rows += [f"go-sha256 {p} {go_sha}" for p in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")]
         rows += [f"rustup-sha256 {t} {rustup_sha}" for t in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
                                                               "x86_64-apple-darwin", "aarch64-apple-darwin")]
@@ -97,7 +97,7 @@ class ToolchainTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"go={self.tools}/toolchain/go/bin/go", r.stdout)
         # One plain line, said before it is done (loop#547).
-        self.assertIn(f"Installing Go 1.27.4 for this demo only (about 300 MB, under {self.tools}/toolchain; your own Go is not "
+        self.assertIn(f"Installing Go 1.27.5 for this demo only (about 300 MB, under {self.tools}/toolchain; your own Go is not "
                       "touched)...", r.stderr)
         self.assertNotIn("file://", r.stderr)
         self.assertIn("go version go1.19.8", subprocess.run([str(self.dir / "bin/go")], capture_output=True, text=True).stdout)
@@ -188,10 +188,10 @@ class ToolchainTest(unittest.TestCase):
 
     def test_version_compare(self):
         script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; '
-                  'for p in "1.27.0 1.27.0" "1.27.4 1.27.0" "1.100.1 1.88.0" "1.28 1.27.9" "1.26.9 1.27.0" "1.9.9 1.88.0" "x 1.0"; do '
+                  'for p in "1.27.0 1.27.0" "1.27.5 1.27.0" "1.100.1 1.88.0" "1.28 1.27.9" "1.26.9 1.27.0" "1.9.9 1.88.0" "x 1.0" "1.27.4 1.27.5" "1.27.5 1.27.5"; do '
                   '_tc_ver_ge $p && echo yes || echo no; done')
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-        self.assertEqual(r.stdout.split(), ["yes", "yes", "yes", "yes", "no", "no", "no"])
+        self.assertEqual(r.stdout.split(), ["yes", "yes", "yes", "yes", "no", "no", "no", "no", "yes"])
 
     def test_the_lock_pins_a_go_and_rust_at_least_the_minimum_and_the_readme_states_them(self):
         get = lambda k: next(l.split()[1] for l in (ROOT / "steps/toolchain.lock").read_text().splitlines() if l.startswith(k + " "))
@@ -200,6 +200,13 @@ class ToolchainTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         self.assertIn(f"Go {get('min-go').rsplit('.', 1)[0]}", readme)
         self.assertIn(f"Rust {get('min-rust').rsplit('.', 1)[0]}", readme)
+        self.assertIn(f"Go {get('min-go')} or later", readme)
+
+    def test_the_nightly_builds_the_tools_with_exactly_the_oldest_admitted_go(self):
+        workflow = (ROOT / ".github/workflows/loop.yml").read_text()
+        self.assertIn('$1 == "min-go"', workflow)
+        self.assertIn("go-version: ${{ steps.go.outputs.min }}", workflow)
+        self.assertIn("GOTOOLCHAIN: local", workflow)
 
 
 class BuildLinesTest(unittest.TestCase):
@@ -224,7 +231,7 @@ class BuildLinesTest(unittest.TestCase):
             # steps/12-join.setup.sh --preflight (node and npm, loop#571) runs before any build; the stub answers it unless a test says otherwise
             (self.root / "steps" / f"{s}.setup.sh").write_text(('[ "${1:-}" = --preflight ] && exit "${PREFLIGHT_RC:-0}"\n' if s == "12-join" else "") + body)
         stubs = {c: "exit 0" for c in ("git", "curl", "flock", "cc", "xcode-select")}
-        stubs.update({"openssl": "echo 'OpenSSL 3.0.13'", "go": "echo 'go version go1.27.4 linux/amd64'",
+        stubs.update({"openssl": "echo 'OpenSSL 3.0.13'", "go": "echo 'go version go1.27.5 linux/amd64'",
                       "cargo": "echo 'cargo 1.100.1 (x)'", "rustc": "echo 'rustc 1.100.1 (x)'",
                       "python3": f'exec {shutil.which("python3")} "$@"'})
         bin_ = tool_dir(self.dir / "bin", stubs)
@@ -237,7 +244,7 @@ class BuildLinesTest(unittest.TestCase):
         r = self.run_tools({})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr.splitlines(), [
-            "Using your Go 1.27.4", "Using your Rust 1.100.1",
+            "Using your Go 1.27.5", "Using your Rust 1.100.1",
             "Building the demo's tools, 1 of 5: the Goose node...", "Building the demo's tools, 2 of 5: the record checker...",
             "Building the demo's tools, 3 of 5: the join tool...", "Building the demo's tools, 4 of 5: the history card checker...",
             "Building the demo's tools, 5 of 5: the book checker...",
