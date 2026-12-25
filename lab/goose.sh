@@ -4,7 +4,7 @@
 # host, beside lab-1..4 and independent of them, so the loop's steps can judge a Goose ecosystem live. Run it on the lab
 # host as the lab operator, from a clone of this repository, in this order:
 #
-#   lab/goose.sh [--dry-run] tools|init|entries|commitments|session|run|pay
+#   lab/goose.sh [--dry-run] tools|init|entries|commitments|session|renew|run|pay
 #
 #   tools        install the Goose node (steps/goose.setup.sh: the checkout, capsulectl-deal and capsule-engine) into
 #                $LOOP_TOOLS/goose, and step 01's pinned aac-go verifier (steps/01-seal.setup.sh) into $LOOP_TOOLS/01-seal,
@@ -25,7 +25,12 @@
 #                mailbox their published commitments name (step 07), each answering by polling its own mailbox; the
 #                commitments must answer within PT2M or longer (the node asks through no window under 90 seconds).
 #                Writes $LAB_DIR/goose/work/<UTC stamp>/population/population.json. Pays nothing
-#   run          session, then ./loop.sh --stage 1 --ecosystem goose --population live into
+#   renew        when a node's log is in the older format, give the node a new store with the same keys and keep the old one
+#                beside it (scripts/goose_renew.py says how and when it refuses). lab/goose-renew.mode holds `report` (say
+#                what it would do, change nothing) or `renew`; --dry-run always only reports. run and pay do this first:
+#                a refused renew stops them before the session, a report never does. What it said goes to
+#                $LAB_DIR/run/goose-renew.json, which live_daily.sh puts in the run record
+#   run          renew, session, then ./loop.sh --stage 1 --ecosystem goose --population live into
 #                findings/goose/<UTC date>-live (LAB_OUT overrides), the steps without a Goose input NOT_CHECKED.
 #                Needs the nodes listed in nodes/ at this clone's HEAD (step 03 reads them there)
 #   pay          run, plus step 06: one x-deal-v1 deal between the nodes (priced 50 USD cents: x-deal-v1 takes a 3-letter
@@ -156,15 +161,8 @@ cmd_session() {
   echo "$work/population"
 }
 
-cmd_run() {
-  need_tools; need_verifier; need_ids
+take_lock() {
   lock=$LAB_DIR/run/LIVE_RUN
-  if [ "$DRY" = 1 ]; then
-    echo "+ refuse if $lock exists or lab.sh, loop.sh or live_daily.sh runs; take $lock"
-    cmd_session
-    echo "+ LOOP_GOOSE_POPULATION=<population> ./loop.sh --stage 1 --ecosystem goose --population live --out ${LAB_OUT:-findings/goose/<UTC date>-live}" 
-    return
-  fi
   if [ "${GOOSE_IN_LIVE_DAILY:-}" = 1 ]; then
     # scripts/live_daily.sh (the only caller that sets this) already holds LIVE_RUN and checked for other runs; it runs
     # this as its last pass, so the lock and the process check below would refuse its own run.
@@ -177,6 +175,49 @@ cmd_run() {
     trap 'pkill -P $$ 2> /dev/null || true; exit 143' INT TERM
     if pgrep -f '(^|[/ ])(lab|loop|live_daily)\.sh( |$)' > /dev/null; then die "a lab.sh, loop.sh or live_daily.sh process runs"; fi
   fi
+}
+
+renew_mode() {
+  local m; m=$(cat "$ROOT/lab/goose-renew.mode")
+  case "$m" in report|renew) echo "$m" ;; *) die "lab/goose-renew.mode holds neither report nor renew" ;; esac
+}
+
+# The caller holds the lab's lock, or only reports.
+renew_stores() {
+  local mode rc=0
+  mode=${1:-$(renew_mode)}
+  mkdir -p "$LAB_DIR/run"
+  python3 -B "$ROOT/scripts/goose_renew.py" "$mode" --lab "$G" --tools "$TOOLS" --out "$LAB_DIR/run/goose-renew.json" >&2 < /dev/null || rc=$?
+  [ "$mode" = renew ] || return 0
+  case "$rc" in
+    0) ;;
+    10) cmd_init >&2; python3 -B "$ROOT/scripts/goose_renew.py" finish --lab "$G" --tools "$TOOLS" ;;
+    *) die "the nodes' stores were not renewed (goose_renew.py exited $rc)" ;;
+  esac
+}
+
+cmd_renew() {
+  need_tools; need_ids
+  if [ "$DRY" = 1 ]; then
+    python3 -B "$ROOT/scripts/goose_renew.py" report --lab "$G" --tools "$TOOLS"
+    return
+  fi
+  take_lock
+  renew_stores
+}
+
+cmd_run() {
+  need_tools; need_verifier; need_ids
+  lock=$LAB_DIR/run/LIVE_RUN
+  if [ "$DRY" = 1 ]; then
+    echo "+ refuse if $lock exists or lab.sh, loop.sh or live_daily.sh runs; take $lock"
+    echo "+ goose_renew.py $(renew_mode)"
+    cmd_session
+    echo "+ LOOP_GOOSE_POPULATION=<population> ./loop.sh --stage 1 --ecosystem goose --population live --out ${LAB_OUT:-findings/goose/<UTC date>-live}" 
+    return
+  fi
+  take_lock
+  renew_stores
   pop=$(cmd_session | tail -n 1)
   [ -f "$pop/population.json" ] || die "the session wrote no population"
   LOOP_GOOSE_POPULATION=$pop "$ROOT/loop.sh" --stage 1 --ecosystem goose --population live \
@@ -189,6 +230,7 @@ case "$CMD" in
   entries) cmd_entries ;;
   commitments) cmd_commitments ;;
   session) cmd_session ;;
+  renew) cmd_renew ;;
   run) cmd_run ;;
   pay) export GOOSE_PAY=1; cmd_run ;;
   *) sed -n '7p' "$0" | sed 's/^#   //' >&2; exit 2 ;;
