@@ -201,7 +201,7 @@ def staple_parts(key_id):
     request = json.dumps({"derivation": "standard_history/1", "subject": {"full_history": None},
                           "nonce": "00" * 16, "profile": "evidence-interop/0"}, sort_keys=True).encode()
     artifact = b'{"standard_history":"test"}'
-    reply = json.dumps({"profile": cc.STAPLE_PROFILE, "derivation": "standard_history/1", "responder": key_id,
+    reply = json.dumps({"profile": cc.STAPLE_PROFILES[0], "derivation": "standard_history/1", "responder": key_id,
                         "request_digest": hashlib.sha256(request).hexdigest(), "artifact": cc.b64url(artifact),
                         "artifact_digest": hashlib.sha256(artifact).hexdigest(), "sig": "test"},
                        sort_keys=True).encode()
@@ -236,7 +236,7 @@ def goose_commitment(key_pem, out_dir, standard=None, checkpoint=None, stream="g
     key_id = cc.key_id_of(spki)
     statement = checkpoint or b"goose node book checkpoint statement"
     artifact = json.dumps({"evidence_stream": stream, "history": []}, separators=(",", ":")).encode()
-    card = json.dumps({"profile": cc.STAPLE_PROFILE, "subject": {"full_history": None}, "derivation": "history_card/1",
+    card = json.dumps({"profile": cc.STAPLE_PROFILES[0], "subject": {"full_history": None}, "derivation": "history_card/1",
                        "anchor": {"digest": hashlib.sha256(statement).hexdigest()}, "responder": key_id,
                        "artifact_digest": hashlib.sha256(artifact).hexdigest(), "artifact": cc.b64url(artifact),
                        "issued_at": "2026-11-01T00:00:00Z", "sig": "test"}, sort_keys=True).encode()
@@ -420,6 +420,28 @@ class NodeSignedTest(unittest.TestCase):
                                                       "request_sha256": hashlib.sha256(other).hexdigest(),
                                                       "reply_sha256": hashlib.sha256(reply).hexdigest()}}
         self.assertEqual([e.split(":")[0] for e in cc.standard_errors(doc, other, reply)], [cc.STD_REQUEST])
+
+    def test_a_standard_history_staple_is_read_under_each_accepted_profile_and_no_other(self):
+        v0, v1, v3 = "evidence-interop/0", "evidence-interop/1", "evidence-interop/3"
+        key_id = alice_node_id()
+        asked, answered = map(json.loads, staple_parts(key_id))
+        absent = object()  # a request with no profile member is a /0 one; a null or empty one is not
+        cases = ((v0, v0, []), (v3, v3, []), (absent, v0, []), (absent, v3, [cc.STD_REQUEST]),
+                 (v0, v3, [cc.STD_REQUEST]), (v3, v0, [cc.STD_REQUEST]),
+                 (None, v0, [cc.STD_REQUEST]), ("", v0, [cc.STD_REQUEST]),
+                 (v1, v1, [cc.STD_NOT_ANSWER]), (v0, None, [cc.STD_NOT_ANSWER]))
+        for of_request, of_reply, want in cases:
+            question = {**asked, "profile": of_request}
+            if of_request is absent:
+                del question["profile"]
+            request = json.dumps(question).encode()
+            reply = json.dumps({**answered, "profile": of_reply,
+                                "request_digest": hashlib.sha256(request).hexdigest()}).encode()
+            doc = {"key_id": key_id, "standard_history": {"derivation": "standard_history/1",
+                                                          "request_sha256": hashlib.sha256(request).hexdigest(),
+                                                          "reply_sha256": hashlib.sha256(reply).hexdigest()}}
+            with self.subTest(request="absent" if of_request is absent else of_request, reply=of_reply):
+                self.assertEqual([e.split(":")[0] for e in cc.standard_errors(doc, request, reply)], want)
 
     def test_a_reply_that_is_not_an_answer_is_refused_by_name(self):
         key_id = alice_node_id()

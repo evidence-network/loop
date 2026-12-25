@@ -175,7 +175,7 @@ these members; any other is refused.
 | `human_gated` | boolean | true when a person must approve each answer |
 | `answers_within` | ISO 8601 duration | how long an asker should wait before recording absence, e.g. `PT24H` |
 | `history_card.derivation` | string | `history_card/1` or `history_card/2` |
-| `history_card.bytes` | base64 | the stapled `history_card/1` or `history_card/2` answer, whole, in the capsules plugin's `evidence-interop/0` answer format |
+| `history_card.bytes` | base64 | the stapled `history_card/1` or `history_card/2` answer, whole, in the `evidence-interop/0` or `evidence-interop/3` answer format |
 | `history_card.sha256` | 64 hex | sha256 of those bytes |
 | `controller_binding.digest` | 64 hex | optional: the binding digest (AAC Controller Binding v0 §4) of the record that binds the node key to its operator's key. Only the digest: the record, which names the operator's key, goes only to the counterparties that verify it. A node with no binding leaves the member out |
 | `sig.alg` | string | `Ed25519` |
@@ -200,11 +200,11 @@ is replaced by:
 | `history_cards[].community` | string | the community the stream belongs to: `mesh-llm`, `muse` or `goose` (a closed list); `join.sh` writes `mesh-llm`, and evidencebook's Goose node `goose` |
 | `history_cards[].checkpoint_key` | base64url, optional | the SPKI (DER) of that stream's checkpoint signer; with it, a verifier can check the card's signature |
 | `history_cards[].derivation` | string | `history_card/1` or `history_card/2` (a sample of the stream's checkpoints that stays small as the log grows; its signature is not checked yet, as the pinned capsule-cli verifies `/1` only) |
-| `history_cards[].bytes` | base64 | the card's `evidence-interop/0` answer, whole, as `history_card.bytes` in /0 |
+| `history_cards[].bytes` | base64 | the card's answer, whole, as `history_card.bytes` in /0 |
 | `history_cards[].sha256` | 64 hex | sha256 of those bytes |
 
 Each card is checked as the /0 staple is (bytes against digest, the
-`evidence-interop/0` answer format, derivation `history_card/1`, presented by
+`evidence-interop/0` or `evidence-interop/3` answer format, derivation `history_card/1`, presented by
 the commitment's own subject), and also: its `stream` is the card's own log
 id (the `evidence_stream` its result names), no stream is stapled twice (compared without case, since step 12 writes a file per stream), its
 community is on the list, and a `checkpoint_key`, where present, is an Ed25519
@@ -263,7 +263,7 @@ This step always checks the shape and the digests' form. When the staple bytes
 are published beside the commitment (`nodes/commitments/standard_history/<node_id>.request.json`
 and `.reply.json`; the Goose rehearsal passes them as `standard_history_request`
 and `standard_history_reply` next to a node's signed commitment) it also checks
-that both digests match, that the reply is an `evidence-interop/0` answer, that
+that both digests match, that the reply is an `evidence-interop/0` or `evidence-interop/3` answer, that
 the request and the answer name `standard_history/1`, that the answer is
 presented by the commitment's `key_id`, and that its `request_digest` is
 `request_sha256`. Without the bytes the commitment still passes and the result

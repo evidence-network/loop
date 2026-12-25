@@ -125,7 +125,7 @@ def checkpoint_identity(raw):
 # --- one card ---------------------------------------------------------------
 
 def card_answer(member):
-    """The decoded evidence-interop/0 answer a staple entry carries, or None."""
+    """The decoded answer a staple entry carries, or None."""
     try:
         answer = json.loads(base64.b64decode(member["bytes"], validate=True))
     except (KeyError, TypeError, ValueError):

@@ -66,8 +66,8 @@ def load(name, path):
     return mod
 
 
-def answer(stream, responder, receipts=None, derivation="history_card/1"):
-    """A history_card/1 (or /2) answer in the plugin's evidence-interop/0 shape; receipts per checkpoint, or none."""
+def answer(stream, responder, receipts=None, derivation="history_card/1", profile="evidence-interop/0"):
+    """A history_card/1 (or /2) answer in the plugin's shape, under `profile`; receipts per checkpoint, or none."""
     history = [{"checkpoint": "00", "consistency_from_previous": None}, {"checkpoint": "01",
                                                                         "consistency_from_previous": "ab"}]
     for entry, r in zip(history, receipts or []):
@@ -76,7 +76,7 @@ def answer(stream, responder, receipts=None, derivation="history_card/1"):
         for i, entry in enumerate(history):
             entry["position"] = i
     artifact = json.dumps({"derivation": derivation, "evidence_stream": stream, "history": history}).encode()
-    return {"profile": cc.STAPLE_PROFILE, "derivation": derivation, "responder": responder,
+    return {"profile": profile, "derivation": derivation, "responder": responder,
             "artifact": cc.b64url(artifact), "artifact_digest": hashlib.sha256(artifact).hexdigest(),
             "subject": {"checkpoints": None}, "sig": "unverified"}
 
@@ -219,6 +219,21 @@ class CheckerTest(TwoBooks):
             raw = b'{"profile": "something-else/0"}'
             d["history_cards"][1].update(sha256=hashlib.sha256(raw).hexdigest(), bytes=base64.b64encode(raw).decode())
         self.assertRefused(self.resigned(junk), cc.CARD_NOT_ANSWER)
+
+    def test_a_card_is_read_under_each_accepted_profile_and_no_other(self):
+        def stapled(profile):
+            def change(d):
+                card = answer("alice-ledger", d["key_id"], profile=profile)
+                if profile is None:
+                    del card["profile"]
+                d["history_cards"][1] = entry("alice-ledger", card)
+            return self.resigned(change)
+        for profile in ("evidence-interop/0", "evidence-interop/3"):
+            with self.subTest(profile):
+                self.assertEqual(cc.staple_errors(stapled(profile)), [])
+        for profile in ("evidence-interop/1", "evidence-interop/2", "evidence-interop/30", None, ["evidence-interop/3"]):
+            with self.subTest(profile):
+                self.assertRefused(stapled(profile), cc.CARD_NOT_ANSWER)
 
     def test_a_trailing_newline_is_refused_by_each_pattern(self):
         cases = {

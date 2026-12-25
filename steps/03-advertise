@@ -138,7 +138,7 @@ def standin_staple(key_id):
     """A history_card/1 answer in the plugin's flat evidence-interop/0 shape; its sig is a stand-in."""
     artifact = json.dumps({"halves": []}, separators=(",", ":")).encode()
     card = {
-        "profile": cc.STAPLE_PROFILE,
+        "profile": cc.STAPLE_PROFILES[0],
         "subject": {"book": key_id},
         "derivation": "history_card/1",
         "anchor": {"digest": hashlib.sha256(b"rehearsal checkpoint").hexdigest(), "freshness": "as-of"},
