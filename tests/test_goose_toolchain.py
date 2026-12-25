@@ -188,10 +188,10 @@ class ToolchainTest(unittest.TestCase):
 
     def test_version_compare(self):
         script = (f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; '
-                  'for p in "1.27.0 1.27.0" "1.27.5 1.27.0" "1.100.1 1.88.0" "1.28 1.27.9" "1.26.9 1.27.0" "1.9.9 1.88.0" "x 1.0"; do '
+                  'for p in "1.27.0 1.27.0" "1.27.5 1.27.0" "1.100.1 1.88.0" "1.28 1.27.9" "1.26.9 1.27.0" "1.9.9 1.88.0" "x 1.0" "1.27.4 1.27.5" "1.27.5 1.27.5"; do '
                   '_tc_ver_ge $p && echo yes || echo no; done')
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-        self.assertEqual(r.stdout.split(), ["yes", "yes", "yes", "yes", "no", "no", "no"])
+        self.assertEqual(r.stdout.split(), ["yes", "yes", "yes", "yes", "no", "no", "no", "no", "yes"])
 
     def test_the_lock_pins_a_go_and_rust_at_least_the_minimum_and_the_readme_states_them(self):
         get = lambda k: next(l.split()[1] for l in (ROOT / "steps/toolchain.lock").read_text().splitlines() if l.startswith(k + " "))
