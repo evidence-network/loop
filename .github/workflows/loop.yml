@@ -52,6 +52,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+    env:
+      GOTOOLCHAIN: local
     steps:
       # actions/checkout has no retry input: a failed first attempt (a github.com timeout, loop#648) is retried once
       # after a pause by the second, identical step; a second failure fails the job.
@@ -72,9 +74,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       # capsulectl and capsulectl-book are built from source at their pin (steps/12-join.setup.sh), capsule-cli at its own (steps/capsule-cli.setup.sh).
+      # The oldest Go steps/toolchain.lock admits, exactly, and no toolchain fetched in its place (GOTOOLCHAIN=local below): a
+      # module the setups build that needs a newer one fails here, before a person's install does (loop#735).
+      - name: Read the oldest admitted Go
+        id: go
+        run: echo "min=$(awk '$1 == "min-go" { print $2 }' steps/toolchain.lock)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
+          go-version: ${{ steps.go.outputs.min }}
           cache: false
       # Every floating versions.lock row (the ASG repositories' main, the newest lab/asg-* build, the plugins' main) is resolved
       # once, here; the setups, the step tests and loop.sh all read this snapshot (LOOP_DEPS) and never resolve again.
