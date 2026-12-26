@@ -1,4 +1,5 @@
-"""steps/rust_main_deps.py check: a --require crate is held to the driver's own dependency edge (loop#587)."""
+"""steps/rust_main_deps.py: check holds a --require crate to the driver's own dependency edge (loop#587); prepare takes a
+checkout out of the patch when a crate that uses it builds on another copy of a crate the checkout builds on."""
 import contextlib
 import io
 import json
@@ -59,6 +60,65 @@ class CheckDirectEdge(unittest.TestCase):
         code, err, _ = self.run_check([], ["checkout"])
         self.assertEqual(code, 1)
         self.assertIn("is not a direct dependency", err)
+
+
+AAC = "agent-action-capsule"
+
+
+def graph(tmp, aac_source, aac_log, store_log):
+    """driver -> evidencebook (checkout) -> store (release) -> AAC and a log; AAC -> a log. A log is "0.16.0", the checkout, or a release."""
+    def pkg(name, version, checkout):
+        where = f"{tmp}/{name}" if checkout else f"/registry/{name}-{version}"
+        return {"id": f"{name} {version} {checkout}", "name": name, "version": version, "source": None if checkout else "registry+x",
+                "manifest_path": f"{where}/Cargo.toml"}
+    log = lambda version: pkg(CRATE, version, version == "0.16.0")
+    book, store, driver = pkg("evidencebook", "0.0.27", True), pkg("capsule-evidence-store", "0.0.7", False), pkg("driver", "0.0.0", True)
+    aac = pkg(AAC, "0.23.0", aac_source == "checkout")
+    edges = {driver["id"]: [book, log("0.16.0")], book["id"]: [store], store["id"]: [aac, log(store_log)], aac["id"]: [log(aac_log)],
+             log("0.16.0")["id"]: [], log(store_log)["id"]: []}
+    pkgs = {p["id"]: p for p in [driver, book, store, aac, log("0.16.0"), log(aac_log), log(store_log)]}
+    return {"packages": list(pkgs.values()),
+            "resolve": {"root": driver["id"], "nodes": [{"id": k, "deps": [{"name": "x", "pkg": d["id"]} for d in v]} for k, v in edges.items()]}}
+
+
+class PrepareKeepsOneLog(unittest.TestCase):
+    def prepare(self, *graphs):
+        """prepare() of a driver on evidencebook and the log, with cargo answering `graphs` in turn; (patched crates, lock, stderr)."""
+        with tempfile.TemporaryDirectory() as d:
+            d = str(Path(d).resolve())
+            crates = {n: f"{d}/{n}" for n in ("evidencebook", CRATE, AAC)}
+            for p in crates.values():
+                Path(p).mkdir()
+            driver, work = Path(d) / "02-book.d", Path(d) / "work"
+            driver.mkdir()
+            (driver / "Cargo.toml").write_text(f'[package]\nname = "driver"\n[dependencies]\nevidencebook = "=0.0.21"\n{CRATE} = "=0.6.0"\n')
+            (driver / "Cargo.lock").write_text("the driver's lock")
+            answers = iter(graphs)
+
+            def cargo(work):
+                (Path(work) / "Cargo.lock").write_text("re-resolved")
+                return graph(d, *next(answers))
+            err = io.StringIO()
+            with mock.patch.object(rust_main_deps, "metadata", side_effect=cargo), contextlib.redirect_stderr(err):
+                rust_main_deps.prepare(driver, work, crates)
+            self.assertIsNone(next(answers, None), "prepare asked cargo fewer times than expected")
+            patch = (work / "Cargo.toml").read_text().split("[patch.crates-io]\n")[1]
+            return sorted(line.split(" = ")[0] for line in patch.splitlines()), err.getvalue()
+
+    def test_a_checkout_on_another_log_than_its_user_keeps_its_release(self):
+        patched, err = self.prepare(("checkout", "0.16.0", "0.14.1"), ("registry", "0.14.1", "0.14.1"))
+        self.assertEqual(patched, [CRATE, "evidencebook"])
+        self.assertIn(f"{AAC} keeps its release: capsule-evidence-store builds on {CRATE} 0.14.1, the checkout of {AAC} on 0.16.0", err)
+
+    def test_a_checkout_on_the_log_of_its_user_stays(self):
+        patched, err = self.prepare(("checkout", "0.16.0", "0.16.0"))
+        self.assertEqual(patched, [AAC, CRATE, "evidencebook"])
+        self.assertEqual(err, "")
+
+    def test_a_release_the_version_already_kept_changes_nothing(self):
+        # The driver's own log beside the one a release keeps is no conflict: no crate uses a checkout with another log.
+        patched, _ = self.prepare(("registry", "0.9.0", "0.9.0"))
+        self.assertEqual(patched, [AAC, CRATE, "evidencebook"])
 
 
 if __name__ == "__main__":

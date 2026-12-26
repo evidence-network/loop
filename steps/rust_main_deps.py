@@ -13,11 +13,14 @@ the ASG crates re-resolve.
 
 A crate's own manifest decides what it builds with: evidencebook main asks for agent-action-capsule ^0.13 while that
 repository's main is 0.15 (and does not compile against it), so the patch is not used and Cargo takes the 0.13 release,
-the one evidencebook main itself builds with. `check` says which it was for every listed crate: it fails, naming the
+the one evidencebook main itself builds with. A version that fits is not enough: a repository's main can still carry its
+last release's number and already build on a newer log crate. When a crate depends on such a checkout and on another copy
+of a crate the checkout builds on, the two would hand each other different types, so `prepare` takes that checkout out of
+the patch and the crate keeps the release. `check` says which it was for every listed crate: it fails, naming the
 crate, when the driver's own dependency on a --require crate is not its checkout (another crate's requirement may keep a
 release of the same crate beside it); every copy is reported as `checkout` or `registry <version>` into --out (the build record the step's setup keeps beside the binary), so an older
 release is on record and never a silent fallback.
-Standard library only (cargo on PATH for `check`). Exit 0 = ok, 1 = refused.
+Standard library only (cargo on PATH). Exit 0 = ok, 1 = refused.
 """
 import argparse
 import json
@@ -78,12 +81,53 @@ def prepare(driver, work, crates):
     manifest = work / "Cargo.toml"
     text = rewrite(manifest.read_text(), {k: v for k, v in crates.items() if k in manifest_deps(driver)}, seen)
     text += "\n# Run-local: the ASG crates at the commits this run resolved (steps/rust_main_deps.py).\n[patch.crates-io]\n"
-    for name, path in sorted(crates.items()):
-        text += f'{name} = {{ path = "{path}" }}\n'
-    manifest.write_text(text)
-    missing = [c for c in manifest_deps(driver) if c in crates and c not in seen]
+    direct = [c for c in manifest_deps(driver) if c in crates]
+    missing = [c for c in direct if c not in seen]
     if missing:
         raise SystemExit(f"rust_main_deps: {', '.join(missing)} is a dependency of {driver.name} the rewrite did not reach")
+    patched = dict(crates)
+    while True:
+        manifest.write_text(text + "".join(f'{n} = {{ path = "{p}" }}\n' for n, p in sorted(patched.items())))
+        split = {n: why for n, why in split_checkouts(metadata(work), patched).items() if n not in direct}
+        if not split:
+            return
+        for name, why in sorted(split.items()):
+            print(f"rust_main_deps: {name} keeps its release: {why}", file=sys.stderr)
+            del patched[name]
+        # Resolve again from the driver's own lock, not from the one the dropped checkouts left.
+        (work / "Cargo.lock").unlink(missing_ok=True)
+        if (driver / "Cargo.lock").exists():
+            shutil.copy(driver / "Cargo.lock", work / "Cargo.lock")
+
+
+def metadata(work):
+    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--manifest-path", str(Path(work) / "Cargo.toml")],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise SystemExit(f"rust_main_deps: cargo metadata failed: {p.stderr.strip()[-400:]}")
+    return json.loads(p.stdout)
+
+
+def is_checkout(pkg, path):
+    return not pkg.get("source") and Path(pkg["manifest_path"]).resolve().parent == Path(path).resolve()
+
+
+def split_checkouts(meta, crates):
+    """{crate: why} for each checkout of `crates` that some crate uses beside another copy of a crate the checkout builds on."""
+    pkgs = {p["id"]: p for p in meta["packages"]}
+    uses = {n["id"]: {d["pkg"] for d in n["deps"] if pkgs[d["pkg"]]["name"] in crates} for n in meta["resolve"]["nodes"]}
+    split = {}
+    for user, deps in uses.items():
+        for co in deps:
+            name = pkgs[co]["name"]
+            if not is_checkout(pkgs[co], crates[name]):
+                continue
+            for mine in deps:
+                for its in uses.get(co, ()):
+                    if mine != its and pkgs[mine]["name"] == pkgs[its]["name"]:
+                        split[name] = (f"{pkgs[user]['name']} builds on {pkgs[mine]['name']} {pkgs[mine]['version']}, "
+                                       f"the checkout of {name} on {pkgs[its]['version']}")
+    return split
 
 
 def manifest_deps(driver):
@@ -91,18 +135,12 @@ def manifest_deps(driver):
 
 
 def check(work, crates, require, out):
-    p = subprocess.run(["cargo", "metadata", "--format-version", "1", "--manifest-path", str(Path(work) / "Cargo.toml")],
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    if p.returncode != 0:
-        print(f"rust_main_deps: cargo metadata failed: {p.stderr.strip()[-400:]}", file=sys.stderr)
-        return 1
-    meta = json.loads(p.stdout)
+    meta = metadata(work)
     built, errs, by_id = {}, [], {}
     for pkg in meta["packages"]:
         name = pkg["name"]
         if name in crates:
-            on_path = not pkg.get("source") and Path(pkg["manifest_path"]).resolve().parent == Path(crates[name]).resolve()
-            entry = {"version": pkg["version"], "source": "checkout" if on_path else "registry"}
+            entry = {"version": pkg["version"], "source": "checkout" if is_checkout(pkg, crates[name]) else "registry"}
             built.setdefault(name, []).append(entry)
             by_id[pkg["id"]] = (name, entry)
     # The driver's own edges, by package id: the edge's name is the library's (or a rename), not the package's.
