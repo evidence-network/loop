@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Source this (scripts/goose_tools.sh does): it gives the Goose set-up a Go and a Rust new enough for the tools it builds,
-# when the host has none. Functions only; sourcing it runs nothing.
+# Source this (scripts/goose_tools.sh and steps/12-join.setup.sh do): it gives the Goose set-up a Go, a Rust and a Node.js
+# new enough for the tools it builds, when the host has none. Functions only; sourcing it runs nothing.
 #
 #   goose_toolchain_ensure   makes `go`, `cargo` and `rustc` on PATH at least the versions steps/toolchain.lock names
 #                            (min-go, min-rust), for this process only. A host Go or Rust that is new enough is used as it
@@ -8,9 +8,11 @@
 #                            version, the sha256 checked before anything is unpacked or run) into
 #                            ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/toolchain, and nowhere else: no system path, no
 #                            shell profile, no other Go or Rust. Returns 1 with the way to install by hand when it cannot.
+#   goose_node_ensure        the same for Node.js with npm (min-node), for steps/12-join.setup.sh only, when step 12's
+#                            build is not in place. Returns 1 when it cannot (that setup then says how to install by hand).
 #
 # Tests point LOOP_TOOLCHAIN_LOCK at a lock file of their own and LOOP_GO_URL_BASE / LOOP_RUSTUP_URL_BASE at a local
-# directory (file:// URLs), so they download nothing.
+# directory (file:// URLs), LOOP_NODE_URL_BASE too, so they download nothing.
 
 _tc_lock() { printf '%s\n' "${LOOP_TOOLCHAIN_LOCK:-$ROOT/steps/toolchain.lock}"; }
 # _tc_get KEY [SUBKEY]: the lock's value for KEY (the row's SUBKEY, for a digest row).
@@ -119,6 +121,32 @@ _tc_ensure_rust() {
     tail -n 20 "$log" >&2
     echo "Install failed while installing Rust; the full log is $log. Fix what it names, then run the command again, or install Rust $min or newer yourself from https://rustup.rs." >&2
     return 1; }
+}
+
+_tc_node_ok() {
+  local v n min
+  min=$(_tc_get min-node) && [ -n "$min" ] && command -v node > /dev/null && v=$(node -p 'process.versions.node' 2> /dev/null) && [ -n "$v" ] \
+    && _tc_ver_ge "$v" "$min" && command -v npm > /dev/null && n=$(npm --version 2> /dev/null) && [ -n "$n" ]
+}
+
+goose_node_ensure() {
+  local tc=${LOOP_TOOLS:-$HOME/.cache/evidence-network-loop}/toolchain want sha url tmp name
+  _tc_node_ok && return 0
+  if [ -x "$tc/node/bin/node" ]; then PATH=$tc/node/bin:$PATH; _tc_node_ok && return 0; fi
+  want=$(_tc_get node)
+  _tc_platform && sha=$(_tc_get node-sha256 "$GO_PLATFORM") && [ -n "$sha" ] || {
+    echo "goose_tools: no Node.js $want download is pinned for this machine ($(uname -s) $(uname -m))" >&2; return 1; }
+  name=node-v$want-${GO_PLATFORM/amd64/x64}  # nodejs.org names the x86-64 builds x64
+  url="${LOOP_NODE_URL_BASE:-https://nodejs.org/dist}/v$want/$name.tar.gz"
+  echo "Installing Node.js $want with npm (about 300 MB, under $tc/node only; your own Node.js is not touched)..." >&2
+  mkdir -p "$tc" && tmp=$(mktemp -d "$tc/node-download.XXXXXX") || return 1
+  if _tc_fetch "$url" "$tmp/node.tar.gz" "$sha" && tar -xzf "$tmp/node.tar.gz" -C "$tmp"; then
+    rm -rf "$tc/node" && mv "$tmp/$name" "$tc/node"
+  fi
+  rm -rf "$tmp"
+  PATH=$tc/node/bin:$PATH
+  _tc_node_ok || { echo "goose_tools: Node.js was not installed under $tc/node" >&2; return 1; }
+  echo "Installed Node.js $want in $tc/node" >&2
 }
 
 goose_toolchain_ensure() {
