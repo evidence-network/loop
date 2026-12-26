@@ -12,8 +12,8 @@
 //!     `line_sha256` its marker names (the SHA-256 of the line as the node holds it).
 //! Exit 0 when the copy checks (a JSON object on stdout), 1 when it does not (the reason on stderr), 2 for usage.
 use cll::checkpoint::{verify_checkpoint_cose_offline, CheckpointRecord};
-use cll::mmr::{leaf_count, Hash};
-use cll::range_proof::{verify_range, RangeProof};
+use cll::mmr::{leaf_count, Hash, LeafFormat};
+use cll::range_proof::{verify_range_with_format, RangeProof};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -149,7 +149,9 @@ fn check(copy: &[u8], reply: &Value, key_id: &str, range: Option<(u64, u64)>) ->
         }
     }
     let root = hex_hash(&cp.root).ok_or("the checkpoint's root is not a digest")?;
-    if !verify_range(&root, cp.mmr_size, from, to, &digests, &proof) {
+    // The nodes write their ledger logs with CLL -02 leaves, which `verify_range` without a named format checked until
+    // checkpointed-local-log#420 made the name required (loop#743).
+    if !verify_range_with_format(LeafFormat::Cll02, &root, cp.mmr_size, from, to, &digests, &proof) {
         return Err(format!("the copied lines are not leaves {from}..={to} of the checkpointed {file}"));
     }
     Ok(json!({
