@@ -88,12 +88,13 @@ def prepare(driver, work, crates):
     patched = dict(crates)
     while True:
         manifest.write_text(text + "".join(f'{n} = {{ path = "{p}" }}\n' for n, p in sorted(patched.items())))
-        split = {n: users for n, users in split_checkouts(metadata(work), patched).items() if n not in direct}
+        split = {n: found for n, found in split_checkouts(metadata(work), patched).items() if n not in direct}
         if not split:
             return
         # A checkout that is itself taken out may be the only one that disagrees with the crates below it: judge those again
-        # without it. The graph has no cycle, so one checkout always has a user that stays.
-        first = {n: why for n, users in split.items() if (why := next((w for u, w in users.items() if u not in split), None))}
+        # without it. Normal dependencies have no cycle, so one of these checkouts always has a user that stays.
+        leaving = {co for co, _ in split.values()}
+        first = {n: why for n, (_, users) in split.items() if (why := next((w for u, w in users.items() if u not in leaving), None))}
         for name, why in sorted(first.items()):
             print(f"rust_main_deps: {name} keeps its release: {why}", file=sys.stderr)
             del patched[name]
@@ -116,7 +117,8 @@ def is_checkout(pkg, path):
 
 
 def split_checkouts(meta, crates):
-    """{crate: {user: why}} for each checkout of `crates` that a crate uses beside another copy of a crate the checkout builds on.
+    """{crate: (its package id, {user's package id: why})} for each checkout of `crates` that a crate uses beside another copy of a crate
+    the checkout builds on. By id, since a user may be a release of the same crate.
 
     Normal dependencies only: a build or dev dependency shares no types with the code that is linked."""
     pkgs = {p["id"]: p for p in meta["packages"]}
@@ -131,7 +133,7 @@ def split_checkouts(meta, crates):
             for mine in deps:
                 for its in uses.get(co, ()):
                     if mine != its and pkgs[mine]["name"] == pkgs[its]["name"]:
-                        split.setdefault(name, {})[pkgs[user]["name"]] = (
+                        split.setdefault(name, (co, {}))[1][user] = (
                             f"{pkgs[user]['name']} builds on {pkgs[mine]['name']} {pkgs[mine]['version']}, "
                             f"the checkout of {name} on {pkgs[its]['version']}")
     return split

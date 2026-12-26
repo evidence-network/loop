@@ -133,6 +133,13 @@ class PrepareKeepsOneLog(unittest.TestCase):
         self.assertEqual(patched, [CRATE, ER, "evidencebook"])
         self.assertNotIn(f"{ER} keeps", err)
 
+    def test_a_release_and_the_checkout_of_one_crate_are_two_users(self):
+        # AAC release -> evidence-request's main -> AAC's main, each on another log: the release stays, so evidence-request's main goes first.
+        chain = {f"{STORE} 0.0.7": [f"{AAC} 0.18.0"], f"{AAC} 0.18.0": [ER, f"{CRATE} 0.9.0"], ER: [AAC, f"{CRATE} 0.14.1"], AAC: [CRATE]}
+        after = {f"{STORE} 0.0.7": [f"{AAC} 0.18.0"], f"{AAC} 0.18.0": [f"{ER} 0.12.0", f"{CRATE} 0.9.0"], f"{ER} 0.12.0": [f"{CRATE} 0.9.0"]}
+        patched, _, _ = self.prepare(chain, after)
+        self.assertEqual(patched, [AAC, CRATE, "evidencebook"])
+
     def test_a_checkout_on_the_log_of_its_user_stays(self):
         patched, err, _ = self.prepare({f"{STORE} 0.0.7": [AAC, CRATE], AAC: [CRATE]})
         self.assertEqual((patched, err), (sorted(CHECKOUTS), ""))
