@@ -209,6 +209,75 @@ class ToolchainTest(unittest.TestCase):
         self.assertIn("GOTOOLCHAIN: local", workflow)
 
 
+class NodeInstallTest(unittest.TestCase):
+    """goose_node_ensure (loop#741): the pinned Node.js under $LOOP_TOOLS when the host has none new enough."""
+
+    NODE = {"node": "echo 20.11.0", "npm": "echo 10.2.4"}
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.tools = self.dir / "tools"
+        self.base = self.dir / "dl"
+        shas = {}
+        for plat, name in (("linux-amd64", "linux-x64"), ("linux-arm64", "linux-arm64"),
+                           ("darwin-amd64", "darwin-x64"), ("darwin-arm64", "darwin-arm64")):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as t:
+                for tool, out in (("node", "26.15.1"), ("npm", "11.21.3")):
+                    body = f"#!/bin/sh\necho {out}\n".encode()
+                    info = tarfile.TarInfo(f"node-v26.15.1-{name}/bin/{tool}")
+                    info.size, info.mode = len(body), 0o755
+                    t.addfile(info, io.BytesIO(body))
+            tar = self.base / "v26.15.1" / f"node-v26.15.1-{name}.tar.gz"
+            tar.parent.mkdir(parents=True, exist_ok=True)
+            tar.write_bytes(buf.getvalue())
+            shas[plat] = hashlib.sha256(buf.getvalue()).hexdigest()
+        self.lock = self.dir / "toolchain.lock"
+        self.write_lock(shas)
+
+    def write_lock(self, shas):
+        self.lock.write_text("min-node 20.0.0\nnode 26.15.1\n" + "".join(f"node-sha256 {p} {s}\n" for p, s in shas.items()))
+
+    def ensure(self, stubs, uname=None):
+        bin_ = tool_dir(self.dir / "bin", {"curl": f"exec {shutil.which('curl') or 'false'} \"$@\"", **stubs,
+                                           **({"uname": uname} if uname else {})})
+        env = {"PATH": str(bin_), "HOME": str(self.dir), "LOOP_TOOLS": str(self.tools), "LOOP_TOOLCHAIN_LOCK": str(self.lock),
+               "LOOP_NODE_URL_BASE": f"file://{self.base}"}
+        script = f'ROOT={ROOT}; . {ROOT}/scripts/goose_toolchain.sh; goose_node_ensure; rc=$?; echo "node=$(command -v node)"; exit $rc'
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_a_host_node_20_with_npm_is_used_and_nothing_is_downloaded(self):
+        r = self.ensure(self.NODE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertIn(f"node={self.dir}/bin/node", r.stdout)
+        self.assertFalse((self.tools / "toolchain").exists())
+
+    def test_no_node_an_old_one_or_no_npm_installs_the_pinned_one_under_the_tools_dir(self):
+        for stubs in ({}, {"node": "echo 18.19.1", "npm": "echo 9.2.0"}, {"node": "echo 20.11.0", "npm": "exit 1"}):
+            shutil.rmtree(self.tools, ignore_errors=True)
+            shutil.rmtree(self.dir / "bin", ignore_errors=True)
+            r = self.ensure(stubs)
+            self.assertEqual(r.returncode, 0, (stubs, r.stderr))
+            self.assertIn(f"node={self.tools}/toolchain/node/bin/node", r.stdout)
+            self.assertIn(f"Installed Node.js 26.15.1 in {self.tools}/toolchain/node", r.stderr)
+        r = self.ensure({})  # already there: used, nothing said
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_a_download_whose_sha256_differs_is_not_unpacked(self):
+        self.write_lock({p: "0" * 64 for p in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")})
+        r = self.ensure({})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("this repository pins; not using it", r.stderr)
+        self.assertFalse((self.tools / "toolchain" / "node").exists())
+
+    def test_an_unpinned_machine_downloads_nothing(self):
+        r = self.ensure({}, uname='case "$1" in -m) echo riscv64 ;; *) echo Linux ;; esac')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no Node.js 26.15.1 download is pinned for this machine", r.stderr)
+
+
 class BuildLinesTest(unittest.TestCase):
     """What goose_tools.sh prints while it builds the five tools (loop#547): one plain line each, the setups' own output in a
     log under $LOOP_TOOLS/install-logs, and on a failure the end of that log and where it is. Stub setups, no network."""
@@ -279,6 +348,10 @@ class NodeDocsTest(unittest.TestCase):
         self.assertIn("**Node.js 20 or later, with npm,**", readme)
         self.assertIn("nodejs.org/en/download", readme)
         self.assertIn("brew install node", readme)
+        lock = dict(line.split()[:2] for line in (ROOT / "steps/toolchain.lock").read_text().splitlines()
+                    if line.startswith(("node ", "min-node ")))
+        self.assertIn(f"Node.js {lock['node']} from nodejs.org", readme)
+        self.assertEqual(lock["min-node"].split(".")[0], "20")
         self.assertIn("Node.js 20 or later with npm", (ROOT / "steps/12-join.setup.sh").read_text())
 
 

@@ -100,7 +100,11 @@ if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
   echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag with $viewer_repo $viewer_sha already in $bin" >&2
   exit 0
 fi
-node_problem || exit 1
+# The demo installs the pinned Node.js itself, under $LOOP_TOOLS, when this machine has none new enough (loop#741); only when
+# that fails does node_problem say how to install one by hand.
+# shellcheck source=scripts/goose_toolchain.sh
+. "$root/scripts/goose_toolchain.sh"
+goose_node_ensure || node_problem || exit 1
 [ "$preflight" = no ] || exit 0
 command -v go >/dev/null || { echo "12-join.setup: go is not installed" >&2; exit 1; }
 rm -f "$stamp" "$bin/capsulectl.built-from"  # a build that stops partway leaves no stamp that vouches for it

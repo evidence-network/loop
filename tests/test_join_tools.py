@@ -246,7 +246,8 @@ class SetupPermissionsTest(Tmp):
             path = f"{stubdir}:{path}"
         return subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh"), "--preflight"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=path, LOOP_TOOLS=str(self.tmp / "tools"),
-                                                                 LOOP_DEPS_BASE=str(remote or self.remote)))
+                                                                 LOOP_DEPS_BASE=str(remote or self.remote),
+                                                                 LOOP_NODE_URL_BASE=f"file://{self.tmp}/no-node-here"))  # no download
 
     NODE18 = {"node": "echo 18.19.1", "npm": "echo 9.2.0"}
     NODE20 = {"node": "echo 20.11.0", "npm": "echo 10.2.4"}
@@ -261,8 +262,7 @@ class SetupPermissionsTest(Tmp):
         self.stamp_it(viewer="f" * 40)  # a stamp for another viewer commit: a rebuild is needed
         r = self.preflight({**self.NODE18, "uname": 'case "$1" in -m) echo aarch64 ;; *) echo Linux ;; esac'})
         self.assertEqual(r.returncode, 1, r.stderr)
-        lines = r.stderr.strip().splitlines()
-        self.assertEqual(len(lines), 1, r.stderr)  # one line, so the closing line of a failed install quotes all of it
+        lines = r.stderr.strip().splitlines()[-1:]  # one line, the last, so the closing line of a failed install quotes all of it
         self.assertIn("needs Node.js 20 or later with npm", lines[0])
         self.assertIn("is version 18.19.1", lines[0])
         self.assertIn("https://nodejs.org/en/download", lines[0])

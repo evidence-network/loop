@@ -9,10 +9,9 @@
 # `--check` installs nothing: exit 0 when every one of those tools is there and, when LOOP_DEPS names this run's dependency
 # snapshot, was installed at that snapshot (the steps refuse tools built at older commits, and a dependency's main moves daily);
 # exit 1 when one is missing or older. A finished install records its snapshot in $LOOP_TOOLS/goose-tools.snapshot.
-# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock, node 20 or later with npm (only when step 12's
-# build is not already in place) and network; it checks them first and
-# names the one install command for this system. Go (1.27.5 or later) and Rust (1.88 or later, cargo and rustc) it installs itself
-# when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
+# Needs git, curl, a C compiler, openssl 3, python3 (3.10 or later, with its venv module), flock and network; it checks them first and
+# names the one install command for this system. Go (1.27.5 or later), Rust (1.88 or later, cargo and rustc) and, when step 12's
+# build is not already in place, Node.js (20 or later, with npm; steps/12-join.setup.sh) it installs itself when the host has none that new (scripts/goose_toolchain.sh, steps/toolchain.lock), under $LOOP_TOOLS/toolchain only. The setups read one dependency snapshot (LOOP_DEPS); one that
 # loop.sh already made is used as it is, else this resolves it once (scripts/resolve_deps.py) into a temporary file.
 # LOOP_INSTALL_CAUSE_LOG, when set, holds the failing setup's output when this exits 1 from a setup.
 # Exit 0: all five installed. Exit 1: one failed; the last line names it and its log.
@@ -88,8 +87,9 @@ if [ -z "${LOOP_DEPS:-}" ]; then
   export LOOP_DEPS="$work/deps.json"
 fi
 
-# Node and npm are checked here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
-# --preflight decides, with its own cache test); a failed check prints the plain-words steps and stops the install (loop#571).
+# Node and npm are seen to here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
+# --preflight decides, with its own cache test, and installs the pinned Node.js when the host has none new enough; when it cannot,
+# it prints the plain-words steps and stops the install, loop#571, loop#741).
 bash "$ROOT/steps/12-join.setup.sh" --preflight < /dev/null || exit 1
 
 # A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
