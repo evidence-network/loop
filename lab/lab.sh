@@ -2135,10 +2135,13 @@ cmd_prune_caches() {
   [ $# = 0 ] || die "usage: lab.sh [--dry-run] prune-caches"
   local tools=${LOOP_TOOLS:-} stage=${LAB_STAGE_DIR:-} lock dir free
   [ -n "$tools" ] || { echo "prune-caches: LOOP_TOOLS is not set: nothing is pruned"; return 0; }
+  case $tools in /*) ;; *) tools=$PWD/$tools ;; esac
   command -v flock > /dev/null || { echo "prune-caches: flock is not installed: nothing is pruned" >&2; return 1; }
+  # A symlinked cache directory is someone else's data: nothing behind it is pruned.
   for lock in "$tools"/deps/*.lock; do
+    [ -L "$tools/deps" ] && { echo "prune-caches: $tools/deps is a symlink: nothing there is removed"; break; }
     dir=${lock%.lock}
-    [ -f "$lock" ] && [ -d "$dir" ] || continue
+    [ -f "$lock" ] && [ -d "$dir" ] && [ ! -L "$dir" ] || continue
     (
       flock -n 7 || exit 0
       [ -n "$(find "$lock" -mmin +4320)" ] || exit 0
@@ -2147,6 +2150,9 @@ cmd_prune_caches() {
     ) 7< "$lock"
   done
   [ -d "$tools/go" ] && [ -d "$stage" ] || return 0
+  if [ -L "$tools/go" ] || [ -L "$tools/go/mod" ] || [ -L "$tools/go/build" ]; then
+    echo "prune-caches: a Go cache directory under $tools/go is a symlink: the Go caches stay"; return 0
+  fi
   free=$(df -Pk "$stage" | awk 'NR == 2 { print $4 }')
   [[ $free =~ ^[0-9]+$ ]] || { echo "prune-caches: cannot read the free space of $stage: the Go caches stay" >&2; return 1; }
   [ "$free" -lt $((40 * 1024 * 1024)) ] || return 0

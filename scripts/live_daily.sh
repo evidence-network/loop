@@ -129,6 +129,7 @@ ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
 export LOOP_TOOLS=${LIVE_TOOLS:-$HOME/.cache/evidence-network-loop-live}
+case $LOOP_TOOLS in /*) ;; *) LOOP_TOOLS=$PWD/$LOOP_TOOLS ;; esac  # go takes only absolute cache paths
 # The run's Go caches are its own, so `lab.sh prune-caches` can clean them without touching anyone else's.
 export GOMODCACHE=$LOOP_TOOLS/go/mod GOCACHE=$LOOP_TOOLS/go/build
 OUT_DIR=${LIVE_OUT_DIR:-$LAB_DIR/out/live}
@@ -285,11 +286,12 @@ roll_lab() {
   [ -n "${LAB_STAGE_DIR:-}" ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json), and LAB_STAGE_DIR is not set, so the lab cannot be rolled"
   [ -n "${LOOP_LIVE_ENV:-}" ] || refuse 5 "lab.sh check failed: pin drift against versions.lock, and LOOP_LIVE_ENV is not set, so the roll has no env file to repoint"
   log "lab.sh check found drift: staging the resolved build and rolling the lab onto it"
+  # Before the time left is counted: what pruning takes is not left for the stage, the roll or its rollback.
+  bounded_for 900 30 "$LAB_SH" prune-caches > "$LAB_DIR/logs/live-prune-caches.log" 2>&1 \
+    || log "lab.sh prune-caches failed (see $LAB_DIR/logs/live-prune-caches.log): the stage goes on"
   left=$((HARD_S - ($(date +%s) - START_S)))
   [ "$left" -ge $((STAGE_TIMEOUT + PUT_TIMEOUT + ROLL_TIMEOUT + ROLL_GRACE)) ] \
     || refuse 5 "lab roll not started: ${left}s are left of the run's limit, a stage, put-staged and roll need ${STAGE_TIMEOUT}s+${PUT_TIMEOUT}s+${ROLL_TIMEOUT}s plus ${ROLL_GRACE}s for a rollback; the lab is on its previous build"
-  bounded_for 900 30 "$LAB_SH" prune-caches > "$LAB_DIR/logs/live-prune-caches.log" 2>&1 \
-    || log "lab.sh prune-caches failed (see $LAB_DIR/logs/live-prune-caches.log): the stage goes on"
   bounded_for "$STAGE_TIMEOUT" 30 "$LAB_SH" stage > "$out" 2> "$LAB_DIR/logs/live-stage.log"
   rc=$?
   # A stage that failed (its disk floor among the reasons) touched nothing and paid nothing: the day's one start (the mark

@@ -58,7 +58,7 @@ case "$cmd" in
       IFS=, read -r -a seq <<< "$STUB_CHECK_SEQ"; i=$n; [ "$i" -lt "${#seq[@]}" ] || i=$((${#seq[@]} - 1)); exit "${seq[$i]}"
     fi
     exit "${STUB_CHECK_RC:-0}" ;;
-  prune-caches) echo "prune-env=$GOMODCACHE $GOCACHE" >> "$STUB_LOG"; exit "${STUB_PRUNE_RC:-0}" ;;
+  prune-caches) echo "prune-env=$GOMODCACHE $GOCACHE" >> "$STUB_LOG"; sleep "${STUB_PRUNE_SLEEP:-0}"; exit "${STUB_PRUNE_RC:-0}" ;;
   stage) echo "stage-args=$*" >> "$STUB_LOG"; printf 'export LOOP_DEPS=%s\nexport MESH_LLM_BIN=%s/ml-1-cap2/mesh-llm\n' "${LOOP_DEPS:-}" "${LAB_STAGE_DIR:-}"; exit "${STUB_STAGE_RC:-0}" ;;
   put-staged) echo "put-staged-args=$*" >> "$STUB_LOG"; exit "${STUB_PUTSTAGED_RC:-0}" ;;
   roll) echo "roll-args=$* asg_live_env=${ASG_LIVE_ENV:-}" >> "$STUB_LOG"; exit "${STUB_ROLL_RC:-0}" ;;
@@ -522,6 +522,19 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("prune-caches failed", r.stderr)
         self.assertIn("stage", self.cmds())
+
+    def test_the_time_pruning_takes_is_not_left_for_the_roll(self):
+        limits = dict(LIVE_STAGE_TIMEOUT="100", LIVE_PUT_TIMEOUT="100", LIVE_ROLL_TIMEOUT="100", LIVE_ROLL_GRACE="100", LIVE_HARD_LIMIT="430")
+        r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0", STUB_PRUNE_SLEEP="31", **limits))
+        self.assertEqual(r.returncode, 5, r.stderr)
+        self.assertIn("lab roll not started", r.stderr)
+        self.assertNotIn("stage", self.cmds())
+
+    def test_a_relative_tools_directory_gives_go_absolute_cache_paths(self):
+        r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0", LIVE_TOOLS="../tools-rel"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = next(c for c in self.calls() if c.startswith("prune-env="))
+        self.assertTrue(all(part.startswith("/") for part in line.removeprefix("prune-env=").split()), line)
 
     def test_a_failed_stage_put_or_roll_stops_the_run_naming_the_step(self):
         for env, why in (({"STUB_STAGE_RC": "1"}, "lab.sh stage exited 1"), ({"STUB_PUTSTAGED_RC": "1"}, "lab.sh put-staged exited 1"),

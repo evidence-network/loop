@@ -106,6 +106,20 @@ class PruneCaches(unittest.TestCase):
         self.assertTrue(old.exists())
         self.assertEqual(self.go_calls(), [])
 
+    def test_nothing_behind_a_symlinked_cache_directory_is_touched(self):
+        elsewhere = self.tmp / "elsewhere"
+        (elsewhere / "deps" / "foo").mkdir(parents=True)
+        (elsewhere / "deps" / "foo.lock").write_text("")
+        os.utime(elsewhere / "deps" / "foo.lock", (0, 0))
+        (elsewhere / "go").mkdir()
+        for name in ("deps", "go"):
+            shutil.rmtree(self.tools / name)
+            (self.tools / name).symlink_to(elsewhere / name)
+        out = self.run_prune(DF_FREE_KB=str(GIB))
+        self.assertTrue((elsewhere / "deps" / "foo").is_dir())
+        self.assertEqual(self.go_calls(), [])
+        self.assertIn("symlink", out)
+
     def test_fetch_dep_reusing_a_checkout_makes_its_lock_new(self):
         repo = self.tmp / "up" / "o" / "r"
         repo.mkdir(parents=True)
