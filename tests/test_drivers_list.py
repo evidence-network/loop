@@ -5,7 +5,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
@@ -38,7 +37,9 @@ def from_drivers():
     for manifest in (ROOT / "steps").glob("*.d/Cargo.toml"):
         step = manifest.parent.name[: -len(".d")]
         setup = (ROOT / f"steps/{step}.setup.sh").read_text()
-        direct = tomllib.loads(manifest.read_text())["dependencies"]
+        # No tomllib: README's oldest Python is 3.10.
+        section = manifest.read_text().split("\n[dependencies]\n")[1].split("\n[")[0]
+        direct = re.findall(r"(?m)^([A-Za-z0-9_-]+) *=", section)
         for spec in re.search(r'RUST_CRATES="([^"]*)"', setup).group(1).split():
             row, crate, _ = spec.split(":")
             if crate in direct:
