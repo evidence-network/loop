@@ -283,6 +283,9 @@ roll_lab() {
   [ -n "${LAB_STAGE_DIR:-}" ] || refuse 5 "lab.sh check failed: pin drift against versions.lock (see $LAB_DIR/build.json), and LAB_STAGE_DIR is not set, so the lab cannot be rolled"
   [ -n "${LOOP_LIVE_ENV:-}" ] || refuse 5 "lab.sh check failed: pin drift against versions.lock, and LOOP_LIVE_ENV is not set, so the roll has no env file to repoint"
   log "lab.sh check found drift: staging the resolved build and rolling the lab onto it"
+  # Before the time left is counted: what pruning takes is not left for the stage, the roll or its rollback.
+  bounded_for 900 30 "$LAB_SH" prune-caches > "$LAB_DIR/logs/live-prune-caches.log" 2>&1 \
+    || log "lab.sh prune-caches failed (see $LAB_DIR/logs/live-prune-caches.log): the stage goes on"
   left=$((HARD_S - ($(date +%s) - START_S)))
   [ "$left" -ge $((STAGE_TIMEOUT + PUT_TIMEOUT + ROLL_TIMEOUT + ROLL_GRACE)) ] \
     || refuse 5 "lab roll not started: ${left}s are left of the run's limit, a stage, put-staged and roll need ${STAGE_TIMEOUT}s+${PUT_TIMEOUT}s+${ROLL_TIMEOUT}s plus ${ROLL_GRACE}s for a rollback; the lab is on its previous build"
@@ -350,6 +353,10 @@ else
   log "dependencies resolved into $LOOP_DEPS"
 fi
 export LOOP_DEPS
+# The run's Go caches are its own, under its tools, so `lab.sh prune-caches` can clean them without touching anyone else's. Given to go
+# by their physical path, which the pruner resolves the same way: go takes only absolute paths and joins them as text.
+tools_dir=$(mkdir -p "$LOOP_TOOLS" && CDPATH= cd -P -- "$LOOP_TOOLS" > /dev/null && pwd -P) || refuse 2 "cannot resolve the tools directory $LOOP_TOOLS"
+export GOMODCACHE=$tools_dir/go/mod GOCACHE=$tools_dir/go/build
 bounded "$LAB_SH" tools > "$LAB_DIR/logs/live-tools.log" 2>&1
 rc=$?
 [ "$rc" = 0 ] || refuse 5 "lab.sh tools exited $rc: a step's pinned tool did not install in $LOOP_TOOLS (see $LAB_DIR/logs/live-tools.log)"

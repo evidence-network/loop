@@ -141,6 +141,11 @@ build, anything the live env file, a node's launcher or `config.toml` or a runni
 with its size (`--dry-run` only says what it would remove), keeps everything when an input cannot be read, and never changes the roll's exit. It prunes this
 host's stage dir only.
 
+Before a stage, the daily run runs `lab/lab.sh prune-caches`, which prunes its own caches under `LOOP_TOOLS` and nothing else. It removes a `deps/` checkout whose lock no
+step has rewritten for 3 days, while holding that lock. When the filesystem of `LAB_STAGE_DIR` has less than 40 GiB free and `LOOP_TOOLS` is on it, it cleans the Go module
+and build caches under `LOOP_TOOLS/go`, where the daily run keeps them. `--dry-run` only says what it would do; a failure is logged and the run goes on. Caches a host filled
+before this under `~/go` and `~/.cache/go-build` stay until a person clears them.
+
 Tell `lab.sh` where they are:
 
 ```sh
