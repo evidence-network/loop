@@ -528,6 +528,7 @@ class LiveDailyTest(unittest.TestCase):
         r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0", STUB_PRUNE_SLEEP="31", **limits))
         self.assertEqual(r.returncode, 5, r.stderr)
         self.assertIn("lab roll not started", r.stderr)
+        self.assertIn("prune-caches", self.cmds())  # it ran, and the time was counted after it
         self.assertNotIn("stage", self.cmds())
 
     def test_a_relative_tools_directory_gives_go_absolute_cache_paths(self):

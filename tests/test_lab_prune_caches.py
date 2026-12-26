@@ -37,6 +37,7 @@ class PruneCaches(unittest.TestCase):
         # Nothing inherited may point at a real cache.
         drop = ("LAB_", "LOOP_", "GOPATH", "GOMODCACHE", "GOCACHE", "GOENV", "GOTOOLCHAIN", "GIT_")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
+        self.tools_real = self.tools.resolve()
         self.env.update(HOME=str(self.tmp / "home"), PATH=f"{bin_}:{os.environ['PATH']}", GO_LOG=str(self.log),
                         LOOP_TOOLS=str(self.tools), LAB_STAGE_DIR=str(self.stage), LAB_DIR=str(self.tmp / "lab"), DF_FREE_KB=str(50 * GIB))
 
@@ -66,7 +67,7 @@ class PruneCaches(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
         self.assertEqual(old_lock.stat().st_mtime, before)  # opened for reading only
-        self.assertIn(f"removed {old}", out)
+        self.assertIn(f"removed {old.resolve().parent / old.name}", out)
 
     def test_a_locked_checkout_stays(self):
         held, lock = self.entry("held", 9)
@@ -82,7 +83,7 @@ class PruneCaches(unittest.TestCase):
         old, _ = self.entry("old", 4)
         out = self.run_prune("--dry-run", DF_FREE_KB=str(GIB))
         self.assertTrue(old.exists())
-        self.assertIn(f"would remove {old}", out)
+        self.assertIn(f"would remove {self.tools_real / 'deps' / old.name}", out)
         self.assertIn("would clean the Go caches", out)
         self.assertEqual(self.go_calls(), [])
 
@@ -90,11 +91,11 @@ class PruneCaches(unittest.TestCase):
         self.run_prune(DF_FREE_KB=str(40 * GIB))
         self.assertEqual(self.go_calls(), [])
         self.run_prune(DF_FREE_KB=str(40 * GIB - 1))
-        self.assertEqual(self.go_calls(), [f"clean -modcache -cache GOMODCACHE={self.tools}/go/mod "
-                                           f"GOCACHE={self.tools}/go/build GOTOOLCHAIN=local pwd=/"])
+        self.assertEqual(self.go_calls(), [f"clean -modcache -cache GOMODCACHE={self.tools_real}/go/mod "
+                                           f"GOCACHE={self.tools_real}/go/build GOTOOLCHAIN=local pwd=/"])
 
     def test_go_caches_on_another_filesystem_than_the_stage_stay(self):
-        out = self.run_prune(DF_FREE_KB=str(GIB), DF_OTHER=str(self.tools))
+        out = self.run_prune(DF_FREE_KB=str(GIB), DF_OTHER=str(self.tools_real))
         self.assertIn("another filesystem", out)
         self.assertEqual(self.go_calls(), [])
 
@@ -119,6 +120,13 @@ class PruneCaches(unittest.TestCase):
         self.assertTrue((elsewhere / "deps" / "foo").is_dir())
         self.assertEqual(self.go_calls(), [])
         self.assertIn("symlink", out)
+
+    def test_a_tools_path_through_a_symlink_and_dotdot_is_resolved_first(self):
+        (self.tmp / "deep" / "er").mkdir(parents=True)
+        (self.tmp / "link").symlink_to(self.tmp / "deep" / "er")
+        (self.tmp / "deep" / "tools" / "go").mkdir(parents=True)  # what `link/../tools` is on disk
+        self.run_prune(DF_FREE_KB=str(GIB), LOOP_TOOLS=f"{self.tmp}/link/../tools")
+        self.assertIn(f"GOCACHE={self.tmp.resolve()}/deep/tools/go/build ", self.go_calls()[0])
 
     def test_fetch_dep_reusing_a_checkout_makes_its_lock_new(self):
         repo = self.tmp / "up" / "o" / "r"

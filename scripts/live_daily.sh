@@ -129,7 +129,8 @@ ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
 export LOOP_TOOLS=${LIVE_TOOLS:-$HOME/.cache/evidence-network-loop-live}
-case $LOOP_TOOLS in /*) ;; *) LOOP_TOOLS=$PWD/$LOOP_TOOLS ;; esac  # go takes only absolute cache paths
+# go takes only absolute cache paths, and joins them as text: a relative override is resolved physically.
+case $LOOP_TOOLS in /*) ;; *) mkdir -p "$LOOP_TOOLS" && LOOP_TOOLS=$(cd -P "$LOOP_TOOLS" && pwd -P) || refuse 2 "cannot resolve LIVE_TOOLS $LIVE_TOOLS" ;; esac
 # The run's Go caches are its own, so `lab.sh prune-caches` can clean them without touching anyone else's.
 export GOMODCACHE=$LOOP_TOOLS/go/mod GOCACHE=$LOOP_TOOLS/go/build
 OUT_DIR=${LIVE_OUT_DIR:-$LAB_DIR/out/live}
