@@ -512,7 +512,7 @@ class LiveDailyTest(unittest.TestCase):
         self.assertIn(f"roll-args=roll {staged} {self.tmp / 'labenv.sh'} asg_live_env={self.clone}/scripts/live_env_repoint.py", calls)
         self.assertIn("lab rolled onto", r.stderr)
         # The Go caches the pruner cleans are the run's own, under its tools.
-        self.assertIn(f"prune-env={self.lab / 'tools' / 'go' / 'mod'} {self.lab / 'tools' / 'go' / 'build'}", calls)
+        self.assertIn(f"prune-env={(self.lab / 'tools').resolve() / 'go' / 'mod'} {(self.lab / 'tools').resolve() / 'go' / 'build'}", calls)
         # The run is judged at the snapshot stage built from, and the pack still records it.
         self.assertTrue((self.packed(f"{self.day()}-live-1") / "deps.json").exists())
         self.assert_untouched()

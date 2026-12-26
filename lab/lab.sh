@@ -2136,7 +2136,7 @@ cmd_prune_caches() {
   local tools=${LOOP_TOOLS:-} stage=${LAB_STAGE_DIR:-} lock dir free
   [ -n "$tools" ] || { echo "prune-caches: LOOP_TOOLS is not set: nothing is pruned"; return 0; }
   # The physical path: go joins its cache paths as text, so a symlink before a `..` would send it elsewhere than what is checked here.
-  tools=$(cd -P "$tools" 2> /dev/null && pwd -P) || { echo "prune-caches: there is no ${LOOP_TOOLS}: nothing is pruned"; return 0; }
+  tools=$(CDPATH= cd -P -- "$tools" 2> /dev/null > /dev/null && pwd -P) || { echo "prune-caches: there is no ${LOOP_TOOLS}: nothing is pruned"; return 0; }
   command -v flock > /dev/null || { echo "prune-caches: flock is not installed: nothing is pruned" >&2; return 1; }
   # A symlinked cache directory is someone else's data: nothing behind it is pruned.
   for lock in "$tools"/deps/*.lock; do

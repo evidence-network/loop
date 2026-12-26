@@ -129,10 +129,6 @@ ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
 export LOOP_TOOLS=${LIVE_TOOLS:-$HOME/.cache/evidence-network-loop-live}
-# go takes only absolute cache paths, and joins them as text: a relative override is resolved physically.
-case $LOOP_TOOLS in /*) ;; *) mkdir -p "$LOOP_TOOLS" && LOOP_TOOLS=$(cd -P "$LOOP_TOOLS" && pwd -P) || refuse 2 "cannot resolve LIVE_TOOLS $LIVE_TOOLS" ;; esac
-# The run's Go caches are its own, so `lab.sh prune-caches` can clean them without touching anyone else's.
-export GOMODCACHE=$LOOP_TOOLS/go/mod GOCACHE=$LOOP_TOOLS/go/build
 OUT_DIR=${LIVE_OUT_DIR:-$LAB_DIR/out/live}
 HELD_DIR=${LIVE_HELD_DIR:-$LAB_DIR/held}
 LOCK=$LAB_DIR/run/LIVE_RUN
@@ -357,6 +353,10 @@ else
   log "dependencies resolved into $LOOP_DEPS"
 fi
 export LOOP_DEPS
+# The run's Go caches are its own, under its tools, so `lab.sh prune-caches` can clean them without touching anyone else's. Given to go
+# by their physical path, which the pruner resolves the same way: go takes only absolute paths and joins them as text.
+tools_dir=$(mkdir -p "$LOOP_TOOLS" && CDPATH= cd -P -- "$LOOP_TOOLS" > /dev/null && pwd -P) || refuse 2 "cannot resolve the tools directory $LOOP_TOOLS"
+export GOMODCACHE=$tools_dir/go/mod GOCACHE=$tools_dir/go/build
 bounded "$LAB_SH" tools > "$LAB_DIR/logs/live-tools.log" 2>&1
 rc=$?
 [ "$rc" = 0 ] || refuse 5 "lab.sh tools exited $rc: a step's pinned tool did not install in $LOOP_TOOLS (see $LAB_DIR/logs/live-tools.log)"
