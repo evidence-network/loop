@@ -100,7 +100,8 @@ if [ -x "$bin/capsulectl" ] && [ -x "$bin/capsulectl-book" ] && \
   echo "12-join.setup: capsulectl and capsulectl-book from $book_repo $book_tag with $viewer_repo $viewer_sha already in $bin" >&2
   exit 0
 fi
-# The demo installs the pinned Node.js itself, under $LOOP_TOOLS, when this machine has none new enough (loop#741); only when
+# Every run of this setup (the demo, the live run, CI, check.sh) installs the pinned Node.js itself, under $LOOP_TOOLS, when the
+# machine has none new enough (loop#741); only when
 # that fails does node_problem say how to install one by hand.
 # shellcheck source=scripts/goose_toolchain.sh
 . "$root/scripts/goose_toolchain.sh"

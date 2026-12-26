@@ -124,8 +124,9 @@ _tc_ensure_rust() {
 }
 
 _tc_node_ok() {
-  local v; command -v node > /dev/null && v=$(node -p 'process.versions.node' 2> /dev/null) && [ -n "$v" ] \
-    && _tc_ver_ge "$v" "$(_tc_get min-node)" && command -v npm > /dev/null && [ -n "$(npm --version 2> /dev/null)" ]
+  local v n min
+  min=$(_tc_get min-node) && [ -n "$min" ] && command -v node > /dev/null && v=$(node -p 'process.versions.node' 2> /dev/null) && [ -n "$v" ] \
+    && _tc_ver_ge "$v" "$min" && command -v npm > /dev/null && n=$(npm --version 2> /dev/null) && [ -n "$n" ]
 }
 
 goose_node_ensure() {
@@ -137,7 +138,7 @@ goose_node_ensure() {
     echo "goose_tools: no Node.js $want download is pinned for this machine ($(uname -s) $(uname -m))" >&2; return 1; }
   name=node-v$want-${GO_PLATFORM/amd64/x64}  # nodejs.org names the x86-64 builds x64
   url="${LOOP_NODE_URL_BASE:-https://nodejs.org/dist}/v$want/$name.tar.gz"
-  echo "Installing Node.js $want with npm for this demo only (about 300 MB, under $tc/node; your own Node.js is not touched)..." >&2
+  echo "Installing Node.js $want with npm (about 300 MB, under $tc/node only; your own Node.js is not touched)..." >&2
   mkdir -p "$tc" && tmp=$(mktemp -d "$tc/node-download.XXXXXX") || return 1
   if _tc_fetch "$url" "$tmp/node.tar.gz" "$sha" && tar -xzf "$tmp/node.tar.gz" -C "$tmp"; then
     rm -rf "$tc/node" && mv "$tmp/$name" "$tc/node"

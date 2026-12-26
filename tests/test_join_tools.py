@@ -4,11 +4,14 @@ A capsulectl that refuses its plugin must be quoted by join.sh, not read as a mi
 --probe; and the setup leaves the tools and their directory not group-writable under a
 umask of 002 (capsulectl refuses a plugin others can write), the already-built path included.
 """
+import hashlib
+import io
 import os
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -226,7 +229,7 @@ class SetupPermissionsTest(Tmp):
         self.bin.symlink_to(real)
         self.assert_setup_waits_for(self.tmp / "tools" / "real-bin.setup.lock", self.tmp / "tools")
 
-    def preflight(self, stubs=None, restricted=False, remote=None):
+    def preflight(self, stubs=None, restricted=False, remote=None, node_base=None, lock=None):
         """steps/12-join.setup.sh --preflight with node and npm stubs on PATH, or on a PATH that holds no node at all (loop#571)."""
         stubdir = self.tmp / "stubs"
         stubdir.mkdir(exist_ok=True)
@@ -247,7 +250,8 @@ class SetupPermissionsTest(Tmp):
         return subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh"), "--preflight"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=path, LOOP_TOOLS=str(self.tmp / "tools"),
                                                                  LOOP_DEPS_BASE=str(remote or self.remote),
-                                                                 LOOP_NODE_URL_BASE=f"file://{self.tmp}/no-node-here"))  # no download
+                                                                 LOOP_NODE_URL_BASE=node_base or f"file://{self.tmp}/no-node-here",  # no download
+                                                                 **({"LOOP_TOOLCHAIN_LOCK": str(lock)} if lock else {})))
 
     NODE18 = {"node": "echo 18.19.1", "npm": "echo 9.2.0"}
     NODE20 = {"node": "echo 20.11.0", "npm": "echo 10.2.4"}
@@ -273,6 +277,26 @@ class SetupPermissionsTest(Tmp):
         self.assertIn("export PATH=", lines[0])
         self.assertIn("from that terminal", lines[0])
         self.assertNotIn("apt", lines[0])
+
+    def test_preflight_installs_the_pinned_node_when_the_host_has_none_new_enough(self):
+        self.stamp_it(viewer="f" * 40)
+        base, rows = self.tmp / "dl", ["min-node 20.0.0", "node 26.15.1"]
+        (base / "v26.15.1").mkdir(parents=True)
+        for plat, name in (("linux-amd64", "linux-x64"), ("linux-arm64", "linux-arm64"),
+                           ("darwin-amd64", "darwin-x64"), ("darwin-arm64", "darwin-arm64")):
+            tar = base / "v26.15.1" / f"node-v26.15.1-{name}.tar.gz"
+            with tarfile.open(tar, "w:gz") as t:
+                for tool, out in (("node", "26.15.1"), ("npm", "11.21.3")):
+                    body = f"#!/bin/sh\necho {out}\n".encode()
+                    info = tarfile.TarInfo(f"node-v26.15.1-{name}/bin/{tool}")
+                    info.size, info.mode = len(body), 0o755
+                    t.addfile(info, io.BytesIO(body))
+            rows.append(f"node-sha256 {plat} {hashlib.sha256(tar.read_bytes()).hexdigest()}")
+        lock = self.tmp / "toolchain.lock"
+        lock.write_text("\n".join(rows) + "\n")
+        r = self.preflight(self.NODE18, node_base=f"file://{base}", lock=lock)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"Installed Node.js 26.15.1 in {self.tmp}/tools/toolchain/node", r.stderr)
 
     def test_preflight_names_each_way_node_can_be_missing(self):
         self.stamp_it(viewer="f" * 40)

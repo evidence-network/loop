@@ -272,6 +272,22 @@ class NodeInstallTest(unittest.TestCase):
         self.assertIn("this repository pins; not using it", r.stderr)
         self.assertFalse((self.tools / "toolchain" / "node").exists())
 
+    def test_an_npm_that_fails_or_a_lock_with_no_minimum_does_not_accept_the_host_node(self):
+        r = self.ensure({"node": "echo 20.11.0", "npm": "echo 10.2.4; exit 1"})
+        self.assertIn("Installed Node.js 26.15.1", r.stderr)
+        shutil.rmtree(self.tools)
+        shutil.rmtree(self.dir / "bin")
+        self.lock.write_text(self.lock.read_text().replace("min-node 20.0.0\n", ""))
+        r = self.ensure({"node": "echo 18.19.1", "npm": "echo 9.2.0"})
+        self.assertEqual(r.returncode, 1)
+
+    def test_the_committed_lock_pins_node_for_every_platform_with_a_digest(self):
+        rows = [line.split() for line in (ROOT / "steps/toolchain.lock").read_text().splitlines() if line and line[0] != "#"]
+        pins = {r[0]: r[1] for r in rows if len(r) == 2}
+        self.assertEqual(sorted(r[1] for r in rows if r[0] == "node-sha256"), ["darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"])
+        self.assertTrue(all(len(r[2]) == 64 for r in rows if r[0] == "node-sha256"))
+        self.assertGreaterEqual(int(pins["node"].split(".")[0]), int(pins["min-node"].split(".")[0]))
+
     def test_an_unpinned_machine_downloads_nothing(self):
         r = self.ensure({}, uname='case "$1" in -m) echo riscv64 ;; *) echo Linux ;; esac')
         self.assertEqual(r.returncode, 1)
