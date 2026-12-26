@@ -12,7 +12,6 @@ import atexit
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tarfile
@@ -23,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
+from lab_ports import hold_ports  # noqa: E402
 from local_http import LocalHTTPServer  # noqa: E402
 LAB = ROOT / "lab" / "lab.sh"
 
@@ -1054,16 +1054,14 @@ class ToolsTest(LabRoot):
         sleeper = subprocess.Popen(["sleep", "30"])
         self.addCleanup(sleeper.kill)
         (self.lab / "run" / "witness.pid").write_text(f"{sleeper.pid}\n")
-        base = 20000 + os.getpid() % 20000
+        base, held = hold_ports(self)
         # A live pid that is not serving the witness port (a reused pid, a wedged process) is still a dead witness.
         r = self.run_lab("running", LAB_PORT_BASE=str(base))
         self.assertIn("the test witness is down", r.stderr)
         if not shutil.which("ss"):  # lab.sh reads listeners with ss (Linux, like the rest of `running`)
             return
-        with socket.socket() as srv:
-            srv.bind(("127.0.0.1", base + 30))
-            srv.listen(1)
-            self.assertNotIn("witness", self.run_lab("running", LAB_PORT_BASE=str(base)).stderr)
+        held[30].listen(1)
+        self.assertNotIn("witness", self.run_lab("running", LAB_PORT_BASE=str(base)).stderr)
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not installed: lab.sh start cannot be run")
@@ -1083,7 +1081,7 @@ class StartTest(LabRoot):
         mesh.write_text("#!/bin/sh\n" + PLUGIN_STUB + body + "\n")
         mesh.chmod(0o755)
         return self.run_lab("start", LAB_MODEL=str(self.tmp / "model.gguf"), LAB_TMUX_SESSION=self.session,
-                            LAB_PORT_BASE=str(20000 + os.getpid() % 20000), **env)
+                            LAB_PORT_BASE=str(hold_ports(self)[0]), **env)
 
     def test_a_node_that_exits_at_once_is_reported_within_10s(self):
         t = time.monotonic()

@@ -40,6 +40,7 @@ os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "lab"))
 import roll  # noqa: E402
+from lab_ports import hold_ports  # noqa: E402
 from test_lab_bringup import BUILD, LabRoot, make_capsules_archive, new_tree  # noqa: E402
 
 HAS_PROC = Path("/proc/self/exe").exists()
@@ -256,7 +257,7 @@ class RollTest(LabRoot):
 
     def setUp(self):
         super().setUp()
-        self.port = 21000 + abs(hash((os.getpid(), self.id()))) % 8000
+        self.port = hold_ports(self)[0]
         self.session = f"loop-lab-test-{os.getpid()}-{abs(hash(self.id())) % 100000}"
         self.addCleanup(subprocess.run, ["tmux", "kill-session", "-t", f"={self.session}"], capture_output=True)
         # The old build: bash copies standing in for mesh-llm and the capsules plugin; the new build's source trees sit beside it.

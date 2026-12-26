@@ -35,6 +35,7 @@ os.environ.pop("TMUX", None)
 os.environ.pop("TMUX_PANE", None)
 os.environ["TMUX_TMPDIR"] = os.environ["LOOP_TEST_TMUX_TMPDIR"]
 sys.path.insert(0, str(ROOT / "tests"))
+from lab_ports import hold_ports  # noqa: E402
 from test_lab_bringup import PLUGIN_STUB, make_capsules_archive  # noqa: E402
 WRAPPER = ROOT / "lab" / "remote" / "loop-lab-remote"
 TRUE = shutil.which("true")
@@ -48,6 +49,7 @@ def clean_env(extra):
 
 class RemoteBase(unittest.TestCase):
     def setUp(self):
+        self.port_base = hold_ports(self)[0]
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.lab = self.tmp / "lab"          # the driver's LAB_DIR
@@ -75,7 +77,7 @@ exec env -i PATH="$PATH" HOME="$HOME" SSH_ORIGINAL_COMMAND="$cmd" LOOP_LAB_REMOT
 
     def lab_sh(self, *args, **env):
         # A tmux session of its own: `lab.sh stop` kills the session by name, and the lab's own is loop-lab.
-        e = clean_env({"PATH": f"{self.bin}:{os.environ['PATH']}", "LAB_DIR": str(self.lab), "LAB_PORT_BASE": "29800",
+        e = clean_env({"PATH": f"{self.bin}:{os.environ['PATH']}", "LAB_DIR": str(self.lab), "LAB_PORT_BASE": str(self.port_base),
                        "LAB_TMUX_SESSION": f"loop-lab-test-{os.getpid()}",
                        "LAB_REMOTE_NODES": "lab-2 lab-4", "LAB_REMOTE_SSH": "labprov", "LAB_TWINS": "1",
                        "LAB_MODEL_REF": "o/r/m.gguf", "MESH_LLM_BIN": TRUE, "CAPSULES_BIN": TRUE, **env})
@@ -100,8 +102,8 @@ class DryRunTest(RemoteBase):
         self.assertNotIn(str(self.lab / "run" / "lab-2.sh"), out)
         self.assertNotIn(str(self.lab / "run" / "lab-4.sh"), out)
         # The forwards: API and console of each remote node to here.
-        self.assertIn("-L 127.0.0.1:29802:127.0.0.1:29802", out)
-        self.assertIn("-L 127.0.0.1:29814:127.0.0.1:29814", out)
+        self.assertIn(f"-L 127.0.0.1:{self.port_base + 2}:127.0.0.1:{self.port_base + 2}", out)
+        self.assertIn(f"-L 127.0.0.1:{self.port_base + 14}:127.0.0.1:{self.port_base + 14}", out)
         self.assertNotIn("-R ", out)  # nothing on the second host needs the witness
         self.assertIn("guard: lab-2's home here is a mirror", out)
 
