@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RETRY = ROOT / ".github" / "scripts" / "git-retry.sh"
 SHIM = ROOT / ".github" / "scripts" / "git-shim"
 WORKFLOWS = ROOT / ".github" / "workflows"
-CHECKOUT_FILES = ("loop.yml", "nodes.yml", "leak-lint.yml", "live-alerts.yml")
+CHECKOUT_FILES = ("loop.yml", "drivers.yml", "nodes.yml", "leak-lint.yml", "live-alerts.yml")
 
 
 def sh(path, text):
