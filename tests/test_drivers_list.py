@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -30,6 +31,21 @@ def from_setups():
     return found
 
 
+def from_drivers():
+    """{repository: {driver}} for the crates each steps/<step>.d/Cargo.toml depends on that its setup takes from a main."""
+    lock = dict(l.split()[:2] for l in (ROOT / "versions.lock").read_text().splitlines() if l and not l.startswith("#"))
+    found = {}
+    for manifest in (ROOT / "steps").glob("*.d/Cargo.toml"):
+        step = manifest.parent.name[: -len(".d")]
+        setup = (ROOT / f"steps/{step}.setup.sh").read_text()
+        direct = tomllib.loads(manifest.read_text())["dependencies"]
+        for spec in re.search(r'RUST_CRATES="([^"]*)"', setup).group(1).split():
+            row, crate, _ = spec.split(":")
+            if crate in direct:
+                found.setdefault(lock[row], set()).add(f"steps/{step}.d")
+    return found
+
+
 def listed():
     out = {}
     for line in (ROOT / "steps/DRIVERS.md").read_text().splitlines():
@@ -43,9 +59,8 @@ class DriversListTest(unittest.TestCase):
     def test_the_list_names_every_setup_that_builds_from_a_sister_main(self):
         self.assertEqual({repo: row[0] for repo, row in listed().items()}, from_setups())
 
-    def test_the_drivers_it_names_exist_and_every_rust_driver_is_named(self):
-        named = set().union(*(row[1] for row in listed().values()))
-        self.assertEqual(named, {f"steps/{p.parent.name}" for p in (ROOT / "steps").glob("*.d/Cargo.toml")})
+    def test_each_row_names_the_rust_drivers_that_depend_on_it_directly(self):
+        self.assertEqual({repo: row[1] for repo, row in listed().items() if row[1]}, from_drivers())
 
 
 class BuildStepToolsTest(unittest.TestCase):
