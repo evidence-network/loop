@@ -23,6 +23,7 @@ on:
       - ".github/workflows/commitments.yml"
       - ".github/workflows/dco.yml"
       - ".github/workflows/direct-push.yml"
+      - ".github/workflows/drivers.yml"
       - ".github/workflows/ecosystem-gate.yml"
       - ".github/workflows/harvest-allowlist.yml"
       - ".github/workflows/harvest-app-check.yml"
@@ -96,12 +97,7 @@ jobs:
         run: |
           set -e
           export PATH="$PWD/.github/scripts/git-shim:$PATH"
-          for s in steps/*.setup.sh; do
-            [ -e "$s" ] || continue
-            echo "::group::$s"
-            bash "$s"
-            echo "::endgroup::"
-          done
+          bash scripts/build_step_tools.sh
       # The planted-failure tests of the steps that need real tools. With the tools installed
       # above they run; LOOP_REQUIRE_TOOLS=1 turns a missing tool into an error, never a skip.
       - name: Step tests with the pinned tools

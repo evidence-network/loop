@@ -1,0 +1,73 @@
+# Do the steps' tools still build against the sister repositories' main? A breaking merge there stops the daily live run
+# before it touches the lab (loop#743), so this builds every steps/*.setup.sh at the resolved commits some hours before
+# live-daily's 13:00Z, with the steps loop.yml uses, and opens (or comments on) one ci-red issue when one fails.
+# A merge that lands after this run is not seen by it: steps/DRIVERS.md lists what to check before merging one.
+name: drivers
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drivers:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      # actions/checkout has no retry input: a failed first attempt (a github.com timeout, loop#648) is retried once
+      # after a pause by the second, identical step; a second failure fails the job.
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          # main's history: steps 05 and 12 read nodes/revocations/ as main held it at a run's start, and step 08
+          # re-derives live 05 (and 03's carrier commit) from it.
+          fetch-depth: 0
+      - name: Pause before the checkout retry
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 15
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome == 'failure'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # capsulectl and capsulectl-book are built from source at their pin (steps/12-join.setup.sh), capsule-cli at its own (steps/capsule-cli.setup.sh).
+      # The oldest Go steps/toolchain.lock admits, exactly, and no toolchain fetched in its place (GOTOOLCHAIN=local below): a
+      # module the setups build that needs a newer one fails here, before a person's install does (loop#735).
+      - name: Read the oldest admitted Go
+        id: go
+        run: echo "min=$(awk '$1 == "min-go" { print $2 }' steps/toolchain.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.min }}
+          cache: false
+      # Every floating versions.lock row (the ASG repositories' main, the newest lab/asg-* build, the plugins' main) is resolved
+      # once, here; the setups, the step tests and loop.sh all read this snapshot (LOOP_DEPS) and never resolve again.
+      - name: Resolve the floating dependencies
+        run: |
+          set -e
+          .github/scripts/git-retry.sh python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
+      # A setup that fails fails the job: a step without its tools cannot be judged. The git shim retries each of their git
+      # network calls (ls-remote, fetch, clone, pull) on a github.com timeout (loop#648) and runs every other git command as is.
+      - name: Build each step's tools at the resolved commits
+        run: |
+          set -e
+          export PATH="$PWD/.github/scripts/git-shim:$PATH"
+          bash scripts/build_step_tools.sh
+      - name: Report a failed build on main
+        if: failure() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "drivers: a step's tools do not build against the sister repositories' main"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ASSIGNEE: ${{ vars.CI_FAILURE_ASSIGNEE }}
+        run: bash .github/scripts/report-failure.sh
