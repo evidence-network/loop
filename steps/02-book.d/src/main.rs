@@ -387,7 +387,7 @@ const LABELS: Labels<'static> = Labels {
 fn verified_witnesses(cp: &Checkpoint, statement: &[u8], directory: &Value) -> Vec<String> {
     let v = summary_value(
         &[],
-        &Coverage { checkpoint: cp, covered: 0, statement, witness_directory: Some(directory) },
+        &Coverage { checkpoint: cp, covered: 0, statement, witness_directory: Some(directory), checkpoint_keys: &[] },
         &|_| None,
         &LABELS,
     );
