@@ -129,6 +129,8 @@ ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
 export LOOP_TOOLS=${LIVE_TOOLS:-$HOME/.cache/evidence-network-loop-live}
+# The run's Go caches are its own, so `lab.sh prune-caches` can clean them without touching anyone else's.
+export GOMODCACHE=$LOOP_TOOLS/go/mod GOCACHE=$LOOP_TOOLS/go/build
 OUT_DIR=${LIVE_OUT_DIR:-$LAB_DIR/out/live}
 HELD_DIR=${LIVE_HELD_DIR:-$LAB_DIR/held}
 LOCK=$LAB_DIR/run/LIVE_RUN
@@ -286,6 +288,8 @@ roll_lab() {
   left=$((HARD_S - ($(date +%s) - START_S)))
   [ "$left" -ge $((STAGE_TIMEOUT + PUT_TIMEOUT + ROLL_TIMEOUT + ROLL_GRACE)) ] \
     || refuse 5 "lab roll not started: ${left}s are left of the run's limit, a stage, put-staged and roll need ${STAGE_TIMEOUT}s+${PUT_TIMEOUT}s+${ROLL_TIMEOUT}s plus ${ROLL_GRACE}s for a rollback; the lab is on its previous build"
+  bounded_for 900 30 "$LAB_SH" prune-caches > "$LAB_DIR/logs/live-prune-caches.log" 2>&1 \
+    || log "lab.sh prune-caches failed (see $LAB_DIR/logs/live-prune-caches.log): the stage goes on"
   bounded_for "$STAGE_TIMEOUT" 30 "$LAB_SH" stage > "$out" 2> "$LAB_DIR/logs/live-stage.log"
   rc=$?
   # A stage that failed (its disk floor among the reasons) touched nothing and paid nothing: the day's one start (the mark

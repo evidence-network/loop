@@ -3,7 +3,7 @@
 # what goes back into this repository. LAB-BRINGUP.md is the runbook: run the commands in its
 # order, from a clone of this repository on the lab host.
 #
-#   lab/lab.sh [--dry-run] stage|put-staged|roll|prune-stage|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
+#   lab/lab.sh [--dry-run] stage|put-staged|roll|prune-stage|prune-caches|check|running|put-src|tools|start|node-start|node-id|mirror|guard-moved|refresh-mirror|status|exchange|join|witness|relay|bind|entries|judge-key|commitments|loop|admit|deal|bundles|settle|twins|dispute|ask|pack|stop|all
 #
 #   stage     build the commits this run resolved for mesh-llm (the newest lab/asg-* branch) and the capsules plugin (main) from
 #             source and stage them, with their build stamps (BIN.commit) and source trees, under $LAB_STAGE_DIR; prints the
@@ -40,6 +40,7 @@
 #             older than the previous build (the staged dir the roll's KIT recorded in *.old.paths), never STAGED_DIR, the previous build, anything the
 #             env file, a node's launcher or config or a running process names, or a tree a kept build's stamps name; logs each path and its size.
 #             --dry-run logs what it would remove. Nothing is removed when an input cannot be read. A failure never fails the roll.
+#   prune-caches    remove the unused deps checkouts under LOOP_TOOLS and, when LAB_STAGE_DIR's filesystem is low, clean LOOP_TOOLS's Go caches; run by the daily run before a stage
 #   join      ./join.sh for each node, with its plugin key and a new controller key (a node whose
 #             $LAB_DIR/join/<node> already exists is skipped: join.sh fails on a node that has joined)
 #   witness   the lab's test witness: one Ed25519 key of its own under $LAB_DIR/witness (mode 600, never in
@@ -2124,6 +2125,41 @@ cmd_prune_stage() {
   echo "prune-stage: $verb $((freed / 1024)) MiB under $stage"
   return 0
 }
+# --- prune-caches ------------------------------------------------------------------------------
+# cmd_prune_caches: the live run's own caches under LOOP_TOOLS, pruned before a stage so its free-space floor holds without a person.
+# Nothing outside LOOP_TOOLS is touched. A deps checkout goes when its lock is older than 3 days (fetch_dep's `7>` rewrites the lock on
+# every use) and only while this holds the lock; the lock is opened for reading, since writing would make it new. The Go caches
+# (LOOP_TOOLS/go, which live_daily.sh points GOMODCACHE and GOCACHE at) are cleaned only when the filesystem of LAB_STAGE_DIR has less
+# than 40 GiB free and they are on that filesystem.
+cmd_prune_caches() {
+  [ $# = 0 ] || die "usage: lab.sh [--dry-run] prune-caches"
+  local tools=${LOOP_TOOLS:-} stage=${LAB_STAGE_DIR:-} lock dir free
+  [ -n "$tools" ] || { echo "prune-caches: LOOP_TOOLS is not set: nothing is pruned"; return 0; }
+  command -v flock > /dev/null || { echo "prune-caches: flock is not installed: nothing is pruned" >&2; return 1; }
+  for lock in "$tools"/deps/*.lock; do
+    dir=${lock%.lock}
+    [ -f "$lock" ] && [ -d "$dir" ] || continue
+    (
+      flock -n 7 || exit 0
+      [ -n "$(find "$lock" -mmin +4320)" ] || exit 0
+      if [ "$DRY" = 1 ]; then echo "prune-caches: would remove $dir"; exit 0; fi
+      if rm -rf "$dir"; then echo "prune-caches: removed $dir"; else echo "prune-caches: cannot remove $dir" >&2; fi
+    ) 7< "$lock"
+  done
+  [ -d "$tools/go" ] && [ -d "$stage" ] || return 0
+  free=$(df -Pk "$stage" | awk 'NR == 2 { print $4 }')
+  [[ $free =~ ^[0-9]+$ ]] || { echo "prune-caches: cannot read the free space of $stage: the Go caches stay" >&2; return 1; }
+  [ "$free" -lt $((40 * 1024 * 1024)) ] || return 0
+  [ "$(df -Pk "$tools/go" | awk 'NR == 2 { print $1, $NF }')" = "$(df -Pk "$stage" | awk 'NR == 2 { print $1, $NF }')" ] \
+    || { echo "prune-caches: $tools is on another filesystem than $stage: cleaning its Go caches would free nothing for stage"; return 0; }
+  command -v go > /dev/null || { echo "prune-caches: go is not on PATH: the Go caches stay" >&2; return 1; }
+  if [ "$DRY" = 1 ]; then echo "prune-caches: would clean the Go caches under $tools/go"; return 0; fi
+  # From /, with the local toolchain: no go.mod here may make `go clean` fetch another one.
+  (cd / && GOTOOLCHAIN=local GOMODCACHE="$tools/go/mod" GOCACHE="$tools/go/build" go clean -modcache -cache) \
+    || { echo "prune-caches: go clean failed" >&2; return 1; }
+  echo "prune-caches: cleaned the Go caches under $tools/go"
+}
+
 # --- the payment plugin in a roll (loop#565) ---
 # A staged dir that holds pay-lightning (stage, when versions.lock has the row) also moves each paying node's installed plugin: the
 # node runs its own copy under .mesh-llm/plugins/installed/, which `mesh-llm plugins install --archive` writes together with its
@@ -2732,6 +2768,7 @@ case "$cmd" in
   guard-moved) is_remote "${2:-}" || die "guard-moved: ${2:-} is not in LAB_REMOTE_NODES"; guard_moved "$2"; echo "guard-moved: $2 may start on $REMOTE_SSH" ;;
   stage | check | running | tools | start | status | exchange | join | witness | relay | bind | entries | commitments | loop | admit | deal | bundles | settle | twins | dispute | ask | pack | stop | all) "cmd_$cmd" ;;
   judge-key) cmd_judge_key ;;
+  prune-caches) cmd_prune_caches "${@:2}" ;;
   put-src) cmd_put_src ;;
   put-staged) cmd_put_staged "${2:-}" ;;
   *) sed -n '6p' "$0" | sed 's/^#   //' >&2; exit 2 ;;

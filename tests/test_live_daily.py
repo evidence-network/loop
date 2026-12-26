@@ -58,6 +58,7 @@ case "$cmd" in
       IFS=, read -r -a seq <<< "$STUB_CHECK_SEQ"; i=$n; [ "$i" -lt "${#seq[@]}" ] || i=$((${#seq[@]} - 1)); exit "${seq[$i]}"
     fi
     exit "${STUB_CHECK_RC:-0}" ;;
+  prune-caches) echo "prune-env=$GOMODCACHE $GOCACHE" >> "$STUB_LOG"; exit "${STUB_PRUNE_RC:-0}" ;;
   stage) echo "stage-args=$*" >> "$STUB_LOG"; printf 'export LOOP_DEPS=%s\nexport MESH_LLM_BIN=%s/ml-1-cap2/mesh-llm\n' "${LOOP_DEPS:-}" "${LAB_STAGE_DIR:-}"; exit "${STUB_STAGE_RC:-0}" ;;
   put-staged) echo "put-staged-args=$*" >> "$STUB_LOG"; exit "${STUB_PUTSTAGED_RC:-0}" ;;
   roll) echo "roll-args=$* asg_live_env=${ASG_LIVE_ENV:-}" >> "$STUB_LOG"; exit "${STUB_ROLL_RC:-0}" ;;
@@ -503,16 +504,24 @@ class LiveDailyTest(unittest.TestCase):
     def test_drift_stages_puts_rolls_and_checks_again_before_the_run(self):
         r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        order = [c for c in self.cmds() if c in ("tools", "check", "stage", "put-staged", "roll", "put-src", "running", "exchange")]
-        self.assertEqual(order, ["tools", "check", "stage", "put-staged", "roll", "check", "put-src", "running", "exchange"])
+        order = [c for c in self.cmds() if c in ("tools", "check", "prune-caches", "stage", "put-staged", "roll", "put-src", "running", "exchange")]
+        self.assertEqual(order, ["tools", "check", "prune-caches", "stage", "put-staged", "roll", "check", "put-src", "running", "exchange"])
         staged = str(self.tmp / "stage" / "ml-1-cap2")
         calls = "\n".join(self.calls())
         self.assertIn(f"put-staged-args=put-staged {staged}", calls)
         self.assertIn(f"roll-args=roll {staged} {self.tmp / 'labenv.sh'} asg_live_env={self.clone}/scripts/live_env_repoint.py", calls)
         self.assertIn("lab rolled onto", r.stderr)
+        # The Go caches the pruner cleans are the run's own, under its tools.
+        self.assertIn(f"prune-env={self.lab / 'tools' / 'go' / 'mod'} {self.lab / 'tools' / 'go' / 'build'}", calls)
         # The run is judged at the snapshot stage built from, and the pack still records it.
         self.assertTrue((self.packed(f"{self.day()}-live-1") / "deps.json").exists())
         self.assert_untouched()
+
+    def test_a_failed_prune_is_logged_and_the_roll_goes_on(self):
+        r = self.run_daily(**self.roll_env(STUB_CHECK_SEQ="1,0", STUB_PRUNE_RC="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("prune-caches failed", r.stderr)
+        self.assertIn("stage", self.cmds())
 
     def test_a_failed_stage_put_or_roll_stops_the_run_naming_the_step(self):
         for env, why in (({"STUB_STAGE_RC": "1"}, "lab.sh stage exited 1"), ({"STUB_PUTSTAGED_RC": "1"}, "lab.sh put-staged exited 1"),
