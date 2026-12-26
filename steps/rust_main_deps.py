@@ -14,8 +14,8 @@ the ASG crates re-resolve.
 A crate's own manifest decides what it builds with: evidencebook main asks for agent-action-capsule ^0.13 while that
 repository's main is 0.15 (and does not compile against it), so the patch is not used and Cargo takes the 0.13 release,
 the one evidencebook main itself builds with. A version that fits is not enough: a repository's main can still carry its
-last release's number and already build on a newer log crate. When a crate depends on such a checkout and on another copy
-of a crate the checkout builds on, the two would hand each other different types, so `prepare` takes that checkout out of
+last release's number and already build on a newer log crate. When a crate has such a checkout and another copy of a
+crate the checkout builds on among its normal dependencies, the two would hand each other different types, so `prepare` takes that checkout out of
 the patch and the crate keeps the release. `check` says which it was for every listed crate: it fails, naming the
 crate, when the driver's own dependency on a --require crate is not its checkout (another crate's requirement may keep a
 release of the same crate beside it); every copy is reported as `checkout` or `registry <version>` into --out (the build record the step's setup keeps beside the binary), so an older
@@ -88,10 +88,13 @@ def prepare(driver, work, crates):
     patched = dict(crates)
     while True:
         manifest.write_text(text + "".join(f'{n} = {{ path = "{p}" }}\n' for n, p in sorted(patched.items())))
-        split = {n: why for n, why in split_checkouts(metadata(work), patched).items() if n not in direct}
+        split = {n: users for n, users in split_checkouts(metadata(work), patched).items() if n not in direct}
         if not split:
             return
-        for name, why in sorted(split.items()):
+        # A checkout that is itself taken out may be the only one that disagrees with the crates below it: judge those again
+        # without it. The graph has no cycle, so one checkout always has a user that stays.
+        first = {n: why for n, users in split.items() if (why := next((w for u, w in users.items() if u not in split), None))}
+        for name, why in sorted(first.items()):
             print(f"rust_main_deps: {name} keeps its release: {why}", file=sys.stderr)
             del patched[name]
         # Resolve again from the driver's own lock, not from the one the dropped checkouts left.
@@ -113,9 +116,12 @@ def is_checkout(pkg, path):
 
 
 def split_checkouts(meta, crates):
-    """{crate: why} for each checkout of `crates` that some crate uses beside another copy of a crate the checkout builds on."""
+    """{crate: {user: why}} for each checkout of `crates` that a crate uses beside another copy of a crate the checkout builds on.
+
+    Normal dependencies only: a build or dev dependency shares no types with the code that is linked."""
     pkgs = {p["id"]: p for p in meta["packages"]}
-    uses = {n["id"]: {d["pkg"] for d in n["deps"] if pkgs[d["pkg"]]["name"] in crates} for n in meta["resolve"]["nodes"]}
+    uses = {n["id"]: {d["pkg"] for d in n["deps"] if pkgs[d["pkg"]]["name"] in crates and any(k["kind"] is None for k in d["dep_kinds"])}
+            for n in meta["resolve"]["nodes"]}
     split = {}
     for user, deps in uses.items():
         for co in deps:
@@ -125,13 +131,16 @@ def split_checkouts(meta, crates):
             for mine in deps:
                 for its in uses.get(co, ()):
                     if mine != its and pkgs[mine]["name"] == pkgs[its]["name"]:
-                        split[name] = (f"{pkgs[user]['name']} builds on {pkgs[mine]['name']} {pkgs[mine]['version']}, "
-                                       f"the checkout of {name} on {pkgs[its]['version']}")
+                        split.setdefault(name, {})[pkgs[user]["name"]] = (
+                            f"{pkgs[user]['name']} builds on {pkgs[mine]['name']} {pkgs[mine]['version']}, "
+                            f"the checkout of {name} on {pkgs[its]['version']}")
     return split
 
 
 def manifest_deps(driver):
-    return {m["key"] for line in (Path(driver) / "Cargo.toml").read_text().splitlines() if (m := LINE.match(line))}
+    """The crates `driver` names, by package name: a renamed dependency counts as the crate it renames."""
+    lines = (Path(driver) / "Cargo.toml").read_text().splitlines()
+    return {pk[1] if (pk := PACKAGE.search(m["val"])) else m["key"] for line in lines if (m := LINE.match(line))}
 
 
 def check(work, crates, require, out):
