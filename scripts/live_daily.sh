@@ -451,9 +451,14 @@ if [ "${LAB_TWINS:-}" = 1 ]; then
     [ "$twins_rc" = 0 ] || twins_why="lab.sh twins exited $twins_rc"
   fi
   [ -z "$twins_why" ] || log "no twin pair today: $twins_why"
+  # A host that stalled may have paid on a later UTC date than the ones marked, as after the exchange.
+  if [ -n "${LOOP_LIVE_MARKER:-}" ]; then
+    : >> "${LOOP_LIVE_MARKER%/*}/started-$(utc_day "$(date -u +%s)")" || log "cannot mark the date the twins ended on"
+  fi
   twins_day=$LAB_DIR/twin-day.json
-  printf '{"since": "%s", "reason": %s}\n' "$STARTED_AT" "${twins_why:+\"$twins_why\"}${twins_why:-null}" > "$twins_day" \
-    || refuse 2 "cannot write $twins_day"
+  reason=null
+  [ -z "$twins_why" ] || reason="\"$twins_why\""
+  printf '{"since": "%s", "reason": %s}\n' "$STARTED_AT" "$reason" > "$twins_day" || refuse 2 "cannot write $twins_day"
 fi
 
 # --- 5. the checkpoints ---------------------------------------------------------------------------------------------

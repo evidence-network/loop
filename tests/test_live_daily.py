@@ -489,7 +489,8 @@ class LiveDailyTest(unittest.TestCase):
     def test_one_day_without_a_pair_is_not_checked_and_the_second_is_red(self):
         r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
         self.assertEqual(r.returncode, 0, r.stderr)  # the gate's 09 PASS -> NOT_CHECKED is the missed pair
-        self.assertIn('"reason": "lab.sh twins exited 4"', self.log.read_text())
+        day = json.loads((self.lab / "twin-day.json").read_text())
+        self.assertEqual(day["reason"], "lab.sh twins exited 4")
         self.assertTrue((self.lab / "twins-missed").exists())
         r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
         self.assertEqual(r.returncode, 1, r.stderr)
