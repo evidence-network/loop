@@ -209,8 +209,12 @@ PLAIN = [
                 r"(?:; its stapled history_card/2 verifies with (capsule-cli \w+|capsulectl(?: of)? [\w./-]*\w))?"),
      lambda m: (f"\n  {m[1]}: joined as {m[2]}. Its join record and its signed statement of what it discloses both verify. "
                 + ("A stranger asked" if m[3] == "1" else f"{m[3]} strangers asked") + " for its history card"
-                + (f", and the card it sent verifies (checked with {m[4]})" if m[4] else "")
-                + ". Not checked here: linking the node to a controller, which is optional.")),
+                + (", and the card it sent passed its signature checks. The card is the node's own statement" if m[4] else "")
+                + ". Who controls the node was not checked; that check is optional.")),
+    # loop#765, Sherlock's words: the fixed reader's version and commit stay in finding.json's detail.
+    (re.compile(r" Reader of the answers under [^:\n]+: the fixed older one \([^)\n]*\), not the run's own capsulectl\."),
+     " This node still answers in an older format. Its answers were checked with the reader kept for that format, "
+     "not this run's own."),
     (re.compile(r"(?:ask|probe) backend: goose\. "), ""),
 ]
 

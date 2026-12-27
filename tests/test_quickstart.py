@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "steps"), str(ROOT / "scripts")]
+import finding  # noqa: E402
 import older_reader  # noqa: E402
 import quickstart  # noqa: E402
 
@@ -41,14 +42,11 @@ class Quickstart(unittest.TestCase):
 
     def test_the_older_readers_sentence_is_left_out_and_nothing_else_of_its_line(self):
         for versions in (["evidence-interop/0"], ["evidence-interop/0", "evidence-interop/1"]):
-            said = older_reader.sentence(versions)
-            self.assertTrue(said)
-            self.assertEqual(quickstart.normalise(f"  the deal.{said} More.\n"), "  the deal. More.\n")
-        said = older_reader.sentence(["evidence-interop/0"])
-        for other in (said.replace("interop/0", "interop/3"), said.replace("v0.45.0", "v0.45.0; signature verification failed"),
-                      said.replace(": the", ", unchecked: the")):
-            self.assertNotEqual(other, said)
-            self.assertIn(other, quickstart.normalise(f"  the deal.{other}\n"))
+            said = finding.plain("x." + older_reader.sentence(versions))[2:]  # as a run prints it
+            self.assertTrue(said.strip())
+            self.assertEqual(quickstart.normalise(f"  the deal. {said.strip()} More.\n"), "  the deal. More.\n")
+        for other in (said.replace("checked with", "not checked with"), said.rstrip(".") + ", unchecked."):
+            self.assertNotEqual(quickstart.normalise(f"  the deal. {other.strip()}\n"), "  the deal.\n")
 
     def compare(self, text):
         with tempfile.TemporaryDirectory() as d:

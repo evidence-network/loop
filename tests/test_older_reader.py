@@ -103,6 +103,10 @@ class Choose(ReaderCase):
             self.choose(profile).checks()
         want = " Reader of the answers under {}: the fixed older one ({} {}), not the run's own capsulectl."
         self.assertEqual(older_reader.sentence(), want.format("evidence-interop/0 and evidence-interop/1", *finding.need("older-reader")))
+        for versions in ("evidence-interop/1", "evidence-interop/0 and evidence-interop/1"):
+            self.assertEqual(finding.plain("x." + want.format(versions, *finding.need("older-reader"))),  # the run's line (loop#765)
+                             "x. This node still answers in an older format. Its answers were checked with the reader kept "
+                             "for that format, not this run's own.")
         self.choose("evidence-interop/3").checks()
         self.assertEqual(older_reader.sentence(), "", "the next finding in the same process starts again")
         self.assertEqual(older_reader.seen, {"evidence-interop/0", "evidence-interop/1"})

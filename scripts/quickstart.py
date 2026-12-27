@@ -37,8 +37,9 @@ DROPPED = (r"Looking up the current versions of the parts the demo uses\.\.\.",
            r"(?:\d{2}-[\w-]+|goose|capsule-cli|ledger-check)\.setup: .*")
 # What differs between two runs or two machines. Order matters: paths before the hex rule.
 REPLACED = (
-    # steps/older_reader.py's sentence(): said only while a node of the run still answers under an older interop version.
-    (r" Reader of the answers under evidence-interop/(?:0|1|0 and evidence-interop/1): the fixed older one \([\w.-]+/[\w.-]+ [\w./-]+\), not the run's own capsulectl\.", ""),
+    # steps/older_reader.py's sentence(), as steps/finding.py prints it: said only while a node of the run still answers
+    # under an older interop version.
+    (r" This node still answers in an older format\. Its answers were checked with the reader kept for that format, not this run's own\.", ""),
     (r"(?<![\w<.])/[^\s:]*?(?=/goose/)", "<findings>"),
     (r"(?<![\w<.>])/(?:Users|home|private|var|tmp)/[\w./+-]*", "<path>"),
     (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?", "<time>"),
