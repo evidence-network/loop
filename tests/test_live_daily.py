@@ -495,7 +495,8 @@ class LiveDailyTest(unittest.TestCase):
         r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
         self.assertEqual(r.returncode, 0, r.stderr)  # a rerun of the same day is not a second day
         mark = self.lab / "twins-missed"
-        for before, rc in (("2020-01-01", 0), (time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400)), 1)):
+        for before, rc in (("2020-01-01", 0), (time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400)), 1),
+                           (time.strftime("%Y-%m-%d twice", time.gmtime(time.time() - 86400)), 1)):  # a third day
             mark.write_text(before + "\n")
             r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
             self.assertEqual(r.returncode, rc, before + ": " + r.stderr)

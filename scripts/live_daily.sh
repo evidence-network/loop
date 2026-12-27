@@ -557,7 +557,7 @@ if [ -n "$twins_day" ]; then
     today=${STARTED_AT%%T*}
     before=$(cat "$missed" 2> /dev/null)
     yesterday=$(utc_day $(($(date -u +%s) - 86400 - ($(date +%s) - START_S))))
-    if [ "$before" = "$yesterday" ] || [ "$before" = "$today twice" ]; then
+    if [ "${before% twice}" = "$yesterday" ] || [ "$before" = "$today twice" ]; then
       missed_twice=1
       log "no fresh pair was judged today, nor yesterday: the run is red"
       echo "$today twice" > "$missed"
