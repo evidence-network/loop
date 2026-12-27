@@ -123,5 +123,69 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), "ALL")
 
 
+class CheckBaseTest(unittest.TestCase):
+    """ASG_CHECK_BASE: a branch of two commits, each changing one module's code."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.root)])
+        # Neither a git hook's GIT_DIR nor this check's own variables reach the temporary repository.
+        local = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True)
+        drop = {*local.stdout.split(), "ASG_CHECK_BASE", "LOOP_TESTS"}
+        self.env = {k: v for k, v in os.environ.items() if k not in drop}
+        self.git("init", "-q")
+        (self.root / "scripts").mkdir()
+        (self.root / "tests").mkdir()
+        (self.root / "scripts" / "test_impact.py").write_bytes((ROOT / "scripts" / "test_impact.py").read_bytes())
+        for m in "ab":
+            (self.root / "tests" / f"test_{m}.py").write_text(f"import mod_{m}\n")
+        self.commit("scripts/mod_b.py", "X = 0\n")
+        self.git("update-ref", "refs/remotes/origin/main", self.commit("scripts/mod_a.py", "X = 0\n"))
+        self.first = self.commit("scripts/mod_a.py", "X = 1\n")
+        self.second = self.commit("scripts/mod_b.py", "X = 1\n")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True, env=self.env).stdout.strip()
+
+    def commit(self, rel, body):
+        (self.root / rel).write_text(body)
+        self.git("add", ".")
+        self.git("commit", "-qm", rel)
+        return self.git("rev-parse", "HEAD")
+
+    def select(self, *args, **env):
+        return subprocess.run([sys.executable, "-B", str(self.root / "scripts" / "test_impact.py"), *args], capture_output=True,
+                              text=True, env={**self.env, **env}, stdin=subprocess.DEVNULL)
+
+    def test_only_changes_since_the_base_select(self):
+        for env, want in (({}, ["test_a", "test_b"]), ({"ASG_CHECK_BASE": ""}, ["test_a", "test_b"]),
+                          ({"ASG_CHECK_BASE": self.first}, ["test_b"]), ({"ASG_CHECK_BASE": self.second}, [])):
+            r = self.select(**env)
+            self.assertEqual((r.returncode, r.stdout.split()), (0, want), r.stderr)
+
+    def test_a_base_head_does_not_descend_from_is_refused(self):
+        self.git("checkout", "-q", "-b", "side", self.first)
+        side = self.commit("scripts/mod_a.py", "X = 2\n")
+        self.git("checkout", "-q", "-")
+        for base in (side, "0" * 40, "no-such-ref"):
+            r = self.select(ASG_CHECK_BASE=base)
+            self.assertEqual((r.returncode, r.stdout), (2, ""))
+            self.assertIn("is not a commit HEAD descends from", r.stderr)
+
+    def test_an_explicit_base_and_every_module_win_over_it(self):
+        r = self.select("--base", "origin/main", ASG_CHECK_BASE=self.second)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_a", "test_b"]), r.stderr)
+        r = self.select(ASG_CHECK_BASE="no-such-ref", LOOP_TESTS="all")  # check.sh --full sets LOOP_TESTS=all
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ALL"), r.stderr)
+
+    def test_the_check_chooses_before_it_runs_and_only_the_choice_reads_the_base(self):
+        code = [x for x in (ROOT / "scripts" / "check.sh").read_text().splitlines() if not x.startswith("#")]
+        self.assertEqual([x for x in code if "ASG_CHECK_BASE" in x], [])
+        choice = code.index("selected=$(python3 -B scripts/test_impact.py --explain)")
+        self.assertLess(choice, next(i for i, x in enumerate(code) if x.startswith('step "')))
+
+
 if __name__ == "__main__":
     unittest.main()
