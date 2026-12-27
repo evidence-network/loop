@@ -1378,6 +1378,8 @@ def main(argv=None):
         not_checked = [{"what": "the run's findings", "why": f"{out.parent.name} holds no other step's finding",
                         "issue": RUN_ISSUE}]
     result = "FAIL" if failed else ("NOT_CHECKED" if not_checked else "PASS")
+    # For the run's line only (loop#765): the manifest steps 10 and 11 read does not carry them.
+    reader_nodes = {n for e in entries for n in e.pop("older_reader_nodes", [])}
     manifest = {"run": out.parent.name, "population": population, "result": result, "steps": entries,
                 "run_json": {"sha256": finding.sha256(out.parent / "run.json") if (out.parent / "run.json").is_file() else None,
                              "steps": listed}}
@@ -1393,8 +1395,7 @@ def main(argv=None):
             lines.append(f"{e['dir']}: did not hold: {'; '.join(e['problems'])}")
     detail = (f"run {out.parent.name}, offline, from the bundle and the repository's keys only: "
               + ("; ".join(lines) or "no step findings") + ". The manifest, per step, is this step's proof file."
-              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])},
-                                      {n for e in entries for n in e.get("older_reader_nodes", [])}))
+              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])}, reader_nodes))
     pinned = sorted({n for e in entries if e["status"] == "reproduced"
                      for n in load(out.parent / e["dir"] / "finding.json")["pinned"]})
     finding.write(out, result=result, population=population, asserts=ASSERTS, pinned=pinned, proof=["verified.json"],

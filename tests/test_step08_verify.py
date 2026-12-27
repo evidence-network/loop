@@ -684,7 +684,8 @@ class Step08Live07Test(unittest.TestCase):
         self.assertEqual(finding.check(self.run), [])
         # The replies were made under evidence-interop/0, so this finding too names the fixed reader that checked them again.
         self.assertEqual(e["older_reader"], ["evidence-interop/0"])
-        self.assertTrue(f["detail"].endswith(step.older_reader.sentence({"evidence-interop/0"})), f["detail"])
+        self.assertTrue(f["detail"].endswith(step.older_reader.sentence({"evidence-interop/0"}, {f"stevenmih-{n}" for n in (1, 2, 3)})),
+                        f["detail"])
 
     def test_live_07_needs_only_the_reader_of_its_replies(self):
         # The tools directory without bin/, where the run's own capsulectl and capsulectl-book are.
