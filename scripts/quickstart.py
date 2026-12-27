@@ -32,6 +32,7 @@ DROPPED = (r"Looking up the current versions of the parts the demo uses\.\.\.",
            r"(?:Using your|Downloading|Installing) (?:Go|Rust|the pinned) .*",
            r"Building the demo's tools, \d+ of \d+: .*",
            r"goose_tools: the Goose tools are installed in .*",
+           r"A first install downloads about .*",
            r"(?:\d{2}-[\w-]+|goose|capsule-cli|ledger-check)\.setup: .*")
 # What differs between two runs or two machines. Order matters: paths before the hex rule.
 REPLACED = (
