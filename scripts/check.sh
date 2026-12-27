@@ -73,6 +73,11 @@ refused() { if "$@"; then echo "check: expected a refusal from: $*" >&2; exit 1;
 day=$(date -u +%F)
 git fetch -q origin main || { echo "check: could not fetch origin main (offline?); dco and the ecosystem gate compare against it" >&2; exit 1; }
 base=$(git rev-parse origin/main)
+# The unit test modules this change can affect (scripts/test_impact.py: what each module names and imports, against the
+# changes since ASG_CHECK_BASE, or since the merge base with origin/main without one, and the working tree's). Chosen
+# first, so an ASG_CHECK_BASE that is not on this branch stops the check before it runs anything. Only this choice reads
+# it: every gate below keeps its own base.
+selected=$(python3 -B scripts/test_impact.py --explain)
 # Each CI job starts on a fresh runner: the jobs below that install nothing see no step tools, so their tool-backed
 # tests skip as in CI rather than run against whatever an earlier run left in LOOP_TOOLS. commitments sees only the
 # capsule-cli its setup builds. The site job and --full use LOOP_TOOLS itself.
@@ -172,10 +177,8 @@ start_run site_job "$tmp/site-run.log"
 site_run=$run_pid
 
 step "reports (reports.yml)"
-# The modules this change can affect (scripts/test_impact.py: what each module names and imports, against the changes
-# since the merge base with origin/main and the working tree's), in parallel (scripts/unittest_parallel.py). reports.yml
-# runs every module on each pull request, after a merge and nightly; --full and LOOP_TESTS=all run every module here.
-selected=$(python3 -B scripts/test_impact.py --explain)
+# The modules chosen above, in parallel (scripts/unittest_parallel.py). reports.yml runs every module on a pull
+# request that scripts/ci-paths.py selects it for, after a merge and nightly; --full and LOOP_TESTS=all run every module here.
 # Each run's time last time (outside the temporary LOOP_TOOLS the bare runs get): the longest start first, and a long
 # test class runs one process per test.
 # Shared by every checkout: only timings, and a new worktree orders its runs by them.

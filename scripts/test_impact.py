@@ -15,7 +15,8 @@ The files reached are read the same way when they are code (Python, shell, the e
 dependencies but are not read further.
 
 A change selects each module whose dependencies hold a changed path (committed since the merge base with --base,
-default origin/main, plus the working tree's changes). The answer is ALL, every module, when the base cannot be found,
+default origin/main, plus the working tree's changes). Without --base, ASG_CHECK_BASE names the base when it is set: the
+branch's last commit that passed (asg-local-check sets it). It must be a commit HEAD descends from. The answer is ALL, every module, when the base cannot be found,
 when this script, scripts/unittest_parallel.py or versions.lock changes, or when a changed code file is a dependency of
 no module: a path this reading cannot place runs everything rather than nothing. A change to data or documents that no
 module names selects none. LOOP_TESTS=all in the environment also gives ALL.
@@ -232,7 +233,7 @@ def select(repo, paths):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--base", default="origin/main")
+    ap.add_argument("--base", help="default: $ASG_CHECK_BASE, else origin/main")
     ap.add_argument("--explain", action="store_true", help="say on stderr why each module was selected")
     ap.add_argument("--deps", metavar="MODULE", help="print what MODULE (tests/test_x.py) depends on")
     a = ap.parse_args(argv)
@@ -244,6 +245,15 @@ def main(argv=None):
     if os.environ.get("LOOP_TESTS") == "all":
         print("ALL")
         return 0
+    passed = os.environ.get("ASG_CHECK_BASE")
+    if a.base is None and passed:
+        try:
+            a.base = git("rev-parse", "--verify", "-q", passed + "^{commit}").strip()
+            git("merge-base", "--is-ancestor", a.base, "HEAD")
+        except subprocess.CalledProcessError:
+            print(f"test_impact: ASG_CHECK_BASE={passed} is not a commit HEAD descends from", file=sys.stderr)
+            return 2
+    a.base = a.base or "origin/main"
     try:
         base = git("merge-base", a.base, "HEAD").strip()
         paths = changed(base)

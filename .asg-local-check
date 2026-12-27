@@ -1,1 +1,4 @@
+# Its unit tests are the modules that changes since ASG_CHECK_BASE can affect (asg-local-check sets it to the branch's
+# last pass), or since the merge base with origin/main without one. reports.yml runs every module on a pull request that
+# changes anything scripts/ci-paths.py selects it for, after each merge and nightly.
 scripts/check.sh
