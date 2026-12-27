@@ -30,7 +30,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-API = os.environ.get("LOOP_RELEASES_API", "https://api.github.com/repos/action-state-group/evidencebook/releases?per_page=100")
+API = os.environ.get("LOOP_RELEASES_API", "https://api.github.com/repos/action-state-group/actionstate/releases?per_page=100")
 TAG = re.compile(r"^capsulectl/v\d+\.\d+\.\d+$")
 TOOLS = ("capsulectl", "capsulectl-book")
 

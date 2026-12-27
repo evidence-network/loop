@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Step 05 Deal and push's driver over the pinned evidencebook crate.
+//! Step 05 Deal and push's driver over the pinned capsule-evidence-store crate.
 //!
 //!   loop-step05-deal deal   --a-key PEM --b-key PEM --a-name N --b-name N --population P
 //!                           --deal-id ID --time YYYY-MM-DDTHH:MM:SSZ --a-policy V --b-policy V --work DIR --out DIR
@@ -25,7 +25,7 @@
 //!    `counterparty` pushes its half as a bundle (`push.json`:
 //!    `{"record_push_bundle": 1, "record", "inclusion": {"leaf_index",
 //!    "proof"}, "checkpoint"}`, the
-//!    capsules plugin's record-push bundle with an evidencebook record in
+//!    capsules plugin's record-push bundle with an evidence-book record in
 //!    place of a capsule). A side with `off` pushes nothing.
 //! 4. The other side receives the push. With `off` it refuses
 //!    (`policy_decline`). Otherwise it checks the bundle: the record id
@@ -77,10 +77,10 @@
 
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use evidencebook::ask::Entry;
-use evidencebook::canonical::json_digest;
-use evidencebook::record::{EpistemicType, Header, Link, LinkType};
-use evidencebook::substrate::{
+use capsule_evidence_store::ask::Entry;
+use capsule_evidence_store::canonical::json_digest;
+use capsule_evidence_store::record::{EpistemicType, Header, Link, LinkType};
+use capsule_evidence_store::substrate::{
     record_id_from_hex, verify_inclusion, Checkpoint, CllSubstrate, InclusionEvidence, RecordId,
     CHECKPOINT_KIND,
 };
@@ -185,7 +185,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// The record id of a header, recomputed (evidencebook JSON-DIGEST).
+/// The record id of a header, recomputed (capsule-evidence-store JSON-DIGEST).
 fn record_id(header: &Value) -> Result<(RecordId, String), String> {
     let hex_id = json_digest(header).map_err(|e| format!("header has no canonical form: {e}"))?;
     let id = record_id_from_hex(&hex_id).ok_or("record id is not 32 octets")?;
@@ -207,7 +207,7 @@ fn seal(key: &SigningKey, header: &Header) -> Result<(RecordId, String, Value), 
     Ok((id, id_hex, record))
 }
 
-// `seal::header` rather than a `Header` literal: the pinned crate and evidencebook main give `Header` different members.
+// `seal::header` rather than a `Header` literal: the pinned crate and its main give `Header` different members.
 // `time` is whole-second UTC (finding.py `now`), which it writes unchanged.
 fn header(book_id: &str, seq: u64, time: &str, record_type: &str) -> Result<Header, String> {
     let entry = Entry {
@@ -216,7 +216,7 @@ fn header(book_id: &str, seq: u64, time: &str, record_type: &str) -> Result<Head
         links: Vec::new(),
         statement: Value::Null,
     };
-    evidencebook::seal::header(book_id, seq, time, &entry).map_err(|e| e.to_string())
+    capsule_evidence_store::seal::header(book_id, seq, time, &entry).map_err(|e| e.to_string())
 }
 
 /// One side's book while the deal runs.
@@ -844,7 +844,7 @@ fn verify(f: &Flags) -> Result<u8, String> {
 
     let all = c.0.iter().all(|v| v["ok"] == json!(true));
     let out = json!({
-        "verifier": format!("evidencebook (Rust) at commit {} (versions.lock's evidencebook, main as the run resolved it): canonical::json_digest, Checkpoint::verify_signature_offline, substrate::verify_inclusion; Ed25519 seals", option_env!("LOOP_EVIDENCEBOOK_COMMIT").unwrap_or("unknown")),
+        "verifier": format!("capsule-evidence-store (Rust) at commit {} (versions.lock's capsule-evidence-store, main as the run resolved it): canonical::json_digest, Checkpoint::verify_signature_offline, substrate::verify_inclusion; Ed25519 seals", option_env!("LOOP_STORE_COMMIT").unwrap_or("unknown")),
         "deal_id": deal_id,
         "books": books,
         "halves": halves.iter().map(|h| h.as_ref().map(|(_, id)| id.clone())).collect::<Vec<_>>(),

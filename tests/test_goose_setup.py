@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SETUP = ROOT / "steps" / "goose.setup.sh"
 TAG = "capsulectl/v0.1.1"  # slash-containing and annotated, as the release tag is
-REPO = "action-state-group/evidencebook"
+REPO = "action-state-group/actionstate"
 
 
 def fetch_function():

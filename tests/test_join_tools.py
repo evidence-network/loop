@@ -393,7 +393,7 @@ class ViewerFetchTest(Tmp):
                 f"git rev-parse -q --verify 'ts/v0.1.0^{{commit}}' >> {out} || echo no-tag >> {out}\n"
                 "mkdir -p go/pageruntime\n: > go/pageruntime/evidence-graph.iife.js\n"
                 "echo 'const Commit = \"0000000000000000000000000000000000000000\"' > go/pageruntime/pageruntime.go\n")
-        book, parent = self.repo("action-state-group/evidencebook", {
+        book, parent = self.repo("action-state-group/actionstate", {
             "report/go/go.mod": go_mod, "report/go/go.sum": "", "report/go/cmd/capsulectl-book/main.go": "package broken(\n",
             "report/viewer/scripts/pageruntime.sh": stub}, tag="ts/v0.1.0")
         cli, _ = self.repo("action-state-group/capsule-cli", {"README": "x\n"})

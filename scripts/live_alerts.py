@@ -40,7 +40,7 @@ STALE_DAYS = 1
 # The repository that owns each live step's component, as in loop.yml's table (loop.yml has no other live steps either).
 OWNER = {
     "01": "action-state-group/agent-action-capsule",
-    "02": "action-state-group/evidencebook",
+    "02": "action-state-group/actionstate",
     "03": "Mesh-LLM/capsules-plugin",
     "12": "Mesh-LLM/capsules-plugin",
 }
@@ -154,7 +154,7 @@ def alert_run(run, run_url):
     alerts = failing(run)
     where = run.relative_to(ROOT) if run.is_absolute() and run.is_relative_to(ROOT) else run
     for nn, name, result, why in alerts:
-        # OWNER names Mesh's components; Goose steps run on evidencebook's Goose node (loop#315).
+        # OWNER names Mesh's components; Goose steps run on actionstate's Goose node (loop#315).
         owner = "evidence-network/loop#315 (the Goose pass)" if "goose" in run.parts else OWNER.get(nn, "unknown")
         raise_issue(f"loop-step-{nn}", "B60205", f"loop step {nn} failed",
                     f"loop step {nn} ({name}) fails",

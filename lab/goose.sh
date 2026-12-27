@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lab/goose.sh: the Goose lab driver (evidence-network/loop#349, under loop#315). It runs two of evidencebook's Goose nodes
+# lab/goose.sh: the Goose lab driver (evidence-network/loop#349, under loop#315). It runs two of actionstate's Goose nodes
 # (python/examples/goose at the goose-g1 pin in versions.lock, each a capsulectl-deal profile, x-deal-v1) on the loop lab
 # host, beside lab-1..4 and independent of them, so the loop's steps can judge a Goose ecosystem live. Run it on the lab
 # host as the lab operator, from a clone of this repository, in this order:
@@ -120,7 +120,7 @@ for name, d in sorted(json.load(open(ids)).items()):
         "node_id": d["node_id"], "key_id": d["key_id"], "operator": operator, "consent": check_nodes.CONSENT,
         "mesh": "lab", "ask_route": "nostr",
         "disclosure": {"policy": "counterparties", "stranger_safe": ["checkpoints", "history_card/2"]},
-        "host_build": f"goose-g1 {rev} (evidencebook python/examples/goose, run by lab/goose.sh on the loop lab host)",
+        "host_build": f"goose-g1 {rev} (actionstate python/examples/goose, run by lab/goose.sh on the loop lab host)",
         "plugin_version": f"loop_server.py of goose-g1 {rev}; the Goose node {name}",
     }
     if path.is_file():

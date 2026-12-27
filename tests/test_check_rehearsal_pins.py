@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_rehearsal_pins  # noqa: E402
 
-REPO = "action-state-group/evidencebook"
+REPO = "action-state-group/actionstate"
 LOCK = f"# c\ncapsulectl {REPO} capsulectl/v0.1.3\nother x/y {'a' * 40}\n"
 
 
@@ -56,6 +56,10 @@ class PinsTest(unittest.TestCase):
             self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1, ref)
         self.finding("08-verify", self.pins("capsulectl/v0.1.3", repo="other/repo"))
         self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1)
+
+    def test_the_name_a_renamed_repository_had_passes(self):
+        self.finding("08-verify", self.pins(repo="action-state-group/evidencebook"))
+        self.assertEqual(check_rehearsal_pins.check(self.tmp), [])
 
     def test_stale_repository(self):
         self.finding("08-verify", self.pins(repo="other/repo"))

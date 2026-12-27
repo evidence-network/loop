@@ -1,7 +1,7 @@
 """steps/05-deal: both halves of one deal, pushed, held by digest and cited, checked on the proof bytes.
 
 The rehearsal verdicts come from the driver steps/05-deal.setup.sh installs (a
-Rust build of evidencebook's crate at the pinned tag); the live ones also need
+Rust build against the capsule-evidence-store crate); the live ones also need
 the AAC Go verifier step 01's setup installs. Without them these tests SKIP,
 saying so: they never pass without the verifier. With LOOP_REQUIRE_TOOLS=1
 (CI, after the setups ran) a missing tool is an error instead.
@@ -43,7 +43,7 @@ step = importlib.util.module_from_spec(_spec)
 _loader.exec_module(step)
 
 BIN = step.driver()
-NO_DRIVER = ("SKIPPED LOUDLY: step 05's driver is not installed, so evidencebook's verifier cannot run; "
+NO_DRIVER = ("SKIPPED LOUDLY: step 05's driver is not installed, so the store crate's verifier cannot run; "
              "run steps/05-deal.setup.sh (needs cargo and crates.io)")
 CROSS = step.cross_language()
 NO_CROSS = ("SKIPPED LOUDLY: the AAC Go verifier is not installed, so a held half's capsule_id cannot be "
@@ -67,11 +67,11 @@ def run_step(population, out, env=None):
 
 
 
-def pinned_evidencebook_version():
-    """The evidencebook commit the run resolved (versions.lock's evidencebook row floats on main): the drivers name it in verify.json."""
+def run_store_commit():
+    """The store crate's commit the run resolved (versions.lock's capsule-evidence-store row floats on main): the drivers name it in verify.json."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "steps"))
     import finding
-    return finding.need("evidencebook")[1]
+    return finding.need("capsule-evidence-store")[1]
 
 
 class Step05ExchangePairingTest(unittest.TestCase):
@@ -188,7 +188,7 @@ class Step05DealRehearsalTest(unittest.TestCase):
         self.assertEqual(self.failed(), set())
         v = json.loads((self.out / "verify.json").read_text())
         self.assertEqual(v["acceptance_not_checked"], [])
-        self.assertIn(pinned_evidencebook_version(), v["verifier"])
+        self.assertIn(run_store_commit(), v["verifier"])
         for c in ("half_cites_counterparty_checkpoint", "pushed_at_completion", "holds_foreign_half",
                   "cites_foreign_half", "accepted_under_controller_declaration", "counterparty_distinct",
                   "share_record_at_completion", "halves_of_one_exchange"):
@@ -197,11 +197,12 @@ class Step05DealRehearsalTest(unittest.TestCase):
             self.assertIn(c, f["detail"])
         self.assertEqual(finding.gaps(f["detail"]), [])  # loop#134: the declarations are real controller-binding/0
         self.assertIn("the 2 bindings accepted under apply in a second language", f["detail"])
+        self.assertIn("capsule-evidence-store found", f["detail"])
         decls = json.loads((self.out / "declarations.json").read_text())
         self.assertEqual({d["binding_version"] for d in decls}, {"controller-binding/0"})
         self.assertEqual({len(d["sigs"]) for d in decls}, {2})
         self.assertIn("would spend 0 USD", f["detail"])
-        self.assertEqual(set(f["pinned"]), {"evidencebook", "checkpointed-local-log", "aac-go"})
+        self.assertEqual(set(f["pinned"]), {"capsule-evidence-store", "checkpointed-local-log", "aac-go"})
         paths = {p["path"] for p in f["proof"]}
         for side in ("alice", "bob"):
             for p in ("half.json", "push.json", "held/received-records.jsonl", "held/received-provenance.jsonl",

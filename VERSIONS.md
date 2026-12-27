@@ -19,7 +19,7 @@
 
 | Rows | Ref | Why |
 | --- | --- | --- |
-| the ASG repositories: `capsulectl`, `capsulectl-book`, `capsule-cli`, `capsule-viewer`, `evidencebook`, `evidencebook-crate`, `checkpointed-local-log`, `aac-rust`, `evidence-request`, `capsules-evidence-request`, `capsule-emit`, `aac-go`, `inference-deals`, `goose-g1`, `capsule-engine` | `main` | we iterate fast; a pin only hides a break or a fix on a dependency's main |
+| the ASG repositories: `capsulectl`, `capsulectl-book`, `capsule-cli`, `capsule-viewer`, `evidencebook`, `evidencebook-crate`, `capsule-evidence-store`, `checkpointed-local-log`, `aac-rust`, `evidence-request`, `capsules-evidence-request`, `capsule-emit`, `aac-go`, `inference-deals`, `goose-g1`, `capsule-engine` | `main` | we iterate fast; a pin only hides a break or a fix on a dependency's main |
 | `mesh-llm` | `lab/asg-*` (the newest `lab/asg-YYYY-MM-DD` branch of `ethanyzhang/mesh-llm`) | the lab host build floats like the demo nodes' build did (Steven, 2026-11-26); it was fixed at 3f8da458 from loop#518 until Mesh-LLM/mesh-llm#3066 (which step 06 needs) reached main on 2026-12-01, and floats again since loop#652 |
 | `demo-mesh-llm` | fixed commit 3f8da458 (lab/asg-2026-11-26) | the build the demo nodes Brattain and Shockley run; the demo finding pins it, so it is a record, not a lag behind the lab row |
 | `pay-lightning` | `main` | the payment plugin's own main |
@@ -43,12 +43,12 @@ is no fallback to an older commit. The test suites use made-up commits (`scripts
 What the run builds from those commits:
 
 - Go (`capsulectl`, `capsulectl-book`, `capsule-cli`, the Goose node's `capsulectl-deal`, `aac-go`): from a checkout at the commit. capsule-cli at its
-  commit replaces the release evidencebook's `go.mod` names, in a run-local `go.mod`, so the commit the run recorded is the one in the binary. The
-  same go.mod replaces the viewer's Go module with the `report/viewer/go` of the run's `evidencebook` commit, and the page runtime is staged from that commit's `report/viewer/ts/`
+  commit replaces the release actionstate's `go.mod` names, in a run-local `go.mod`, so the commit the run recorded is the one in the binary. The
+  same go.mod replaces the viewer's Go module with the `report/viewer/go` of the run's `actionstate` commit, and the page runtime is staged from that commit's `report/viewer/ts/`
   (`scripts/pageruntime.sh --stage`, node and npm needed): step 11's report page is built by the viewer at that commit, `capsulectl.viewer-built`
   stamps what was built, and step 11 runs only the stamped binaries (loop#562). A host that runs step 11 needs node and npm for the setup and Chrome for the page's render check. The stapled history-card check stays on `capsule-cli`.
-- Rust (steps 02, 05, `ledger-check`): the driver builds against checkouts of evidencebook and checkpointed-local-log, with agent-action-capsule and
-  evidence-request patched to their checkouts where evidencebook main's own requirements admit them (`steps/rust_main_deps.py`). A crate whose
+- Rust (steps 02, 05, `ledger-check`): the driver builds against checkouts of capsule-evidence (the capsule-evidence-store crate) and checkpointed-local-log, with agent-action-capsule and
+  evidence-request patched to their checkouts where capsule-evidence's own requirements admit them (`steps/rust_main_deps.py`). A crate whose
   requirement does not admit another's main keeps the release it names (evidencebook main asked for agent-action-capsule ^0.13 while that
   repository's main was 0.15, until action-state-group/evidencebook#1154 moved it to 0.15.0); `bin/<driver>.deps.json` beside each driver records
   `checkout` or `registry <version>` for every crate, so an older release is on record and never silent. A direct dependency of a driver that does not

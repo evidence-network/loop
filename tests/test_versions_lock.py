@@ -188,7 +188,7 @@ class ReportNamesTheRunsDependenciesTest(unittest.TestCase):
             self.assertEqual(sorted(names), sorted(d["name"] for d in snap))
             for d in snap:
                 self.assertEqual(names[d["name"]], {"name": d["name"], "repository": d["repository"], "sha": d["sha"]})
-            self.assertEqual(names["capsulectl"]["sha"], test_deps.fake_sha("action-state-group/evidencebook", "main"))  # a floating row: the resolved commit
+            self.assertEqual(names["capsulectl"]["sha"], test_deps.fake_sha("action-state-group/actionstate", "main"))  # a floating row: the resolved commit
             self.assertEqual(names["capsule-viewer"]["sha"], test_deps.fake_sha("action-state-group/capsule-viewer", "main"))  # loop#562
             self.assertEqual(names["reporter"]["sha"], "4d00c42c9856fc892f7309ee9b434dca1bb69202")  # a fixed row: its pin
             self.assertEqual(check_reports.check(out)[0], [])

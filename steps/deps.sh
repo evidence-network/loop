@@ -63,8 +63,8 @@ build_rust_driver() {
   exec 8> "$tools/.prepare.lock"
   flock 8 || return 1
   python3 -B "$ROOT/steps/rust_main_deps.py" prepare --driver "$driver" --work "$work" "${args[@]}" || return 1
-  # The drivers name the evidencebook commit in their verify.json (option_env!); the cache key carries it (KEY_EXTRA).
-  LOOP_EVIDENCEBOOK_COMMIT=$(dep_ref evidencebook) CARGO_LOCKED=0 CARGO_KEY_EXTRA="$KEY_EXTRA" cargo_build_cached "$work" "$tools" "$bin" || return 1
+  # The drivers name the store crate's commit in their verify.json (option_env!); the cache key carries it (KEY_EXTRA).
+  LOOP_STORE_COMMIT=$(dep_ref capsule-evidence-store) CARGO_LOCKED=0 CARGO_KEY_EXTRA="$KEY_EXTRA" cargo_build_cached "$work" "$tools" "$bin" || return 1
   mkdir -p "$tools/bin"
   python3 -B "$ROOT/steps/rust_main_deps.py" check --work "$work" "${args[@]}" "${req[@]}" --out "$tools/bin/$bin.deps.json" || return 1
   # The commits this binary was built from: steps compare them with the run's snapshot (finding.py driver_current), so a binary left by an
