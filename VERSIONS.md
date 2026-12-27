@@ -29,6 +29,9 @@
 | `older-reader` | fixed release `actionstate/v0.45.0` | the published capsulectl and capsulectl-book that check answers under `evidence-interop/0` and `/1`, installed by the sha256 in `steps/older-reader.sha256`; main's books read `/3` only from evidencebook#3289 on, and a node with an older log keeps answering under the older versions. Findings name it when it read an answer |
 | `reporter` | fixed commit | this repository's own reporter |
 
+Temporary exception (2026-12-27): `goose-g1` is held at e6649809, the commit before actionstate#3289, because the history card
+checker does not yet read the new log format (steps 03 and 12 fail on the Goose path). It goes back to `main` when it does.
+
 A person outside ASG does not use these files: JOIN-LAB.md installs the latest published capsulectl and capsulectl-book binaries with `scripts/get_release_tools.py`, resolved at the time they run and digest-checked, so nothing is pinned by hand.
 
 ## What a run does

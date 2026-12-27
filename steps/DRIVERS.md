@@ -7,7 +7,7 @@ columns to the setups and versions.lock.
 
 | Sister repository | Setups that build from its main | loop's own code that calls its API |
 |---|---|---|
-| action-state-group/actionstate | `12-join`, `goose` | |
+| action-state-group/actionstate | `12-join` | |
 | action-state-group/agent-action-capsule | `01-seal`, `02-book`, `05-deal` | |
 | action-state-group/capsule-cli | `12-join`, `capsule-cli`, `goose` | |
 | action-state-group/capsule-emit | `01-seal` | |
