@@ -40,30 +40,40 @@ fetch_dep() {
 # The proxy can lag a push by minutes, or time out on a large repository, and then answers 404. Go would fall back to the
 # repository without a word, so the first try leaves `direct` out of the proxy list; only when the proxy says it lacks an
 # ASG module is that one repository fetched directly, with a line saying so (also on fd $LOOP_NOTICE_FD, which a caller that
-# keeps this output in a log opens to the person). Settings are read with `go env`, so `go env -w` ones count: a proxy list
-# with no `direct` in it is left as it is, and GOPRIVATE and GONOSUMDB are never changed.
+# keeps this output in a log opens to the person). The checksum database cannot know a commit the proxy lacks: when it says
+# so too, that repository alone is left to go.sum, with a line saying so. Settings are read with `go env`, so `go env -w`
+# ones count, the user's are added to and never dropped, and a proxy list with no `direct` in it is left as it is.
 go_asg() {
-  local proxy first noproxy missing log rc msg
-  proxy=$(go env GOPROXY) && noproxy=$(go env GONOPROXY) || return 1
+  local proxy first noproxy nosum missing log rc
+  proxy=$(go env GOPROXY) && noproxy=$(go env GONOPROXY) && nosum=$(go env GONOSUMDB) || return 1
   first=$(printf '%s' "$proxy" | sed -E 's/[,|]direct([,|]|$)/\1/g')
   if [ "$first" = "$proxy" ] || [ -z "$first" ]; then "$@"; return; fi
   log=$(mktemp) || return 1
   while :; do
-    rc=0; GOPROXY=$first GONOPROXY=$noproxy "$@" 2> "$log" || rc=$?
+    rc=0; GOPROXY=$first GONOPROXY=$noproxy GONOSUMDB=$nosum "$@" 2> "$log" || rc=$?
     cat "$log" >&2
     [ "$rc" -ne 0 ] || break
     missing=$(sed -nE 's#.*reading [^ ]*/(github\.com/action-state-group/[^/ ]+)(/[^ ]*)?/@v/[^ ]*: (404 Not Found|410 Gone).*#\1#p' "$log" | head -n 1)
-    # Nothing the proxy lacks, or a repository already fetched directly: the failure is something else.
-    case ",$noproxy," in *",$missing,"*) break ;; esac
-    [ -n "$missing" ] || break
-    msg="The Go module proxy does not have a part of ${missing#github.com/} yet, so it is fetched from its repository instead (a large download, up to a few GB)."
-    echo "$msg" >&2
-    if [ -n "${LOOP_NOTICE_FD:-}" ]; then echo "$msg" >&"$LOOP_NOTICE_FD"; fi
-    noproxy="${noproxy:+$noproxy,}$missing"
-    # direct is how Go reaches what GONOPROXY names; everything else still goes to the proxy.
+    if [ -n "$missing" ] && case ",$noproxy," in *",$missing,"*) false ;; esac; then
+      noproxy="${noproxy:+$noproxy,}$missing"
+      _go_asg_say "The Go module proxy does not have a part of ${missing#github.com/} yet, so it is fetched from its repository instead (a large download, up to a few GB)."
+      continue
+    fi
+    missing=$(sed -nE 's#.*(github\.com/action-state-group/[^/@ ]+)[^@ ]*@[^ ]*: verifying .*#\1#p; s#.*verifying (github\.com/action-state-group/[^/@ ]+)[^@ ]*@.*#\1#p' "$log" | head -n 1)
+    if [ -n "$missing" ] && grep -qE 'server response: not found|404 Not Found|410 Gone' "$log" &&
+       case ",$noproxy," in *",$missing,"*) true ;; *) false ;; esac && case ",$nosum," in *",$missing,"*) false ;; esac; then
+      nosum="${nosum:+$nosum,}$missing"
+      _go_asg_say "The Go checksum database does not have that part of ${missing#github.com/} yet either, so it is checked against go.sum only."
+      continue
+    fi
+    break # something else failed: returned as it is
   done
   rm -f "$log"
   return "$rc"
+}
+_go_asg_say() {
+  echo "$1" >&2
+  if [ -n "${LOOP_NOTICE_FD:-}" ]; then echo "$1" >&"$LOOP_NOTICE_FD"; fi
 }
 # dep_version REF: the version string a tool built from REF reports: a release tag's own (v0.1.3), and for a main build
 # (REF is the commit) v0.0.0-main.<12 hex of the commit>.

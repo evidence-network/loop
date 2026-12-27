@@ -58,6 +58,24 @@ class GoAsgTest(unittest.TestCase):
         # the second try went to the repository (which this test cannot reach)
         self.assertIn("git ls-remote", r.stderr)
 
+    def test_a_commit_the_checksum_database_lacks_too_is_left_to_go_sum_and_said(self):
+        # A stand-in for go that prints what go 1.27.5 printed against proxy.golang.org and sum.golang.org on 2026-12-27.
+        fake = self.dir / "build"
+        fake.write_text(f"""#!/bin/sh
+m={MODULE}/go; v=v0.0.1-0.20261226112829-1494151bc049
+case ",$GONOPROXY," in *,{MODULE},*) ;; *)
+  echo "go: $m@$v: reading {self.proxy}/$m/@v/$v.info: 404 Not Found" >&2; exit 1 ;; esac
+case ",$GONOSUMDB," in *,{MODULE},*) echo built; exit 0 ;; esac
+echo "go: $m@$v: verifying go.mod: using key sum.golang.org+c987407f: $m@$v/go.mod: " >&2
+printf '\\tserver response: not found: \\n' >&2; exit 1
+""")
+        fake.chmod(0o755)
+        r, notice = self.run_go(str(fake))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "built\n")
+        self.assertIn("so it is fetched from its repository instead", notice)
+        self.assertIn("checked against go.sum only", notice)
+
     def test_another_failure_is_returned_as_it_is(self):
         r, notice = self.run_go("go build ./nothing-here")
         self.assertNotEqual(r.returncode, 0)
