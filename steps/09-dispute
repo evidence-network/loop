@@ -92,6 +92,7 @@ non-zero when the step itself broke.
 """
 import argparse
 import json
+import re
 import os
 import shutil
 import sys
@@ -592,6 +593,18 @@ def outcomes(per_party, held_results):
     return {"results": rows}
 
 
+def verdict_sentence(per_party, bracket):
+    """The referee's verdict words over the Results judged, and the day of the pair when the bracket is stamped with it
+    (lab.sh twins): a PASS here says the Results check out, not that the referee caught a difference (loop#758)."""
+    words = sorted({str(r["verdict"]) for rs in per_party.values() for r in rs})
+    if not words:
+        return ""
+    day = re.match(r"lab-twins-(\d{4})(\d\d)(\d\d)T", bracket or "")
+    of = f" on the pair of {'-'.join(day.groups())}" if day else ""
+    none = " The referee named neither twin." if words == ["inconclusive"] else ""
+    return f"The referee's verdict{of}: {', '.join(words)}.{none}"
+
+
 def held_by(per_party, ledgers_by_name):
     return {(p, r["held"]): (lines(ledgers_by_name[p] / RECEIVED)[r["held"] - 1] or {}).get("verdict_capsule") or {}
             for p, rs in per_party.items() for r in rs}
@@ -627,7 +640,7 @@ def decide(out, *, population, started):
                              detail=f"{where}: did not hold: {'; '.join(failed)}. {SPEND}", started=started)
     rulings = sorted({f"{n[:8]} {b}" for o in read_json(out / "outcome.json")["results"] for n, b in o["twins"].items()})
     detail = (f"{where}: for each Result each party holds, these held on the proof bytes: {', '.join(CHECKS)}. "
-              f"The Result rules {', '.join(rulings)} (outcome.json). {MESH_ONLY} Every key is a rehearsal TEST key. "
+              f"The Result rules {', '.join(rulings)} (outcome.json). {verdict_sentence(per_party, None)} {MESH_ONLY} Every key is a rehearsal TEST key. "
               f"{SPEND} "
               + finding.outside("the twins' served records, which this step reads as committed stand-ins of the "
                                 "records two serving nodes seal (AAC capsules under the rehearsal TEST keys), not "
@@ -866,6 +879,8 @@ def judge_live(pop, out, started):
             result = "PASS"
             details.append(f"for each Result {'judged' if bracket is not None else 'a lab node holds'}, these held "
                            f"on the copied ledgers: {', '.join(CHECKS)}")
+        if any(per_party.values()):
+            details.append(verdict_sentence(per_party, bracket).rstrip("."))
         (out / "checks.json").write_text(json.dumps(per_party, indent=2, sort_keys=True) + "\n")
         (out / "outcome.json").write_text(json.dumps(
             outcomes(per_party, held_by(per_party, {n: out / n / "ledger" for n in per_party})),

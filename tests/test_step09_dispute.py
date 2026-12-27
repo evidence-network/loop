@@ -623,5 +623,15 @@ class LiveTest(Tmp):
         self.assertIn("matches_issued", r["detail"])
 
 
+class VerdictSentenceTest(unittest.TestCase):
+    def test_the_verdict_word_and_the_pairs_day_are_said(self):
+        held = {"a": [{"verdict": "inconclusive"}], "b": [{"verdict": "inconclusive"}]}
+        self.assertEqual(step.verdict_sentence(held, "lab-twins-20261223T073628Z"),
+                         "The referee's verdict on the pair of 2026-12-23: inconclusive. The referee named neither twin.")
+        self.assertEqual(step.verdict_sentence({"a": [{"verdict": "contradicted:lab-4"}]}, "x/pair-1"),
+                         "The referee's verdict: contradicted:lab-4.")
+        self.assertEqual(step.verdict_sentence({"a": []}, None), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1817,7 +1817,9 @@ cmd_twins() {
   [ "$TWINS" = 1 ] || die "twins needs LAB_TWINS=1"
   need CAPSULES_BIN  # chain_lines reads a shelf node through the plugin binary; unset would only show as a 120 s timeout
   local bracket body ref a b led stamp prompt record=$LAB_DIR/twin-fault.json
-  local -a prompts=("Name one colour.")
+  # Injected mode: a greeting, which the 0.5B referee decides at its first word (margin 5.4 against the 4.41 it needs, measured
+  # on CPU; "Name one colour." left it inconclusive, loop#758). It shows the easy case only.
+  local -a prompts=("Hello!")
   if [ "$TWIN_DIFF" = natural ]; then
     record=$LAB_DIR/twin-natural.json
     # Open-ended, so two honest twins have room to differ; each try is one more paid ask only if the twin sells.
