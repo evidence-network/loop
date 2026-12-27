@@ -386,7 +386,8 @@ class LoopTest(unittest.TestCase):
                          "run steps/goose.setup.sh, steps/01-seal.setup.sh, steps/12-join.setup.sh and "
                          "steps/capsule-cli.setup.sh")
     def test_goose_with_its_tools_passes_steps_01_03_04_05_06_07_12_and_02_when_its_driver_is_there_and_keeps_every_other_row_not_checked(self):
-        r = self.loop("--ecosystem", "goose", "--strict", env={"LOOP_STEPS_DIR": str(ROOT / "steps"),
+        # --no-install: the tests beside this one use the same tools, which a reinstall here would pull from under them
+        r = self.loop("--ecosystem", "goose", "--strict", "--no-install", env={"LOOP_STEPS_DIR": str(ROOT / "steps"),
                                                                "LOOP_TOOLS": str(GOOSE_TOOLS.parent)},
                       timeout=1500)  # the rehearsal waits for the nodes' cadence tick and asks within PT2M
         self.assertEqual(r.returncode, 0, r.stderr)
