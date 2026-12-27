@@ -4,12 +4,16 @@ import http.server
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+from local_http import LocalHTTPServer  # noqa: E402
+
 DEPS = ROOT / "steps" / "deps.sh"
 MODULE = "github.com/action-state-group/no-such-module"
 
@@ -29,7 +33,7 @@ class GoAsgTest(unittest.TestCase):
     def setUp(self):
         self._t = tempfile.TemporaryDirectory()
         self.dir = Path(self._t.name)
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Missing)
+        self.server = LocalHTTPServer(("127.0.0.1", 0), Missing)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.proxy = f"http://127.0.0.1:{self.server.server_address[1]}"
 
