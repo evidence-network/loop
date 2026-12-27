@@ -623,6 +623,22 @@ class LiveTest(Tmp):
         self.assertIn("matches_issued", r["detail"])
 
 
+class FreshPairTest(unittest.TestCase):
+    def test_a_daily_run_judges_only_a_pair_made_since_it_began(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.assertIsNone(step.no_fresh_pair(out, "lab-twins-20261223T073628Z"), "no daily run: the saved pair is judged")
+            day = out / "twin-day.json"
+            day.write_text(json.dumps({"since": "2026-12-28T13:10:00Z", "reason": None}))
+            self.assertIsNone(step.no_fresh_pair(out, "lab-twins-20261228T131500Z"))
+            for bracket in ("lab-twins-20261223T073628Z", "lab-twins-20261228T130959Z", None, "other"):
+                self.assertIn("since the run began", step.no_fresh_pair(out, bracket), bracket)
+            day.write_text(json.dumps({"since": "2026-12-28T13:10:00Z", "reason": "lab.sh twins exited 4"}))
+            self.assertEqual(step.no_fresh_pair(out, "lab-twins-20261228T131500Z"), "lab.sh twins exited 4")
+            day.write_text("{")
+            self.assertIn("does not read", step.no_fresh_pair(out, "lab-twins-20261228T131500Z"))
+
+
 class VerdictSentenceTest(unittest.TestCase):
     def test_the_verdict_word_and_the_pairs_day_are_said(self):
         ok = {"result_signed": {"ok": True, "detail": ""}}

@@ -40,7 +40,7 @@ os.makedirs(step_dir, exist_ok=True)
 nc = [{"what": "stub", "why": "stub", "issue": "evidence-network/loop#193"}] if result == "NOT_CHECKED" else []
 open(os.path.join(step_dir, "proof.txt"), "w").write("stub proof\n")
 finding.write(step_dir, result=result, population="live", asserts="stub " + os.path.basename(step_dir), pinned=[],
-              proof=["proof.txt"], detail="stub", not_checked=nc, started="2026-11-01T00:00:00Z")
+              proof=["proof.txt"], detail=(sys.argv[3:] or ["stub"])[0], not_checked=nc, started="2026-11-01T00:00:00Z")
 '''
 
 STUB_LAB = r'''#!/usr/bin/env bash
@@ -77,7 +77,14 @@ case "$cmd" in
   deal) w 05-deal PASS ;;
   bundles) ;;
   settle) w 06-settle PASS ;;
-  dispute) [ -n "${STUB_NO_09:-}" ] && exit 3; w 09-dispute PASS ;;
+  twins) exit "${STUB_TWINS_RC:-0}" ;;
+  dispute)
+    [ -n "${STUB_NO_09:-}" ] && exit 3
+    day=${LOOP_TWINS_DAY:-}
+    [ -n "$day" ] && echo "twin-day=$(cat "$day")" >> "$STUB_LOG"
+    if [ -n "$day" ] && ! grep -q '"reason": null' "$day"; then
+      python3 -B "$STUB_ROOT/write_finding.py" "$LAB_OUT/09-dispute" NOT_CHECKED "no fresh pair was judged today: stub"
+    else w 09-dispute PASS; fi ;;
   loop) for s in 01-seal 02-book 03-advertise 12-join 07-ask; do w $s PASS; done; w 08-verify NOT_CHECKED ;;
   *) echo "stub lab.sh: unexpected $cmd" >&2; exit 9 ;;
 esac
@@ -469,6 +476,40 @@ class LiveDailyTest(unittest.TestCase):
     def test_a_refusal_does_not_hide_another_regression(self):
         r = self.run_daily(STUB_PAID="402 Payment Required", STUB_NO_09="1")
         self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_the_run_asks_a_fresh_twin_pair_before_the_checkpoint_wait(self):
+        r = self.run_daily(LAB_TWINS="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        log = self.log.read_text()
+        self.assertLess(log.index("\nexchange "), log.index("\ntwins "))
+        self.assertLess(log.index("\ntwins "), log.index("\nadmit "))
+        self.assertIn('"reason": null', log)
+        self.assertFalse((self.lab / "twins-missed").exists())
+
+    def test_one_day_without_a_pair_is_not_checked_and_the_second_is_red(self):
+        r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
+        self.assertEqual(r.returncode, 0, r.stderr)  # the gate's 09 PASS -> NOT_CHECKED is the missed pair
+        day = json.loads((self.lab / "twin-day.json").read_text())
+        self.assertEqual(day["reason"], "lab.sh twins exited 4")
+        self.assertTrue((self.lab / "twins-missed").exists())
+        r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
+        self.assertEqual(r.returncode, 0, r.stderr)  # a rerun of the same day is not a second day
+        mark = self.lab / "twins-missed"
+        for before, rc in (("2020-01-01", 0), (time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400)), 1),
+                           (time.strftime("%Y-%m-%d twice", time.gmtime(time.time() - 86400)), 1)):  # a third day
+            mark.write_text(before + "\n")
+            r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
+            self.assertEqual(r.returncode, rc, before + ": " + r.stderr)
+        self.assertIn("nor yesterday", r.stdout + r.stderr)
+        r = self.run_daily(LAB_TWINS="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.lab / "twins-missed").exists())
+
+    def test_a_refused_exchange_asks_no_pair(self):
+        r = self.run_daily(LAB_TWINS="1", STUB_PAID="402 Payment Required")
+        self.assertEqual(r.returncode, 8, r.stderr)
+        self.assertNotIn("\ntwins ", self.log.read_text())
+        self.assertIn("so the pair was not asked", self.log.read_text())
 
     def test_refuses_when_the_lock_exists(self):
         (self.lab / "run" / "LIVE_RUN").write_text("{}\n")
