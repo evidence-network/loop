@@ -43,6 +43,20 @@ fetch_dep() {
 # keeps this output in a log opens to the person). The checksum database cannot know a commit the proxy lacks: when it says
 # so too, that repository alone goes without it (go.sum still checks what a build lists), with a line saying so. Settings are read with `go env`, so `go env -w`
 # ones count, the user's are added to and never dropped, and a proxy list with no `direct` in it is left as it is.
+# The module the proxy of `$2` (the list tried) said it lacks in the log `$1`: an ASG one as its repository, any other as
+# its path (Go writes a capital as `!` and the small letter). Nothing when the answer is not from that list.
+_go_asg_lacked() {
+  local url p
+  url=$(sed -nE 's#.*reading ([^ ]*)/@v/[^ ]*: (404 Not Found|410 Gone).*#\1#p' "$1" | head -n 1)
+  for p in $(printf '%s' "$2" | tr ',|' '  '); do
+    case $url in
+      "${p%/}/"*) printf '%s\n' "${url#"${p%/}/"}" |
+        awk '{ o = ""; for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); if (c == "!") c = toupper(substr($0, ++i, 1)); o = o c } print o }' |
+        sed -E 's#^(github\.com/action-state-group/[^/]+)/.*#\1#'
+        return 0 ;;
+    esac
+  done
+}
 go_asg() {
   local proxy first noproxy nosum missing log rc
   proxy=$(go env GOPROXY) && noproxy=$(go env GONOPROXY) && nosum=$(go env GONOSUMDB) || return 1
@@ -53,10 +67,13 @@ go_asg() {
     rc=0; GOPROXY=$first GONOPROXY=$noproxy GONOSUMDB=$nosum "$@" 2> "$log" || rc=$?
     cat "$log" >&2
     [ "$rc" -ne 0 ] || break
-    missing=$(sed -nE 's#.*reading [^ ]*/(github\.com/action-state-group/[^/ ]+)(/[^ ]*)?/@v/[^ ]*: (404 Not Found|410 Gone).*#\1#p' "$log" | head -n 1)
+    missing=$(_go_asg_lacked "$log" "$first")
     if [ -n "$missing" ] && case ",$noproxy," in *",$missing,"*) false ;; esac; then
       noproxy="${noproxy:+$noproxy,}$missing"
-      _go_asg_say "The Go module proxy does not have a part of ${missing#github.com/} yet, so it is fetched from its repository instead (a large download, up to a few GB)."
+      case $missing in
+        github.com/action-state-group/*) _go_asg_say "The Go module proxy does not have a part of ${missing#github.com/} yet, so it is fetched from its repository instead (a large download, up to a few GB)." ;;
+        *) _go_asg_say "The Go module proxy does not have $missing, so it is fetched from its repository instead." ;;
+      esac
       continue
     fi
     missing=$(sed -nE 's#.*(github\.com/action-state-group/[^/@ ]+)[^@ ]*@[^ ]*: verifying .*#\1#p; s#.*verifying (github\.com/action-state-group/[^/@ ]+)[^@ ]*@.*#\1#p' "$log" | head -n 1)
@@ -68,12 +85,6 @@ go_asg() {
       nosum="${nosum:+$nosum,}$missing"
       _go_asg_say "The Go checksum database does not have that part of ${missing#github.com/} yet either, so it is taken at the exact commit from its repository without that check (go.sum still applies where the build lists it)."
       continue
-    fi
-    # A module of anyone else's that the proxy lacks goes to its repository as it always did: the build again, once, with the
-    # caller's own proxy list.
-    if grep -E 'reading [^ ]*/@v/[^ ]*: (404 Not Found|410 Gone)' "$log" | grep -qv 'github\.com/action-state-group/'; then
-      _go_asg_say "The Go module proxy does not have a module this build needs, so it is run again with direct fetches allowed."
-      rc=0; GOPROXY=$proxy GONOPROXY=$noproxy GONOSUMDB=$nosum "$@" || rc=$?
     fi
     break # something else failed: returned as it is
   done

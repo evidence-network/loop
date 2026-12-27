@@ -94,13 +94,16 @@ printf "\\treading example.com/@v/v1.zip: 404 Not Found\\n" >&2; exit 1
     def test_anothers_module_the_proxy_lacks_keeps_its_direct_fetch(self):
         fake = self.dir / "build"
         fake.write_text(f"""#!/bin/sh
-case "$GOPROXY" in *direct*) echo built; exit 0 ;; esac
-echo "go: example.com/x@v1.0.0: reading {self.proxy}/example.com/x/@v/v1.0.0.info: 404 Not Found" >&2; exit 1
+case ",$GONOPROXY," in *,example.com/Big,*)
+  case ",$GONOPROXY," in *,{MODULE},*) echo built; exit 0 ;; esac
+  echo "go: {MODULE}@v1.0.0: reading {self.proxy}/{MODULE}/@v/v1.0.0.info: 404 Not Found" >&2; exit 1 ;; esac
+echo "go: example.com/Big@v1.0.0: reading {self.proxy}/example.com/!big/@v/v1.0.0.info: 404 Not Found" >&2; exit 1
 """)
         fake.chmod(0o755)
         r, notice = self.run_go(str(fake))
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "built"), r.stderr)
-        self.assertIn("direct fetches allowed", notice)
+        self.assertIn("does not have example.com/Big,", notice)
+        self.assertIn("part of action-state-group/no-such-module", notice)  # found after it, and still handled
 
     def test_another_failure_is_returned_as_it_is(self):
         r, notice = self.run_go("go build ./nothing-here")
