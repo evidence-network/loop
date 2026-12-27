@@ -1812,7 +1812,7 @@ def judge_ledger_proof(out, pop, how, attempt, stem, extract, node_id, request, 
     try:
         info, why = ledger_proof.check(raw, reply, key_id, ledger_proof.CHAIN)
     except FileNotFoundError:
-        return gap("loop-ledger-check is not installed (steps/ledger-check.setup.sh)", LOOP_ISSUE)
+        return gap(ledger_proof.NOT_INSTALLED, LOOP_ISSUE)
     if why:
         return [f"{asker}'s ledger checkpoint does not show the kept copy whole: {why}"], []
     n = ledger_proof.covered(reply)

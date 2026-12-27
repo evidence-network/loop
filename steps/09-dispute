@@ -593,9 +593,10 @@ def outcomes(per_party, held_results):
     return {"results": rows}
 
 
-def verdict_sentence(per_party, bracket, held_results=None):
+def verdict_sentence(per_party, bracket, held_results=None, names=None):
     """The referee's verdict words over the Results judged, and the day of the pair when the bracket is stamped with it
-    (lab.sh twins): a PASS here says the Results check out, not that the referee caught a difference (loop#758)."""
+    (lab.sh twins): a PASS here says the Results check out, not that the referee caught a difference (loop#758). A node
+    id a verdict names is said by its name in `names` ({node_id: name}), with the id in a sentence of its own."""
     # Only a Result whose every check held is the referee's word: an altered copy says what whoever altered it wrote.
     # With `held_results` (the live judge), only a Result that itself names `bracket`: one naming none is judged, but is
     # not this pair's.
@@ -612,7 +613,13 @@ def verdict_sentence(per_party, bracket, held_results=None):
     day = re.match(r"lab-twins-(\d{4})(\d\d)(\d\d)T", bracket or "")
     of = f" on the pair of {'-'.join(day.groups())}" if day else ""
     none = " The referee named neither twin." if words == ["inconclusive"] else ""
-    return f"The referee's verdict{of}: {', '.join(words)}.{none}"
+    named = []
+    for i, word in enumerate(words):
+        node = word[len(CONTRADICTED):] if word.startswith(CONTRADICTED) else None
+        if node in (names or {}):
+            words[i] = f"contradicted {names[node]}"
+            named.append(f" {names[node]} is node {node}.")
+    return f"The referee's verdict{of}: {', '.join(words)}.{none}{''.join(named)}"
 
 
 def held_by(per_party, ledgers_by_name):
@@ -650,7 +657,7 @@ def decide(out, *, population, started):
                              detail=f"{where}: did not hold: {'; '.join(failed)}. {SPEND}", started=started)
     rulings = sorted({f"{n[:8]} {b}" for o in read_json(out / "outcome.json")["results"] for n, b in o["twins"].items()})
     detail = (f"{where}: for each Result each party holds, these held on the proof bytes: {', '.join(CHECKS)}. "
-              f"The Result rules {', '.join(rulings)} (outcome.json). {verdict_sentence(per_party, None)} {MESH_ONLY} Every key is a rehearsal TEST key. "
+              f"The Result rules {', '.join(rulings)} (outcome.json). {verdict_sentence(per_party, None, names={v: k for k, v in ids.items()})} {MESH_ONLY} Every key is a rehearsal TEST key. "
               f"{SPEND} "
               + finding.outside("the twins' served records, which this step reads as committed stand-ins of the "
                                 "records two serving nodes seal (AAC capsules under the rehearsal TEST keys), not "
@@ -889,7 +896,8 @@ def judge_live(pop, out, started):
             result = "PASS"
             details.append(f"for each Result {'judged' if bracket is not None else 'a lab node holds'}, these held "
                            f"on the copied ledgers: {', '.join(CHECKS)}")
-        said = verdict_sentence(per_party, bracket, held_by(per_party, {n: out / n / "ledger" for n in per_party}))
+        said = verdict_sentence(per_party, bracket, held_by(per_party, {n: out / n / "ledger" for n in per_party}),
+                                names={e["node_id"]: e["name"] for e in kept["nodes"] if e.get("node_id")})
         if said:
             details.append(said.rstrip("."))
         (out / "checks.json").write_text(json.dumps(per_party, indent=2, sort_keys=True) + "\n")

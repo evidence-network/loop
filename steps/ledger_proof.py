@@ -33,7 +33,8 @@ KEPT_SUFFIX = ".checkpoint.json"  # beside each kept copy: the node's reply for 
 SHAPE = "ledger_checkpoints"  # the nodes.json member a step that keeps KEPT_SUFFIX files sets to 1 (loop#288)
 CONSOLES = "LOOP_NODE_CONSOLES"  # NAME=URL,...: each population node's own console (lab/lab.sh)
 CONSOLE_ISSUE = "evidence-network/loop: lab/lab.sh gives each node's console (LOOP_NODE_CONSOLES)"
-NOT_INSTALLED = f"{CHECKER} is not installed (steps/ledger-check.setup.sh)"
+NOT_INSTALLED = (f"{CHECKER} is not installed, or was built at another run's commits (run steps/ledger-check.setup.sh with "
+                 "this run's LOOP_DEPS)")
 TOOLS_ISSUE = f"evidence-network/loop: steps/ledger-check.setup.sh installs {CHECKER} where the step runs"
 
 

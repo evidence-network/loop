@@ -447,7 +447,8 @@ def rederive_07_live(m, c):
                                 "rule on 07's extract but cannot show it complete", "issue": LEDGER_ISSUE})
     elif m.ledger_proof.checker() is None:  # 07's verdict rests on that check, so a missing tool is not a result
         raise Unreproducible("step 07: its ledger checkpoint check, run again here",
-                             "loop-ledger-check is not installed where 08 runs (steps/ledger-check.setup.sh)", LIVE_ISSUE)
+                             "loop-ledger-check is not installed where 08 runs, or was built at other commits than the run's "
+                             "(steps/ledger-check.setup.sh)", LIVE_ISSUE)
     return m.conclude(c.work, c.population, *m.judge_reporter(pop, c.work, stop=True), c.started, "reporter")
 
 
@@ -534,7 +535,8 @@ def ledger_relies(c, m, nn, checkpointed):
         return
     if m.ledger_proof.checker() is None:  # the verdict rests on that check, so a missing tool is not a result
         raise Unreproducible(f"step {nn}: its ledger checkpoint checks, run again here",
-                             "loop-ledger-check is not installed where 08 runs (steps/ledger-check.setup.sh)", LIVE_ISSUE)
+                             "loop-ledger-check is not installed where 08 runs, or was built at other commits than the run's "
+                             "(steps/ledger-check.setup.sh)", LIVE_ISSUE)
     c.relies += [
         {"what": f"step {nn}: each line of a node's copied capsules.jsonl is the record its capsule_id names",
          "why": "the checkpoint check takes a chain line's capsule_id as the line states it; it does not recompute "
