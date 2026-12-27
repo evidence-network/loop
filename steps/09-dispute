@@ -78,6 +78,10 @@ Result carries, a Result whose signature holds and that names another bracket
 aside; every other Result is judged (evidence-network/loop#122). The run keeps nodes.json (its nodes, which were read, each announced key) beside
 the copied ledgers and twin-fault.json, and judges only those files
 (judge_live), so step 08 checks each Result again from the proof (loop#188).
+The daily live run (loop#767) names its own record in LOOP_TWINS_DAY ({"since": its
+start, "reason": why `lab.sh twins` made no pair, or null}), copied as twin-day.json:
+only a pair made since that start is judged, and a day without one is NOT_CHECKED
+and says so. The saved pair never stands in.
 Each ledger file is asked for at the node's console (LOOP_NODE_CONSOLES) first
 and copied after, keeping the lines its checkpoint reply covers with the reply
 beside the copy; the judge checks each copy with loop-ledger-check under the key
@@ -805,9 +809,34 @@ def main_live(pop, out, started):
         for f in LEDGER_FILES:
             ledger_proof.keep_checked(consoles.get(name), d / "ledger" / f, out / name / "ledger" / f, f)
     copy_twin_fault(out)
+    day = os.environ.get("LOOP_TWINS_DAY")
+    if day and Path(day).is_file():
+        shutil.copyfile(day, out / TWIN_DAY)
     (out / NODES_FILE).write_text(json.dumps(kept, indent=2, sort_keys=True) + "\n")
     judge_live(pop, out, started)
     return 0
+
+
+TWIN_DAY = "twin-day.json"
+NO_FRESH_PAIR = "no fresh pair was judged today"
+
+
+def no_fresh_pair(out, bracket):
+    """Why a daily run's finding has no pair of its own to judge, or None: it has one, or this is no daily run."""
+    src = Path(out) / TWIN_DAY
+    if not src.is_file():
+        return None
+    try:
+        day = read_json(src)
+        since, reason = day["since"], day["reason"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"{TWIN_DAY} does not read"
+    if reason:
+        return str(reason)
+    made = re.fullmatch(r"lab-twins-(\d{8}T\d{6}Z)(-\d+)?", bracket or "")
+    if not made or made[1] < re.sub(r"[-:]", "", str(since)):
+        return "no Result a lab node holds is of a pair made since the run began"
+    return None
 
 
 def copy_twin_fault(out):
@@ -874,12 +903,17 @@ def judge_live(pop, out, started):
         if aside:
             details.append("set aside, not judged: " + ", ".join(
                 f"{c} Result(s) of bracket {b}" for b, c in sorted(aside.items(), key=lambda x: str(x[0]))))
+    stale = no_fresh_pair(out, bracket)
     result = "NOT_CHECKED"
     (out / "checks.json").unlink(missing_ok=True)
     (out / "outcome.json").unlink(missing_ok=True)
     if not readable:
         not_checked.append(dict(NO_RESULT, why="no lab node's data dir is readable here, so no Result a node holds "
                                                "is in reach; this step never seals one on a live node"))
+    elif stale:
+        said = f"{NO_FRESH_PAIR}: {stale}"
+        details.append(said)
+        not_checked.append(dict(NO_RESULT, why=said))
     elif not any(held.values()):
         not_checked.append(NO_RESULT)
     else:

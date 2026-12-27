@@ -25,6 +25,8 @@
 #      mark taken beside it first; a mark another run holds stops the run with nothing paid (loop#692). If lab-2's request does not succeed, step 06 is written here NOT_CHECKED, stating
 #      the HTTP status seen (loop#321)
 #      Each asker's status goes into the run record (exchange.askers), lab-3's included.
+#      With LAB_TWINS=1, then one lab/lab.sh twins: the pair step 09 judges today (loop#767). A day without one is
+#      09 NOT_CHECKED; the second in a row exits 1.
 #   5. wait LIVE_CHECKPOINT_WAIT seconds (default 360) for each node's checkpoint over the exchange
 #   6. steps 04, 05, bundles, 06, 09, stage 1 (01 02 03 12 07, then 08, which reproduces the earlier ones), 10, 11,
 #      into findings/<UTC date>-live-<N>, N the next unused for that date in findings/, the held runs, the unpacked
@@ -70,6 +72,7 @@
 #   LIVE_STAGE_TIMEOUT    seconds lab.sh stage may take (default 10800: a mesh-llm whose pinned Skippy commit is no release builds its runtime from source, loop#659); LIVE_PUT_TIMEOUT put-staged (default 1200), LIVE_ROLL_TIMEOUT the roll (default 2400), then LIVE_ROLL_GRACE (default 1800)
 #                         for the roll's own rollback after its TERM; LIVE_HARD_LIMIT (default 17400, under entry.sh's 5 h kill) is what each
 #                         of these must still fit in when it starts, or the run stops before touching the lab
+#   LIVE_TWINS_TIMEOUT    seconds lab.sh twins may take, with LAB_TWINS=1 (default 900, at most 3600)
 #   LIVE_EXCHANGE_TIMEOUT seconds lab.sh exchange may take (default 600, at most 3600)
 #   LOOP_LIVE_MARKER      the start day's mark, set by ops/live-ci/entry.sh; none on a run started by hand
 #   LIVE_CHECKPOINT_WAIT  seconds to wait after the exchange (default 360: a node cuts a checkpoint 300 s after activity)
@@ -125,6 +128,7 @@ ROLL_TIMEOUT=${LIVE_ROLL_TIMEOUT:-2400}
 ROLL_GRACE=${LIVE_ROLL_GRACE:-1800}
 HARD_S=${LIVE_HARD_LIMIT:-17400}
 EXCHANGE_TIMEOUT=${LIVE_EXCHANGE_TIMEOUT:-600}
+TWINS_TIMEOUT=${LIVE_TWINS_TIMEOUT:-900}
 ROLL_ON=${LIVE_ROLL:-1}
 DEADLINE_S=${LIVE_DEADLINE:-16800}
 START_S=$(date +%s)
@@ -138,6 +142,7 @@ POP=population/live/population.json
 [[ $STAGE_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_TIMEOUT =~ ^[1-9][0-9]*$ && $PUT_TIMEOUT =~ ^[1-9][0-9]*$ && $ROLL_GRACE =~ ^[1-9][0-9]*$ && $HARD_S =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STAGE_TIMEOUT, LIVE_PUT_TIMEOUT, LIVE_ROLL_TIMEOUT, LIVE_ROLL_GRACE and LIVE_HARD_LIMIT must be positive whole numbers of seconds"
 [[ $STEP_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_STEP_TIMEOUT must be a positive whole number of seconds"
 [[ $REPORT_TIMEOUT =~ ^[1-9][0-9]*$ ]] || refuse 2 "LIVE_REPORT_TIMEOUT must be a positive whole number of seconds"
+[[ $TWINS_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] && [ "$TWINS_TIMEOUT" -le 3600 ] || refuse 2 "LIVE_TWINS_TIMEOUT must be a whole number of seconds from 1 to 3600"
 [[ $EXCHANGE_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] && [ "$EXCHANGE_TIMEOUT" -le 3600 ] || refuse 2 "LIVE_EXCHANGE_TIMEOUT must be a whole number of seconds from 1 to 3600"
 command -v timeout > /dev/null || refuse 2 "needs timeout (GNU coreutils) on PATH"
 
@@ -409,7 +414,7 @@ take_day() { # UTC DATE
 }
 if [ -n "${LOOP_LIVE_MARKER:-}" ]; then
   now_s=$(date -u +%s)
-  first=$(utc_day "$now_s") && last=$(utc_day $((now_s + EXCHANGE_TIMEOUT + 90))) || refuse 2 "cannot tell the exchange's UTC date: nothing is paid"
+  first=$(utc_day "$now_s") && last=$(utc_day $((now_s + EXCHANGE_TIMEOUT + 90 + (${LAB_TWINS:-0} == 1 ? TWINS_TIMEOUT + 30 : 0)))) || refuse 2 "cannot tell the exchange's UTC date: nothing is paid"
   take_day "$first"
   [ "$last" = "$first" ] || take_day "$last"
 fi
@@ -432,6 +437,24 @@ esac
 # lab-3 asks too and pays 1,000 msat, which lab-1 pays back when it settles (step 8b); with no funds it gets 402. Recorded, never judged.
 lab3_status=$(status_line "$LAB_DIR/exchange/lab-3.headers.txt")
 log "lab-3's request to lab-1 got '${lab3_status:-no HTTP answer}'"
+
+# --- 4b. today's twin pair (loop#767) -------------------------------------------------------------------------------
+# Before the checkpoint wait, so the pair needs no wait of its own. Step 09 judges this pair and no saved one.
+twins_day=""
+if [ "${LAB_TWINS:-}" = 1 ]; then
+  twins_why=""
+  if [ -n "$refused" ]; then
+    twins_why="the paid exchange was refused, so the pair was not asked"
+  else
+    bounded_for "$TWINS_TIMEOUT" 30 "$LAB_SH" twins
+    twins_rc=$?
+    [ "$twins_rc" = 0 ] || twins_why="lab.sh twins exited $twins_rc"
+  fi
+  [ -z "$twins_why" ] || log "no twin pair today: $twins_why"
+  twins_day=$LAB_DIR/twin-day.json
+  printf '{"since": "%s", "reason": %s}\n' "$STARTED_AT" "${twins_why:+\"$twins_why\"}${twins_why:-null}" > "$twins_day" \
+    || refuse 2 "cannot write $twins_day"
+fi
 
 # --- 5. the checkpoints ---------------------------------------------------------------------------------------------
 log "waiting ${WAIT}s for the checkpoints"
@@ -479,7 +502,7 @@ if [ -z "$refused" ]; then
 else
   settle_refused || refuse 6 "cannot write step 06's NOT_CHECKED finding"
 fi
-bounded "$LAB_SH" dispute; ensure_finding 09-dispute $?
+bounded env LOOP_TWINS_DAY="$twins_day" "$LAB_SH" dispute; ensure_finding 09-dispute $?
 bounded "$LAB_SH" loop || log "lab.sh loop exited $?"
 bounded env LAB_DIR="$LAB_DIR" "$STEPS/10-judge" --population "$ROOT/population/live" --out "$OUT/10-judge"; ensure_finding 10-judge $?
 # Never past the run's own limit: 900 s of it stay for the checks and the pack.
@@ -518,7 +541,25 @@ fi
 rm -f "$gate"
 # With no paid exchange, 06 PASS -> NOT_CHECKED is that, not a regression of the step. Anything else the gate says
 # (another step, a pin, a baseline it cannot read) still counts.
-gate_other=$(grep -v -x -e 'mesh step 06: PASS -> NOT_CHECKED' -e '' <<< "$gate_out")
+excused=(-e '')
+[ -z "$refused" ] || excused+=(-e 'mesh step 06: PASS -> NOT_CHECKED')
+# One day without a fresh pair is said by step 09 and is no regression; the second in a row turns the run red.
+missed=$LAB_DIR/twins-missed
+missed_twice=""
+if [ -n "$twins_day" ]; then
+  if grep -q 'no fresh pair was judged today' "$OUT/09-dispute/finding.json" 2> /dev/null; then
+    if [ -e "$missed" ]; then
+      missed_twice=1
+      log "no fresh pair was judged today, nor on the run before ($(cat "$missed")): the run is red"
+    else
+      excused+=(-e 'mesh step 09: PASS -> NOT_CHECKED')
+    fi
+    echo "$NAME" > "$missed"
+  else
+    rm -f "$missed"
+  fi
+fi
+gate_other=$(grep -v -x "${excused[@]}" <<< "$gate_out")
 
 # --- 8b. lab-3's next charge ----------------------------------------------------------------------------------------
 # After every step has read the books: a payment now falls before the next run's window. Its outcome is recorded and
@@ -664,6 +705,7 @@ for step, result in steps.items():
     print(step, result)
 PY
 log "done: $OUT_DIR/$NAME.tgz ($(cut -c1-12 "$OUT_DIR/$NAME.tgz.sha256")), gate check rc $gate_rc"
-if [ "$gate_rc" != 0 ] && { [ -z "$refused" ] || [ -n "$gate_other" ] || [ -z "$gate_out" ]; }; then exit 1; fi
+if [ "$gate_rc" != 0 ] && { [ -n "$gate_other" ] || [ -z "$gate_out" ]; }; then exit 1; fi
+[ -z "$missed_twice" ] || exit 1
 [ -n "$refused" ] && exit 8
 exit 0
