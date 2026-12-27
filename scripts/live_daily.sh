@@ -556,7 +556,7 @@ if [ -n "$twins_day" ]; then
   if grep -q 'no fresh pair was judged today' "$OUT/09-dispute/finding.json" 2> /dev/null; then
     today=${STARTED_AT%%T*}
     before=$(cat "$missed" 2> /dev/null)
-    yesterday=$(utc_day $(($(date -u +%s) - 86400 - ($(date +%s) - START_S))))
+    yesterday=$(python3 -c 'import datetime, sys; print(datetime.date.fromisoformat(sys.argv[1]) - datetime.timedelta(1))' "$today")
     if [ "${before% twice}" = "$yesterday" ] || [ "$before" = "$today twice" ]; then
       missed_twice=1
       log "no fresh pair was judged today, nor yesterday: the run is red"
