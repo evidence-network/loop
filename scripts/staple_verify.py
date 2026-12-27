@@ -8,7 +8,8 @@ capsule-cli's own words.
 
 Usage: staple_verify.py COMMITMENT.json NODE_KEY_ID_HEX
 
-Steps 03 and 12 call verify(). The binary is the capsule-cli release versions.lock pins, built by
+Steps 03 and 12 call verify(). A card written under evidence-interop/0 or /1 is read by the fixed older capsulectl
+(steps/older_reader.py); any other by the capsulectl of versions.lock's `staple-reader` row, built by
 steps/capsule-cli.setup.sh into ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/capsule-cli/bin/capsulectl
 (CAPSULE_CLI names another file). The keys come from the loop's own records, never from the staple: the
 sender's key is the node key the carrier lists, and each card's checkpoint key is the one its commitment
@@ -46,6 +47,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_commitment as cc  # noqa: E402
 import history_cards as hc  # noqa: E402
+sys.path.insert(1, str(ROOT / "steps"))
+import older_reader  # noqa: E402
 
 SIGNATURE_PROPERTIES = (
     "card_digest", "card_form", "checkpoint_anchor", "checkpoint_consistency", "checkpoint_key",
@@ -83,7 +86,7 @@ def binary():
 
 
 @contextlib.contextmanager
-def plugin_env(required=False):
+def plugin_env(required=False, book=None):
     """The environment `capsulectl verify --history` runs with. capsulectl has no built-in Standard History check since
     capsulectl v0.1.19 (capsule-evidence#962): a standard_history/1 card is checked by the checker a plugin declares, and with none
     found it is "not checked" and reports no history_properties. Because that answer decides ACCEPTED, capsulectl loads a checker
@@ -94,7 +97,7 @@ def plugin_env(required=False):
     stands in for it; an injected test binary runs as it is. loop#650."""
     env = dict(os.environ)
     tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache/evidence-network-loop"))
-    book = tools / "bin/capsulectl-book"
+    book = Path(book) if book else tools / "bin/capsulectl-book"  # `book`: the older reader's own plugin
     if not book.is_file():
         if required:
             raise FileNotFoundError(f"the pinned capsulectl-book is not installed ({book}; steps/12-join.setup.sh)")
@@ -114,15 +117,59 @@ def plugin_env(required=False):
         yield env
 
 
+def older(reply):
+    """The older interop version a decoded reply was written under, or None for one the built capsulectl reads. A reply naming
+    no profile is evidence-interop/0 (steps/older_reader.py)."""
+    profile = (reply or {}).get("profile") or older_reader.PROFILES[0]
+    return profile if profile in older_reader.PROFILES else None
+
+
+absent = []  # why a card went unread for want of a reader; step 08 clears it before a judgment and reads it after
+
+
+def reader_for(replies, binary_path=None):
+    """(executable, its older_reader.Reader or None, why none can read them). One capsulectl reads a whole commitment, so
+    replies that need different ones are not checked. An injected binary (a test's, or CAPSULE_CLI) reads everything."""
+    if binary_path or os.environ.get("CAPSULE_CLI"):
+        return binary_path or binary(), None, None
+    versions = {older(r) for r in replies}
+    if None in versions and len(versions) > 1:
+        return None, None, ("its stapled cards were written under different interop versions and no one capsulectl reads both "
+                            "(a node writes all its cards with one release)")
+    if versions == {None}:
+        return binary(), None, None  # None when not installed: verify() records that
+    try:
+        reader = older_reader.choose(binary() or "", sorted(versions)[0])
+    except older_reader.Missing as e:
+        absent.append(str(e))
+        return None, None, str(e)
+    return reader.core, reader, None
+
+
 def pinned_version():
     """The capsule-cli the run resolved (versions.lock's capsule-cli row floats on main: its commit, from the run's snapshot, LOOP_DEPS)
     or, for a fixed row, its release tag; None when the lock has no such row or the run has no snapshot."""
-    sys.path.insert(0, str(ROOT / "steps"))
     import finding
     try:
-        return finding.need("capsule-cli")[1]
+        return finding.need("staple-reader")[1]
     except (KeyError, finding.Unresolved):
         return None
+
+
+def read_by(reader):
+    """The capsulectl a finding names for a card it checked: the built one by its commit, the older one by its release."""
+    if reader:
+        return "capsulectl of {1}".format(*older_reader.finding.need(older_reader.ROW))
+    return f"capsulectl {pinned_version()}"
+
+
+def reader_name(commitment_path):
+    """read_by() of the capsulectl verify() would hand this commitment's cards to."""
+    try:
+        entries = hc.entries(json.loads(Path(commitment_path).read_text()))
+    except (OSError, ValueError):
+        entries = []
+    return read_by(reader_for([hc.card_answer(e) for e in entries])[1])
 
 
 def unchecked(why, legacy=False):
@@ -144,11 +191,16 @@ def verify(commitment_path, node_key_id, binary_path=None):
         return unchecked(f"capsule-cli {pinned_version()} verifies the staples of an {hc.PROFILE_1} only: it refuses the "
                          f"key flags for a commitment of any other profile ({doc.get('profile') if isinstance(doc, dict) else 'none'}), "
                          "and without them checks no signature", legacy=True)
-    exe = binary_path or binary()
-    if exe is None:
-        return unchecked(f"the pinned capsule-cli {pinned_version()} is not installed ({SETUP})")
     if not entries:
         return unchecked("the commitment staples no history card")
+    exe, reader, why = reader_for([hc.card_answer(e) for e in entries], binary_path)
+    if why:
+        return unchecked(why)
+    if exe is None:
+        absent.append(f"the staple reader {pinned_version()} is not installed ({SETUP})")
+        return unchecked(absent[-1])
+    if reader:
+        reader.checks()
     # One run per distinct checkpoint key, each card judged by the run that holds only its own entry's key: capsulectl
     # accepts a card signed by any key it is given, so a union would let one entry's key vouch for another's card.
     by_key = {}
@@ -197,15 +249,24 @@ def verify(commitment_path, node_key_id, binary_path=None):
         missing.append("capsule-cli reported no staple")
     state = "FAIL" if errors else "NOT_CHECKED" if missing else "PASS"
     return {"state": state, "errors": errors, "not_checked": missing, "outside": sorted(outside),
-            "report": report if staples else None, "legacy": False}
+            "report": report if staples else None, "legacy": False, "by": read_by(reader)}
 
 
 def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None):
     """The same result as verify() for a standard_history/1 staple: its published request and reply bytes, held by
     the node whose key id (hex) is given. `outside` lists the properties a served answer cannot carry."""
-    exe = binary_path or binary()
+    try:
+        reply = json.loads(reply_bytes)
+    except ValueError:
+        reply = None
+    exe, reader, why = reader_for([reply if isinstance(reply, dict) else None], binary_path)
+    if why:
+        return unchecked(why)
     if exe is None:
-        return unchecked(f"the pinned capsule-cli {pinned_version()} is not installed ({SETUP})")
+        absent.append(f"the staple reader {pinned_version()} is not installed ({SETUP})")
+        return unchecked(absent[-1])
+    if reader:
+        reader.checks()
     # The carried form {history, request, reply} hands capsulectl each part's exact octets: request_binding hashes the
     # request octets, so a re-serialised request (escaped non-ASCII, other spacing) would fail for a correct staple.
     try:
@@ -218,11 +279,14 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
         path = Path(tmp) / "staple.json"
         path.write_text(json.dumps(staple))
         try:
-            with plugin_env(required=binary_path is None and not os.environ.get("CAPSULE_CLI")) as env:
+            with plugin_env(required=binary_path is None and not os.environ.get("CAPSULE_CLI"),
+                            book=Path(reader.plugins) / "capsulectl-book" if reader else None) as env:
                 r = subprocess.run([str(exe), "verify", "--history", str(path), "--holder-key", holder_key_id],
                                    capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=env)
             report = json.loads(r.stdout)
         except (OSError, subprocess.TimeoutExpired, ValueError) as e:  # OSError: also a missing pinned plugin
+            if isinstance(e, FileNotFoundError):
+                absent.append(str(e))
             return unchecked(f"standard_history/1: capsule-cli verify --history gave no report ({type(e).__name__}: {e})")
     # capsule-cli judged the bytes from here on. A property it reports FAIL, NOT_PRESENT or leaves out, a reply it does
     # not take as an envelope and an input it refuses are all a staple that is not a good one (a reply with its `sig`
@@ -243,7 +307,7 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
     outside = sorted(prop for group, prop in STANDARD_OUTSIDE if (report.get(group) or {}).get(prop) not in ("PASS", "FAIL"))
     state = "FAIL" if errors else "NOT_CHECKED" if missing else "PASS"
     return {"state": state, "errors": errors, "not_checked": missing, "outside": outside, "report": report,
-            "legacy": False}
+            "legacy": False, "by": read_by(reader)}
 
 
 def main(argv):

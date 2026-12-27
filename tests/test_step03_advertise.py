@@ -114,7 +114,7 @@ class StepTest(unittest.TestCase):
         self.assertIn("evidence-commitment/1 only", f["detail"])
         self.assertIn("a rehearsal stand-in in an evidence-commitment/0", f["detail"])
         # A stand-in staple is the /0 gap, owned by loop#410 (the closed plugin issue #266 owns nothing now).
-        self.assertNotIn("capsule-cli", f["pinned"])
+        self.assertNotIn("staple-reader", f["pinned"])
         self.assertIn(f"The stapled checkpoint of alice, bob: {self.step.CHECKPOINT_BY_DESIGN}.", f["detail"])
         self.assertIn("its signature is not verified here, by design", f["detail"])
         self.assertIn("The staple of bob is a rehearsal stand-in.", f["detail"])
@@ -153,7 +153,8 @@ class StepTest(unittest.TestCase):
 
     def verified_as(self, **got):
         """Run the step with scripts/staple_verify.verify answering `got` for every real (not stand-in) staple."""
-        base = {"state": "PASS", "errors": [], "not_checked": [], "outside": [], "report": {"staples": []}, "legacy": False}
+        base = {"state": "PASS", "errors": [], "not_checked": [], "outside": [], "report": {"staples": []}, "legacy": False,
+                "by": "capsulectl stub"}
         return unittest.mock.patch.object(self.step.sv_, "verify", return_value={**base, **got})
 
     def test_a_staple_the_pinned_verifier_refuses_fails_the_node(self):
@@ -169,10 +170,10 @@ class StepTest(unittest.TestCase):
         with self.verified_as():
             f, out = self.run_step()
         self.assertEqual(f["result"], "PASS", f["detail"])
-        self.assertIn("The stapled history_card/1 of alice verifies with capsule-cli", f["detail"])
+        self.assertIn("The stapled history_card/1 of alice verifies with capsulectl ", f["detail"])
         self.assertEqual([w.split(" is not verified")[0] for w, _ in finding.gaps(f["detail"])],
                          ["the stapled history_card/1 signature (bob)"])  # bob's is a stand-in
-        self.assertIn("capsule-cli", f["pinned"])
+        self.assertIn("staple-reader", f["pinned"])
         self.assertIn("no stapled history card fails its checks", f["asserts"])
         self.assertEqual(finding.check(out.parent), [])
 
@@ -186,7 +187,7 @@ class StepTest(unittest.TestCase):
         self.assertEqual({w.split(" is not verified")[0]: i for w, i in finding.gaps(f["detail"])},
                          {"the stapled history_card/1 signature (alice)": "evidence-network/loop#410",
                           "the stapled history_card/1 signature (bob)": "evidence-network/loop#410"})
-        self.assertIn("capsule-cli", f["pinned"])  # it ran, and gave a report
+        self.assertIn("staple-reader", f["pinned"])  # it ran, and gave a report
 
     def test_planted_policy_digest_mismatch_fails(self):
         f, out = self.run_step(on_alice(alter_policy))
@@ -308,7 +309,7 @@ class NodeSignedTest(unittest.TestCase):
         self.assertEqual([c["stream"] for c in nodes["alice"]["history_cards"]], ["goose/node"])
         self.assertEqual(nodes["bob"]["inputs"], "stand-in")  # a node without one is signed by the harness as before
         # The Goose rehearsal's commitments are G1's: the finding pins goose-g1, and the key they must be under is kept.
-        self.assertEqual(sorted(f["pinned"]), ["capsule-cli", "goose-g1"])
+        self.assertEqual(sorted(f["pinned"]), ["goose-g1", "staple-reader"])
         self.assertIn("alice.node-key.pub.pem", [x["path"] for x in f["proof"]])
         self.assertEqual((out / "alice.node-key.pub.pem").read_bytes(),
                          (self.keys / "alice" / "node-key.pub.pem").read_bytes())
@@ -335,7 +336,7 @@ class NodeSignedTest(unittest.TestCase):
         f, nodes, out = self.staple_run(lambda req, rep: (req, rep))
         self.assertTrue(nodes["alice"]["standard_history"]["verified"])
         self.assertEqual(nodes["alice"]["standard_verify"]["state"], "PASS")
-        self.assertIn("standard_history/1 staple of alice verifies with capsule-cli", f["detail"])
+        self.assertIn("standard_history/1 staple of alice verifies with capsulectl ", f["detail"])
         self.assertNotIn("CheckStaple", f["detail"])
         self.assertTrue((out / "alice.standard-verify.json").is_file())
         self.assertEqual(finding.check(out.parent), [])

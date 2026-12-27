@@ -69,7 +69,8 @@ class StandardMappingTest(unittest.TestCase):
         # With the pinned capsule-cli but no pinned capsulectl-book, a checker in the host's own user root must not stand in (loop#650).
         with tempfile.TemporaryDirectory() as tools, tempfile.TemporaryDirectory() as home, \
                 unittest.mock.patch.dict(os.environ, {"LOOP_TOOLS": tools, "HOME": home}), \
-                unittest.mock.patch.object(staple_verify, "binary", return_value=STUB):
+                unittest.mock.patch.object(staple_verify, "binary", return_value=STUB), \
+                unittest.mock.patch.object(staple_verify, "older", return_value=None):  # a current card: the built reader
             plugin = Path(home) / ".local/lib/capsulectl/plugins/capsulectl-book"
             plugin.parent.mkdir(parents=True)
             plugin.write_bytes(b"an ambient checker")
@@ -80,6 +81,7 @@ class StandardMappingTest(unittest.TestCase):
         self.assertEqual(injected["state"], "PASS")
         self.assertEqual(got["state"], "NOT_CHECKED")
         self.assertIn("capsulectl-book is not installed", got["not_checked"][0])
+        self.assertTrue(any("capsulectl-book" in why for why in staple_verify.absent))  # step 08 does not call this reproduced
 
     def test_a_failing_property_is_a_failure(self):
         os.environ["STUB_MODE"] = "fail"
@@ -107,7 +109,8 @@ class StandardMappingTest(unittest.TestCase):
                          ("NOT_CHECKED", [], ["standard_history/1: responder_trust NOT_CHECKED"]))
 
     def test_no_binary_and_unreadable_bytes_are_not_checked(self):
-        with unittest.mock.patch.object(staple_verify, "binary", return_value=None):
+        with unittest.mock.patch.object(staple_verify, "binary", return_value=None), \
+                unittest.mock.patch.object(staple_verify, "older", return_value=None):
             got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY)
         self.assertEqual(got["state"], "NOT_CHECKED")
         self.assertIn(staple_verify.SETUP, got["not_checked"][0])
@@ -264,39 +267,39 @@ class RealBinaryTest(unittest.TestCase):
 
     def test_the_goose_rehearsals_real_commitments_verify(self):
         for name in ("buyer", "seller"):
-            got = staple_verify.verify(REHEARSAL / f"{name}.commitment.json", commitment(name)["key_id"], REAL)
+            got = staple_verify.verify(REHEARSAL / f"{name}.commitment.json", commitment(name)["key_id"])
             self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []), name)
 
     def test_a_real_history_card_2_commitment_verifies(self):
         # A Goose node's published commitment. capsule-cli reports it as history_card/1 before #787, /2 from it.
-        got = staple_verify.verify(REHEARSAL / "goose.commitment.json", commitment("goose")["key_id"], REAL)
+        got = staple_verify.verify(REHEARSAL / "goose.commitment.json", commitment("goose")["key_id"])
         self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
         self.assertIn(got["report"]["kind"], staple_verify.KINDS)
 
     def test_a_real_standard_history_staple_verifies(self):
-        got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY, REAL)
+        got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, STD_KEY)
         self.assertEqual((got["state"], got["errors"], got["not_checked"]), ("PASS", [], []))
         self.assertEqual(got["report"]["verdict"], "ACCEPTED")
 
     def test_the_published_octets_are_judged_as_they_are_not_reserialised(self):
         # request_binding hashes the request octets: a respaced copy of the same JSON is another request.
         respaced = json.dumps(json.loads(STD_REQUEST), indent=1).encode()
-        got = staple_verify.verify_standard(respaced, STD_REPLY, STD_KEY, REAL)
+        got = staple_verify.verify_standard(respaced, STD_REPLY, STD_KEY)
         self.assertEqual((got["state"], got["errors"]), ("FAIL", ["standard_history/1: request_binding FAIL"]))
 
     def test_a_reply_with_its_signature_removed_is_a_failure(self):
         reply = json.loads(STD_REPLY)
         del reply["sig"]
-        got = staple_verify.verify_standard(STD_REQUEST, json.dumps(reply).encode(), STD_KEY, REAL)
+        got = staple_verify.verify_standard(STD_REQUEST, json.dumps(reply).encode(), STD_KEY)
         self.assertEqual(got["state"], "FAIL", got)
 
     def test_bytes_that_are_not_a_staple_are_a_failure(self):
         for request, reply in ((b"not json", STD_REPLY), (STD_REQUEST, b"{}")):
-            got = staple_verify.verify_standard(request, reply, STD_KEY, REAL)
+            got = staple_verify.verify_standard(request, reply, STD_KEY)
             self.assertEqual(got["state"], "FAIL", got)
 
     def test_a_standard_history_staple_held_under_another_key_is_a_failure(self):
-        got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, "0" * 64, REAL)
+        got = staple_verify.verify_standard(STD_REQUEST, STD_REPLY, "0" * 64)
         self.assertEqual((got["state"], got["errors"]), ("FAIL", ["standard_history/1: responder_trust FAIL"]))
 
     def test_an_altered_standard_history_staple_is_a_failure(self):
@@ -308,12 +311,12 @@ class RealBinaryTest(unittest.TestCase):
         anchor = dict(reply, anchor={"digest": flip(reply["anchor"]["digest"])})
         for name, (req, rep), want in (("nonce", (nonce, reply), "request_binding"), ("signature", (request, sig), "envelope_signature"),
                                        ("anchor", (request, anchor), "anchor_match")):
-            got = staple_verify.verify_standard(json.dumps(req).encode(), json.dumps(rep).encode(), STD_KEY, REAL)
+            got = staple_verify.verify_standard(json.dumps(req).encode(), json.dumps(rep).encode(), STD_KEY)
             self.assertEqual(got["state"], "FAIL", name)
             self.assertIn(f"standard_history/1: {want} FAIL", got["errors"], name)
 
     def test_another_nodes_key_is_a_failure(self):
-        got = staple_verify.verify(REHEARSAL / "buyer.commitment.json", commitment("seller")["key_id"], REAL)
+        got = staple_verify.verify(REHEARSAL / "buyer.commitment.json", commitment("seller")["key_id"])
         self.assertEqual(got["state"], "FAIL")
 
     def test_a_card_altered_after_signing_is_a_failure(self):
@@ -324,8 +327,54 @@ class RealBinaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "commitment.json"
             path.write_text(json.dumps(doc))
-            got = staple_verify.verify(path, doc["key_id"], REAL)
+            got = staple_verify.verify(path, doc["key_id"])
         self.assertEqual(got["state"], "FAIL")
+
+
+class ReaderChoiceTest(unittest.TestCase):
+    """Which capsulectl reads a commitment's cards: by the interop version each reply was written under."""
+
+    def setUp(self):
+        env = unittest.mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CAPSULE_CLI", None)
+        built = unittest.mock.patch.object(staple_verify, "binary", return_value=Path("/built/capsulectl"))
+        built.start()
+        self.addCleanup(built.stop)
+
+    def test_a_new_card_is_read_by_the_built_capsulectl(self):
+        exe, reader, why = staple_verify.reader_for([{"profile": "evidence-interop/3"}] * 2)
+        self.assertEqual((exe, reader, why), (Path("/built/capsulectl"), None, None))
+
+    def test_an_older_card_and_one_naming_no_version_are_read_by_the_older_reader(self):
+        old = staple_verify.older_reader.Reader(Path("/old/capsulectl"), "/old", "evidence-interop/0")
+        for reply in ({"profile": "evidence-interop/0"}, {"profile": "evidence-interop/1"}, {}, None):
+            with unittest.mock.patch.object(staple_verify.older_reader, "choose", return_value=old):
+                self.assertEqual(staple_verify.reader_for([reply]), (old.core, old, None), reply)
+
+    def test_cards_that_need_different_readers_are_not_checked(self):
+        exe, reader, why = staple_verify.reader_for([{"profile": "evidence-interop/3"}, {"profile": "evidence-interop/0"}])
+        self.assertIsNone(exe)
+        self.assertIn("different interop versions", why)
+
+    def test_a_missing_older_reader_is_not_checked_and_says_how_to_get_it(self):
+        missing = staple_verify.older_reader.Missing("no reader: run steps/older-reader.setup.sh")
+        with unittest.mock.patch.object(staple_verify.older_reader, "choose", side_effect=missing):
+            exe, _, why = staple_verify.reader_for([{"profile": "evidence-interop/0"}])
+        self.assertIsNone(exe)
+        self.assertIn("older-reader.setup.sh", why)
+
+    def test_a_card_left_unread_for_want_of_a_reader_is_recorded(self):
+        self.addCleanup(staple_verify.absent.clear)
+        staple_verify.absent.clear()
+        missing = staple_verify.older_reader.Missing("run steps/older-reader.setup.sh")
+        with unittest.mock.patch.object(staple_verify.older_reader, "choose", side_effect=missing):
+            staple_verify.reader_for([{}])
+        self.assertEqual(staple_verify.absent, ["run steps/older-reader.setup.sh"])
+
+    def test_an_injected_binary_reads_everything(self):
+        self.assertEqual(staple_verify.reader_for([{}], "/stub"), ("/stub", None, None))
 
 
 if __name__ == "__main__":

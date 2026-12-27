@@ -103,8 +103,8 @@ stranger's book) gives FAIL; a change to any cited file is also caught by
 
 ## The stapled history_card/1
 
-The commitment's stapled `history_card/1` is run through the pinned capsule-cli (`capsulectl verify --history`,
-`scripts/staple_verify.py`, versions.lock's `capsule-cli`, installed by `steps/capsule-cli.setup.sh`) on every backend
+The commitment's stapled `history_card/1` is run through `capsulectl verify --history`
+`scripts/staple_verify.py`, versions.lock's `staple-reader` or, for a card under `evidence-interop/0` or `/1`, the older reader; installed by `steps/capsule-cli.setup.sh`) on every backend
 that holds the commitment's bytes (doctor, reporter, Goose), under the node key and each card entry's `checkpoint_key`.
 A failing property fails the node; a card that cannot be checked (no binary installed, an entry without a
 `checkpoint_key`) is a not_checked entry. An `evidence-commitment/0` commitment, which the pinned plugin signs today, is

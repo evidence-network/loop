@@ -86,7 +86,7 @@ not hold, and the sha256 of every file 08 read.
 | 06 Settle | `decide` on the copies | node keys; `rail-key.pub.pem` is the repository's rail key | openssl |
 | 07 Ask | `judge_run` and `conclude` | each `advertised/book.json` `node_key`, each advertised commitment's `key_id` | capsulectl, capsulectl-book |
 | 09 Dispute | `decide` | each announced key (alice, bob, the step09 referee and requester) | openssl |
-| 12 Join | `decide` on the cited proof (join.sh's kept exit code, the stranger's book) | each commitment's `key_id` | capsulectl; capsule-cli when the recorded finding pins it |
+| 12 Join | `decide` on the cited proof (join.sh's kept exit code, the stranger's book) | each commitment's `key_id` | capsulectl; the staple reader when the recorded finding pins `staple-reader` (or `capsule-cli`, older findings) |
 | 13 Ask across | `decide` (step 13's own judge: `judge_cells`, step 07's `judge_pair` with `mailbox=True`, on every (asker, responder) cell of the cited tree) and the roll-up; `pairs.json` is written again, row by row, and must be the recorded bytes, so a swapped result, an edited gap or detail, a row left out (a pair the proof lost is a FAIL row) or a changed digest is a FAIL. 13 runs only in the `cross` stage (`loop.sh --stage cross --ecosystem cross`, `STAGE_cross="13 08"`), so 08 reads that stage's own step list | the population's listed keys (`cross.nodes` in `population.json`, which `scripts/cross_rehearsal.py` wrote outside the bundle): each node's advertised commitment `key_id` and its `entries/<key>.json` are that key, never one read from the bundle | capsulectl, capsulectl-book |
 
 ## The steps (live)
