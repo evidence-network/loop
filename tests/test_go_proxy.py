@@ -83,7 +83,6 @@ case ",$GONOPROXY," in *,{MODULE},*) ;; *)
   echo "go: {MODULE}@v1.0.0: reading {self.proxy}/{MODULE}/@v/v1.0.0.info: 404 Not Found" >&2; exit 1 ;; esac
 case ",$GONOSUMDB," in *,{MODULE},*) echo built; exit 0 ;; esac
 echo "go: {MODULE}@v1.0.0: verifying module: checksum mismatch" >&2
-echo "go: downloading x" >&2; echo "" >&2
 echo "reading example.com/@v/v1.zip: 404 Not Found" >&2; exit 1
 """)
         fake.chmod(0o755)

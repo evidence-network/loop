@@ -60,8 +60,10 @@ go_asg() {
       continue
     fi
     missing=$(sed -nE 's#.*(github\.com/action-state-group/[^/@ ]+)[^@ ]*@[^ ]*: verifying .*#\1#p; s#.*verifying (github\.com/action-state-group/[^/@ ]+)[^@ ]*@.*#\1#p' "$log" | head -n 1)
-    # The database's answer must be about this module: on the line that names it or one of the two after (not another module's 404).
-    if [ -n "$missing" ] && grep -A2 -E "verifying .*$missing[/@]|$missing[^ ]*@[^ ]*: verifying" "$log" | grep -qE 'server response: not found|404 Not Found|410 Gone' &&
+    # The database's answer must be about this module: on the line that names it or one of its indented continuation lines, never
+    # on a following line of its own, which is about something else.
+    if [ -n "$missing" ] && awk -v m="$missing" '/^[[:space:]]/ { if (on) print; next } { on = index($0, "verifying ") && (index($0, m "@") || index($0, m "/")); if (on) print }' "$log" |
+       grep -qE 'server response: not found|404 Not Found|410 Gone' &&
        case ",$noproxy," in *",$missing,"*) true ;; *) false ;; esac && case ",$nosum," in *",$missing,"*) false ;; esac; then
       nosum="${nosum:+$nosum,}$missing"
       _go_asg_say "The Go checksum database does not have that part of ${missing#github.com/} yet either, so it is taken at the exact commit from its repository without that check (go.sum still applies where the build lists it)."
