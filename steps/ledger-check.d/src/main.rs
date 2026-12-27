@@ -381,7 +381,8 @@ mod tests {
         assert!(check(&copy, &reply, &key(), None).unwrap_err().contains("not a checkpointed ledger file"));
     }
 
-    /// Writes the fixture tests/fixtures/ledger-check uses: LEDGER_FIXTURE_DIR=<dir> cargo test -- fixture
+    /// Writes a current-form sample: LEDGER_FIXTURE_DIR=<dir> cargo test -- fixture. The committed
+    /// tests/fixtures/ledger-check is the draft -01 sample, signed before checkpointed-local-log#459: not this one.
     #[test]
     fn fixture() {
         let Ok(dir) = std::env::var("LEDGER_FIXTURE_DIR") else { return };
