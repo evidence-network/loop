@@ -236,10 +236,14 @@ modules=$(awk '/^ *run: python3 -B scripts\/unittest_parallel\.py modules tests\
 if [ "$full" = 0 ]; then
   # Of those modules, the ones this change can affect run here too, with the tools the site job's setups just built: the
   # reports step runs without tools, where they skip, and loop.yml is no pull-request check (loop#760).
+  # A change of loop.yml itself (its list, its setups) runs the whole list.
+  git diff --quiet "$(git merge-base origin/main HEAD)" -- .github/workflows/loop.yml || selected=ALL
+  # (check-tool-tests: begin)
   tool_tests=""
   for m in $modules; do
     case " $(echo $selected) " in *" ALL "* | *" ${m#tests.} "*) tool_tests="$tool_tests $m" ;; esac
   done
+  # (check-tool-tests: end)
   if [ -n "$tool_tests" ]; then
     step "loop (loop.yml): the step tests this change can affect, with the pinned tools"
     # shellcheck disable=SC2086 # one word per module

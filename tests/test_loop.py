@@ -378,7 +378,7 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(self.finding("05-deal", out)["result"], "FAIL")  # 05 has a Goose input now
         self.assertEqual(self.finding("09-dispute", out)["result"], "NOT_CHECKED")  # 09 has none yet
 
-    @unittest.skipUnless((GOOSE_TOOLS / "venv" / "bin" / "python").is_file()
+    @unittest.skipUnless(os.environ.get("LOOP_REQUIRE_TOOLS") or (GOOSE_TOOLS / "venv" / "bin" / "python").is_file()
                          and (GOOSE_TOOLS / "bin" / "capsulectl-deal").is_file()
                          and (GOOSE_TOOLS.parent / "01-seal" / "bin" / "cross_language").is_file()
                          and (GOOSE_TOOLS.parent / "bin" / "capsulectl").is_file()
