@@ -69,6 +69,12 @@ go_asg() {
       _go_asg_say "The Go checksum database does not have that part of ${missing#github.com/} yet either, so it is taken at the exact commit from its repository without that check (go.sum still applies where the build lists it)."
       continue
     fi
+    # A module of anyone else's that the proxy lacks goes to its repository as it always did: the build again, once, with the
+    # caller's own proxy list.
+    if grep -E 'reading [^ ]*/@v/[^ ]*: (404 Not Found|410 Gone)' "$log" | grep -qv 'github\.com/action-state-group/'; then
+      _go_asg_say "The Go module proxy does not have a module this build needs, so it is run again with direct fetches allowed."
+      rc=0; GOPROXY=$proxy GONOPROXY=$noproxy GONOSUMDB=$nosum "$@" || rc=$?
+    fi
     break # something else failed: returned as it is
   done
   rm -f "$log"
