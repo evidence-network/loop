@@ -593,12 +593,20 @@ def outcomes(per_party, held_results):
     return {"results": rows}
 
 
-def verdict_sentence(per_party, bracket):
+def verdict_sentence(per_party, bracket, held_results=None):
     """The referee's verdict words over the Results judged, and the day of the pair when the bracket is stamped with it
     (lab.sh twins): a PASS here says the Results check out, not that the referee caught a difference (loop#758)."""
     # Only a Result whose every check held is the referee's word: an altered copy says what whoever altered it wrote.
-    words = sorted({str(r["verdict"]) for rs in per_party.values() for r in rs
-                    if all(c is not None and c["ok"] for c in r.get("checks", {}).values()) and r.get("checks")})
+    # With `held_results` (the live judge), only a Result that itself names `bracket`: one naming none is judged, but is
+    # not this pair's.
+    def of_pair(p, r):
+        if held_results is None or bracket is None:
+            return True
+        b = attestation(held_results.get((p, r["held"])) or {}).get("adjudication")
+        return isinstance(b, dict) and b.get("twin_bracket_id") == bracket
+
+    words = sorted({str(r["verdict"]) for p, rs in per_party.items() for r in rs
+                    if of_pair(p, r) and all(c is not None and c["ok"] for c in r.get("checks", {}).values()) and r.get("checks")})
     if not words:
         return ""
     day = re.match(r"lab-twins-(\d{4})(\d\d)(\d\d)T", bracket or "")
@@ -881,8 +889,9 @@ def judge_live(pop, out, started):
             result = "PASS"
             details.append(f"for each Result {'judged' if bracket is not None else 'a lab node holds'}, these held "
                            f"on the copied ledgers: {', '.join(CHECKS)}")
-        if any(per_party.values()):
-            details.append(verdict_sentence(per_party, bracket).rstrip("."))
+        said = verdict_sentence(per_party, bracket, held_by(per_party, {n: out / n / "ledger" for n in per_party}))
+        if said:
+            details.append(said.rstrip("."))
         (out / "checks.json").write_text(json.dumps(per_party, indent=2, sort_keys=True) + "\n")
         (out / "outcome.json").write_text(json.dumps(
             outcomes(per_party, held_by(per_party, {n: out / n / "ledger" for n in per_party})),

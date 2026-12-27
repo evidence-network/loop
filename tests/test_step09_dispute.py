@@ -633,6 +633,9 @@ class VerdictSentenceTest(unittest.TestCase):
                                                 "b": [{"verdict": "corroborated", "checks": {"matches_issued": {"ok": False}}}]}, "x/pair-1"),
                          "The referee's verdict: contradicted:lab-4.")
         self.assertEqual(step.verdict_sentence({"a": []}, None), "")
+        # An older Result that names no bracket is judged but never said to be this pair's.
+        unnamed = {"a": [{"held": 1, "verdict": "corroborated", "checks": ok}]}
+        self.assertEqual(step.verdict_sentence(unnamed, "lab-twins-20261223T073628Z", {("a", 1): {}}), "")
 
 
 if __name__ == "__main__":
