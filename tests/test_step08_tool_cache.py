@@ -46,7 +46,7 @@ class StaleTest(unittest.TestCase):
 
     def driver(self, commit, name="02-book"):
         path = self.program(self.tools / name / "bin" / f"loop-step{name[:2]}-{name[3:]}")
-        Path(f"{path}.commits").write_text(f"evidencebook {commit}\ncheckpointed-local-log {commit}\n")
+        Path(f"{path}.commits").write_text(f"capsule-evidence-store {commit}\ncheckpointed-local-log {commit}\n")
         return path
 
     def capsulectl(self, core, plugin):
