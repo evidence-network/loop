@@ -1,0 +1,43 @@
+{
+  "asserts": "a capsule sealed by the Goose node (evidencebook's python/examples/goose, loop_seal, sealed by its capsulectl-deal profile) with the node's key verifies Class 1 in the AAC Go verifier, its capsule_id recomputes, its key_id is the node's key, its producer signature verifies in the AAC Go verifier under that key (on a live node, the key its nodes/<node_id>.json publishes), its effect reads effect_attestation runtime_claimed (sealed in the producer's own process) and it carries model_attestation",
+  "detail": "node goose-2: Class 1 ok in Go, capsule_id recomputed, effect_attestation runtime_claimed, model_attestation present, key_id is the node's key; producer signature authored under 33711789812249a6e93d0edcadfa8899796ef9769b484cc920d0c8c4c0287d8e, the key the node publishes; the sealed call is the step's placeholder model (rehearsal/rehearsal-model), not a real inference",
+  "finished": "2026-12-27T16:29:25Z",
+  "name": "seal",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "b8e2545e4442fc953b3a5e55a49dbab88ba50e68",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "goose-g1": {
+      "ref": "e6649809f8ec6c51edf523fe4f1f15f8df165fc0",
+      "repository": "action-state-group/actionstate"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "capsule.json",
+      "sha256": "5462235e0bea13deac951e8cd25adbf975460fc0a70dbe4efb9a8f56483163cd"
+    },
+    {
+      "path": "verifier.json",
+      "sha256": "89f0269bfb192dd2732442b29c68a079a4d38c75a833f42f0795c4dae9b544d2"
+    },
+    {
+      "path": "checks.json",
+      "sha256": "2ce8b9ab5077da2c87fd66e5feea90e1a2829b351a08388316585dbdb2f1c021"
+    },
+    {
+      "path": "node-key.pub.pem",
+      "sha256": "5024f88e638df6802b612c70c49b6439740fceed8e2ddb2d1103187c8ca010a0"
+    },
+    {
+      "path": "goose-run.log",
+      "sha256": "45d3db2419889eedc69a09c565fc3f3c8ccee40db5ee9228cfb1cfde0e08451c"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-27T16:29:25Z",
+  "step": "01"
+}
