@@ -134,7 +134,10 @@ demo-capsules Mesh-LLM/capsules-plugin 251f6eb25322d636df178db6b69b52d928e33514
 # The capsulectl v0.1.1 release (2026-11-27; commit 2ca6e8aa, which carries #933's 1372f2ea, the previous pin, loop#499):
 # steps/goose.setup.sh fetches the tag as refs/tags/capsulectl/v0.1.1, and the Goose runs record that tag as the revision
 # the steps compare with this pin (steps/finding.py checkout_ref; loop#501). The lab's Goose nodes take it at their next roll.
-goose-g1 action-state-group/actionstate main
+# 2026-12-27, held at the commit before actionstate#3289 (19624e90, evidence-interop/3 only): with it a Goose node writes the
+# new log format, and the history card checker this loop builds calls its card checkpoint_invalid (steps 03 and 12 FAIL).
+# Back to main when the checker reads that format.
+goose-g1 action-state-group/actionstate e6649809f8ec6c51edf523fe4f1f15f8df165fc0
 # The admission command a Goose node's deal agreement cites (`capsule-engine admission evaluate`): capsule-engine
 # go/v0.6.0, the commit evidencebook's CI runs the Goose node with (ci.yml, the goose job). Built by steps/goose.setup.sh.
 capsule-engine action-state-group/capsule-engine main
