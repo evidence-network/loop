@@ -74,7 +74,7 @@ class SetupUsesChosenDirTest(unittest.TestCase):
 
     def test_goose_builds_the_deal_plugin_from_the_chosen_directory(self):
         code = (ROOT / "steps" / "goose.setup.sh").read_text()
-        self.assertIn('cd "$MOD" && GOFLAGS=-mod=mod go build -modfile="$MODFILE"', code)
+        self.assertIn('cd "$MOD" && GOFLAGS=-mod=mod go_asg go build -modfile="$MODFILE"', code)
         self.assertIn('-o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal', code)
 
 

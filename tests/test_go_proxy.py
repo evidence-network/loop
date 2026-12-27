@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DEPS = ROOT / "steps" / "deps.sh"
 MODULE = "github.com/action-state-group/no-such-module"
 
 
@@ -42,10 +43,10 @@ class GoAsgTest(unittest.TestCase):
         base = {k: v for k, v in os.environ.items() if not k.startswith("GO")}
         base.update(HOME=str(self.dir), GOPATH=str(self.dir / "gopath"), GOENV=str(self.dir / "goenv"), GOTOOLCHAIN="local",
                     GOPROXY=f"{self.proxy},direct", GOSUMDB="off", GOFLAGS="-modcacherw", GIT_ALLOW_PROTOCOL="none",
-                    ROOT=str(ROOT), LOOP_NOTICE_FD="3")
+                    DEPS=str(DEPS), LOOP_NOTICE_FD="3")
         base.update(env)
         base = {k: v for k, v in base.items() if v is not None}
-        script = f'exec 3>"$HOME/notice"; . "$ROOT/steps/deps.sh"; go_asg {command}'
+        script = f'exec 3>"$HOME/notice"; . "$DEPS"; go_asg {command}'
         r = subprocess.run(["bash", "-euc", script], cwd=self.dir, env=base, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=120)
         return r, (self.dir / "notice").read_text()
