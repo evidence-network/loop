@@ -158,9 +158,9 @@ PARTS = (("Purchase", ("05", "06")), ("Seller's history card", ("07", "12")))
 
 
 # Why a refusal in step 07 is the expected answer (loop#609): printed only when step 07 passed.
-STRANGERS = ("Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger. A stranger is "
-             "refused the records of a deal, with a signed refusal: that is the expected answer even between this buyer and "
-             "seller, and it does not affect the receipt.")
+STRANGERS = ("Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger, the other side of "
+             "this deal included. The refused request asked about the asker's own record of joining, not about this purchase: "
+             "a signed refusal is the expected answer, and it does not affect the receipt.")
 
 
 def receipt_rows(receipt):

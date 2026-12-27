@@ -31,7 +31,7 @@ Purchase, part 2 of 2: each side asks the other for records, then waits about 2 
 
 Purchase (steps 05 and 06): checked.
 Seller's history card (steps 07 and 12): checked.
-Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger. A stranger is refused the records of a deal, with a signed refusal: that is the expected answer even between this buyer and seller, and it does not affect the receipt.
+Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger, the other side of this deal included. The refused request asked about the asker's own record of joining, not about this purchase: a signed refusal is the expected answer, and it does not affect the receipt.
 
 Purchase: yes (simulated payment, no money moved). Bought: 1k tokens of AI-written text (a token is part of a word) for 0.50 USD (simulated). The buyer (key starting <hex>) paid the seller (key starting <hex>); both are Goose nodes this simulated run started.
 
