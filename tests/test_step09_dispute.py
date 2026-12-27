@@ -623,5 +623,20 @@ class LiveTest(Tmp):
         self.assertIn("matches_issued", r["detail"])
 
 
+class VerdictSentenceTest(unittest.TestCase):
+    def test_the_verdict_word_and_the_pairs_day_are_said(self):
+        ok = {"result_signed": {"ok": True, "detail": ""}}
+        held = {"a": [{"verdict": "inconclusive", "checks": ok}], "b": [{"verdict": "inconclusive", "checks": ok}]}
+        self.assertEqual(step.verdict_sentence(held, "lab-twins-20261223T073628Z"),
+                         "The referee's verdict on the pair of 2026-12-23: inconclusive. The referee named neither twin.")
+        self.assertEqual(step.verdict_sentence({"a": [{"verdict": "contradicted:lab-4", "checks": ok}],
+                                                "b": [{"verdict": "corroborated", "checks": {"matches_issued": {"ok": False}}}]}, "x/pair-1"),
+                         "The referee's verdict: contradicted:lab-4.")
+        self.assertEqual(step.verdict_sentence({"a": []}, None), "")
+        # An older Result that names no bracket is judged but never said to be this pair's.
+        unnamed = {"a": [{"held": 1, "verdict": "corroborated", "checks": ok}]}
+        self.assertEqual(step.verdict_sentence(unnamed, "lab-twins-20261223T073628Z", {("a", 1): {}}), "")
+
+
 if __name__ == "__main__":
     unittest.main()
