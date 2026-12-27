@@ -52,6 +52,9 @@ What it needs, before you run it:
 Then follow the [quickstart](QUICKSTART.md): the command, what it does and what one real run prints. It is generated
 from `loop.sh` and a real run (`scripts/quickstart.py`), not written by hand.
 
+Run `./loop.sh --ecosystem goose` bare: piped through a command such as `tail`, it shows nothing until the whole run
+ends (about 6 minutes) and looks hung. To keep a copy of what it prints, add `| tee run.log` instead.
+
 The twelve steps, in the order `loop.sh` names them. Each asserts one fact and writes one finding. The Mesh and Goose columns say what the step checks in each ecosystem; whether a step passes today is on the status page ([status/README.md](status/README.md)), not here.
 
 | # | Step | What it proves | Mesh | Goose |
