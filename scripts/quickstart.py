@@ -40,6 +40,7 @@ REPLACED = (
     (r"(?<![\w<.])/[^\s:]*?(?=/goose/)", "<findings>"),
     (r"(?<![\w<.>])/(?:Users|home|private|var|tmp)/[\w./+-]*", "<path>"),
     (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?", "<time>"),
+    (r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4} at \d{2}:\d{2} UTC", "<time>"),
     (r"\d{4}-\d{2}-\d{2}|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}", "<date>"),
     # A shortened key or digest is 12 characters and may be all digits or all letters.
     (r"\b(?:[0-9a-f]{12,}|(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,})(?:\.\.\.|…)?", "<hex>"),

@@ -78,7 +78,19 @@ def purchase(work):
              "settlement_id": ledger["settlement_id"]}
     except (KeyError, TypeError, ValueError):
         return None
+    r["when"] = closed_at(run / "buyer-statement.json")
     return r
+
+
+def closed_at(path):
+    """When the purchase closed, as a person reads it, from the time the buyer's own closing statement states (loop#701);
+    None when it states none."""
+    try:
+        at = read_json(path)["record"]["payload"]["x-deal-v1"]["at"]
+        t = datetime.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, KeyError, ValueError):
+        return None
+    return f"{t:%b} {t.day}, {t.year} at {t:%H:%M} UTC"
 
 
 def card(path):
@@ -112,7 +124,8 @@ def card_text(c):
                                         "so this run has nothing from outside the seller confirming these summaries")
     return (f"since {since} the seller has signed {n} summar{'y' if n == 1 else 'ies'} of its own record book; the latest "
             f"covers {size if size is not None else 'an unknown number of'} {'entry' if size == 1 else 'entries'} (an entry "
-            f"is one thing the seller wrote down, not one sale). {witnessed}")
+            f"is one thing the seller wrote down, not one sale). The card does not say how many sales the seller has made, or "
+            f"whether this purchase is among those entries. {witnessed}")
 
 
 REPORT = "https://github.com/evidence-network/loop/issues"
@@ -142,6 +155,29 @@ UNCHECKED = {
 }
 # The parts of the run a person asks about, and the steps that must have passed for each to count as checked.
 PARTS = (("Purchase", ("05", "06")), ("Seller's history card", ("07", "12")))
+
+
+# Why a refusal in step 07 is the expected answer (loop#609): printed only when step 07 passed.
+STRANGERS = ("Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger. A stranger is "
+             "refused the records of a deal, with a signed refusal: that is the expected answer even between this buyer and "
+             "seller, and it does not affect the receipt.")
+
+
+def receipt_rows(receipt):
+    """The receipt as (label, value): what a person reads first, then the references behind it (loop#608)."""
+    rows = [("Bought", bought(receipt["item"])), ("Amount paid", receipt["amount"] + " (simulated)")]
+    if receipt.get("when"):
+        rows.append(("When", receipt["when"]))
+    rows += [("Paid by", f"the buyer, {NODE}"), ("Buyer's key (its exact identifier)", receipt["buyer"]),
+             ("Paid to", f"the seller, {NODE}"), ("Seller's key (its exact identifier)", receipt["seller"]),
+             ("Payment", "simulated payment, no money moved")]
+    technical = [("Payment reference (the payment system's number for this payment)", receipt["settlement_id"]),
+                 ("Purchase reference (the number both sides file this deal under)", receipt["deal_id"])]
+    return rows, technical
+
+
+def details(body):
+    return f"<details><summary>Technical details</summary>{body}</details>"
 
 
 def step_line(nn, name, res, out, not_run=None):
@@ -212,29 +248,28 @@ def bought(item):
     return item
 
 
-def page(headline, closing, receipt, cards, lines):
+def page(headline, closing, receipt, cards, lines, passed_07=False):
     e = html.escape
     parts = [f"<h1>{e(headline)}</h1>", f"<p class=end>{e(closing)}</p>"]
     if receipt:
-        parts += ["<h2>Receipt</h2>", table([
-            ("Bought", e(bought(receipt["item"]))), ("Amount paid", e(receipt["amount"] + " (simulated)")),
-            ("Paid by", e(f"the buyer, {NODE}")),
-            ("Buyer's key (its exact identifier)", f"<code>{e(receipt['buyer'])}</code>"),
-            ("Paid to", e(f"the seller, {NODE}")),
-            ("Seller's key (its exact identifier)", f"<code>{e(receipt['seller'])}</code>"),
-            ("Payment", "simulated payment, no money moved"),
-            ("Settlement", f"<code>{e(receipt['settlement_id'])}</code>"), ("Deal", f"<code>{e(receipt['deal_id'])}</code>")])]
+        rows, technical = receipt_rows(receipt)
+        code = lambda k, v: f"<code>{e(v)}</code>" if "key" in k or "reference" in k else e(v)  # noqa: E731
+        parts += ["<h2>Receipt</h2>", table([(k, code(k, v)) for k, v in rows]),
+                  details(table([(k, code(k, v)) for k, v in technical]))]
     if cards.get("seller"):
         c = cards["seller"]
         parts += ["<h2>The seller's history card</h2>",
                   "<p>What the buyer's counterparty answered when asked for its history card.</p>",
                   table([("Seller's key (its exact identifier)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
-                         ("What it says (the seller's own statement)", e(card_text(c))), ("Card", e(c["derivation"])),
-                         ("Evidence stream", f"<code>{e(c['stream'])}</code>")])]
+                         ("What it says (the seller's own statement)", e(card_text(c)))]),
+                  details(table([("Card format", e(c["derivation"])),
+                                 ("Record book the card summarizes", f"<code>{e(c['stream'])}</code>")]))]
     steps, checked = lines
     if steps:
         parts += ["<h2>Steps</h2>", "".join(f"<p>{e(x)}</p>" for x in checked),
                   "<ul>" + "".join(f"<li>{e(x)}</li>" for x in steps) + "</ul>"]
+        if passed_07:
+            parts.append(f"<p>{e(STRANGERS)}</p>")
     css = ("body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}"
            "th{text-align:left;padding-right:1rem;vertical-align:top}code{word-break:break-all}.end{font-weight:600}")
     return ("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
@@ -333,16 +368,22 @@ def main(argv=None):
     steps = [step_line(nn, name, res, a.out, stopped if nn in driven else None) for nn, name, res in in_order(results)]
     checked = checked_lines(results) if results else []
     a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "status.html").write_text(page(headline, closing, receipt, cards, (steps, checked)))
+    passed_07 = have.get("07", ("", ""))[1] == "PASS" and stopped is None
+    (a.out / "status.html").write_text(page(headline, closing, receipt, cards, (steps, checked), passed_07))
     if results:  # loop.sh prints no raw step list for the Goose rehearsal; this is the one a person reads (loop#549)
         out += steps + [""] + checked
+        if passed_07:
+            out += [STRANGERS]
     if receipt:
         out += ["", f"Purchase: yes (simulated payment, no money moved). Bought: {bought(receipt['item'])} for "
                     f"{receipt['amount']} (simulated). The buyer (key starting {receipt['buyer'][:12]}) paid the seller (key "
                     f"starting {receipt['seller'][:12]}); both are Goose nodes this simulated run started."]
+        rows, technical = receipt_rows(receipt)
+        out += ["", "Receipt"] + [f"  {k}: {v}" for k, v in rows]
+        out += ["  Technical details"] + [f"    {k}: {v}" for k, v in technical]
         c = cards["seller"]
         if c:
-            out += [f"{CARD_LABEL}: {card_text(c)}."]
+            out += ["", f"{CARD_LABEL}: {card_text(c)}."]
     else:
         out += ["", "Purchase: no."]
     status = a.out / "status.html"
