@@ -7,7 +7,8 @@
 #   scripts/check.sh --full   also loop.yml's loop job (every step's pinned tools, the step tests with
 #                             LOOP_REQUIRE_TOOLS=1, stage 1, the cross stage, steps 10 and 11)
 #
-# The exception: the default tier skips the loop job, a heavy suite (about 17 min on a Mac, timed job by job, loop#489),
+# Of the loop job's step tests, the default tier runs the modules the change can affect, with the tools built for the site.
+# The exception: the default tier skips the rest of the loop job, a heavy suite (about 17 min on a Mac, timed job by job, loop#489),
 # which CI runs after each merge that changes anything outside loop.yml's push paths-ignore list and nightly, a failure
 # there opening a ci-red issue (CONTRIBUTING.md); --full runs it locally when wanted.
 #
@@ -227,7 +228,29 @@ else
   echo "skipped: the built site's leak scan (LEAK_LINT_TERMS is not set)"
 fi
 
+# The module list is read from loop.yml's own step, so the two cannot drift.
+modules=$(awk '/^ *run: python3 -B scripts\/unittest_parallel\.py modules tests\.test_step01_seal / { sub(/^ *run: python3 -B scripts\/unittest_parallel\.py modules /, ""); print; exit }' \
+  .github/workflows/loop.yml)
+[ -n "$modules" ] || { echo "check: could not read the step-test modules from loop.yml" >&2; exit 1; }
+
 if [ "$full" = 0 ]; then
+  # Of those modules, the ones this change can affect run here too, with the tools the site job's setups just built: the
+  # reports step runs without tools, where they skip, and loop.yml is no pull-request check (loop#760).
+  # A change to what installs or pins the tools, or to loop.yml's list, runs the whole list: no test names those files
+  # for the tools it needs.
+  git diff --quiet "$(git merge-base origin/main HEAD)" -- .github/workflows/loop.yml versions.lock steps/toolchain.lock \
+    'steps/*.setup.sh' steps/deps.sh 'scripts/*_tools.sh' || selected=ALL
+  # (check-tool-tests: begin)
+  tool_tests=""
+  for m in $modules; do
+    case " $(echo $selected) " in *" ALL "* | *" ${m#tests.} "*) tool_tests="$tool_tests $m" ;; esac
+  done
+  # (check-tool-tests: end)
+  if [ -n "$tool_tests" ]; then
+    step "loop (loop.yml): the step tests this change can affect, with the pinned tools"
+    # shellcheck disable=SC2086 # one word per module
+    LOOP_DEPS="$real_deps" LOOP_REQUIRE_TOOLS=1 python3 -B scripts/unittest_parallel.py modules $tool_tests
+  fi
   printf '\ncheck: pass in %ss (scripts/check.sh --full also runs the nightly loop job)\n' "$SECONDS"
   exit 0
 fi
@@ -266,10 +289,6 @@ start_run cross_job "$tmp/cross.log"
 cross_run=$run_pid
 
 step "loop (loop.yml): step tests with the pinned tools"
-# The module list is read from loop.yml's own step, so the two cannot drift.
-modules=$(awk '/^ *run: python3 -B scripts\/unittest_parallel\.py modules tests\.test_step01_seal / { sub(/^ *run: python3 -B scripts\/unittest_parallel\.py modules /, ""); print; exit }' \
-  .github/workflows/loop.yml)
-[ -n "$modules" ] || { echo "check: could not read the step-test modules from loop.yml" >&2; exit 1; }
 cpus=$(python3 -c 'import os; print(os.cpu_count() or 1)')
 # shellcheck disable=SC2086 # one word per module
 LOOP_TEST_JOBS=${LOOP_TEST_JOBS:-$((cpus > 2 ? cpus - 2 : 1))} \

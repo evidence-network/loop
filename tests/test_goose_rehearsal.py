@@ -551,7 +551,7 @@ class GooseRehearsalTest(unittest.TestCase):
         out, found = self._step_12(self.pop, "findings")
         self.assertEqual(found["result"], "PASS", found["detail"])
         self.assertIn("probe backend: goose", found["detail"])
-        self.assertEqual(sorted(found["pinned"]), ["capsule-cli", "capsulectl", "capsulectl-book", "goose-g1"])
+        self.assertEqual(sorted(found["pinned"]), ["capsule-cli", "capsulectl", "capsulectl-book", "goose-g1", "staple-reader"])
         paths = {x["path"] for x in found["proof"]}
         self.assertTrue({"buyer/asks/seller/history_card/answer.json", "seller/asks/buyer/history_card/outcome.bundle.json",
                          "buyer/advertised/commitment.json"} <= paths)

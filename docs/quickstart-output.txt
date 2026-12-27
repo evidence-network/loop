@@ -14,8 +14,8 @@ Purchase, part 2 of 2: each side asks the other for records, then waits about 2 
   the two askers are the two parties of the deal made earlier in this run (deal-<hex>).
 == 12-join (8 of 8)
 12-join: PASS:
-  buyer: joined as <hex>. Its join record and its signed statement of what it discloses both verify. A stranger asked for its history card, and the card it sent verifies (checked with capsule-cli <hex>). Not checked here: linking the node to a controller, which is optional.
-  seller: joined as <hex>. Its join record and its signed statement of what it discloses both verify. A stranger asked for its history card, and the card it sent verifies (checked with capsule-cli <hex>). Not checked here: linking the node to a controller, which is optional.
+  buyer: joined as <hex>. Its join record and its signed statement of what it discloses both verify. A stranger asked for its history card, and the card it sent verifies (checked with capsulectl <hex>). Not checked here: linking the node to a controller, which is optional.
+  seller: joined as <hex>. Its join record and its signed statement of what it discloses both verify. A stranger asked for its history card, and the card it sent verifies (checked with capsulectl <hex>). Not checked here: linking the node to a controller, which is optional.
 01 seal: checked: a record the buyer's node signed checks out in a separate checker
 02 book: checked: the record sits in the node's log, under a signed summary that checks out
 03 advertise: checked: each node's published statement of what it discloses was fetched back and checks out
