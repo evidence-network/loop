@@ -1583,7 +1583,7 @@ def verify_reply_signature(reply_path, extract, listed_key):
     return errs
 
 
-def verify_reply_with_book(reply_path, extract, listed_key, capsulectl, work):
+def verify_reply_with_book(reply_path, extract, listed_key, capsulectl, work, node=None):
     """Errors for one reply, from the pinned capsulectl-book (loop#290): the asker's sealed request is recorded as
     sent (`book request --sent`, the request exactly as the plugin sent it) and the signed answer is verified
     against it under the node's listed key, which is also the checkpoint key it announces (the verification line
@@ -1598,7 +1598,7 @@ def verify_reply_with_book(reply_path, extract, listed_key, capsulectl, work):
     except (OSError, ValueError, KeyError, TypeError):
         return []  # verify_reply_signature reports a reply with no signed answer
     return step12.verify_sealed_replies([("reply", request, answer, listed_key, listed_key)], capsulectl,
-                                        tempfile.mkdtemp(dir=work))["reply"]
+                                        tempfile.mkdtemp(dir=work), node=node)["reply"]
 
 
 def judge_reporter(pop, out, stop=False):
@@ -1722,7 +1722,7 @@ def judge_reporter_in(pop, out, book_tool, book_work, stop=False):
                     try:
                         failures += [f"{name}: {qname}: {e}" for e in
                                      verify_reply_with_book(attempt / f"{stem}.response.json", extract,
-                                                            entry["key_id"], book_tool, book_work)]
+                                                            entry["key_id"], book_tool, book_work, node=name)]
                     except older_reader.Missing as e:
                         if stop:
                             raise
