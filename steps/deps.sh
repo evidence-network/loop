@@ -50,7 +50,7 @@ _go_asg_lacked() {
   url=$(sed -nE 's#.*reading ([^ ]*)/@v/[^ ]*: (404 Not Found|410 Gone).*#\1#p' "$1" | head -n 1)
   for p in $(printf '%s' "$2" | tr ',|' '  '); do
     case $url in
-      "${p%/}/"*) printf '%s\n' "${url#"${p%/}/"}" |
+      "${p%/}/"*) printf '%s\n' "${url#"${p%/}/"}" | sed 's/%21/!/g' |  # Go may print the `!` percent-encoded
         awk '{ o = ""; for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); if (c == "!") c = toupper(substr($0, ++i, 1)); o = o c } print o }' |
         sed -E 's#^(github\.com/action-state-group/[^/]+)/.*#\1#'
         return 0 ;;

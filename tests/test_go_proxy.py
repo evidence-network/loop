@@ -97,7 +97,7 @@ printf "\\treading example.com/@v/v1.zip: 404 Not Found\\n" >&2; exit 1
 case ",$GONOPROXY," in *,example.com/Big,*)
   case ",$GONOPROXY," in *,{MODULE},*) echo built; exit 0 ;; esac
   echo "go: {MODULE}@v1.0.0: reading {self.proxy}/{MODULE}/@v/v1.0.0.info: 404 Not Found" >&2; exit 1 ;; esac
-echo "go: example.com/Big@v1.0.0: reading {self.proxy}/example.com/!big/@v/v1.0.0.info: 404 Not Found" >&2; exit 1
+echo "go: example.com/Big@v1.0.0: reading {self.proxy}/example.com/%21big/@v/v1.0.0.info: 404 Not Found" >&2; exit 1
 """)
         fake.chmod(0o755)
         r, notice = self.run_go(str(fake))
