@@ -20,7 +20,7 @@ fetch_dep "$EMIT_REPO" "$EMIT_SHA" "$DEST/src/capsule-emit" || exit 1
 SUBDIR=""; [ -f "$DEST/src/capsule-emit/pyproject.toml" ] || SUBDIR=python
 "$DEST/venv/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade --force-reinstall \
   -c "$ROOT/steps/01-seal.constraints.txt" "$DEST/src/capsule-emit${SUBDIR:+/$SUBDIR}"
-GOBIN="$DEST/bin" GOFLAGS=-mod=mod go install \
+GOBIN="$DEST/bin" GOFLAGS=-mod=mod go_asg go install \
   "github.com/$GO_REPO/go/cmd/cross_language@$GO_SHA"
 "$DEST/venv/bin/python" -m pip freeze --disable-pip-version-check > "$DEST/built-from.freeze"
 printf 'capsule-emit %s %s\naac-go %s %s\n' "$EMIT_REPO" "$EMIT_SHA" "$GO_REPO" "$GO_SHA" > "$DEST/built-from"

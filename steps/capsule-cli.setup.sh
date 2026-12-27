@@ -33,7 +33,7 @@ version="$(dep_version "$tag")"
 # The version and commit capsulectl reports live in its cli package.
 pkg="github.com/action-state-group/capsule-evidence/capsulectl/cli"
 mkdir -p "$dest"
-(cd "$src/repo/capsulectl" && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+(cd "$src/repo/capsulectl" && CGO_ENABLED=0 go_asg go build -trimpath -buildvcs=false \
   -ldflags "-s -w -buildid= -X $pkg.CLIVersion=$version -X $pkg.CLICommit=$commit" -o "$dest/capsulectl" ./cmd/capsulectl)
 chmod 755 "$dest/capsulectl"
 echo "$repo $tag $commit" >"$dest/capsule-cli.built-from"

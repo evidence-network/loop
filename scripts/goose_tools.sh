@@ -100,6 +100,9 @@ goose_toolchain_ensure || exit 1
 # One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,
 # which outlives this run, and its end is shown only when it fails.
 logs=$LOOP_TOOLS/install-logs
+# A set-up's output goes to a log; a line the person must see while it runs (steps/deps.sh go_asg) goes to fd 3.
+exec 3>&2
+export LOOP_NOTICE_FD=3
 mkdir -p "$logs" || exit 1
 n=0
 for s in goose 01-seal 12-join capsule-cli 02-book; do

@@ -142,7 +142,7 @@ go mod edit -json "$src/go.mod" | python3 -c 'import json,sys; sys.exit(sys.argv
   echo "12-join.setup: $book_repo $commit $mod_dir/go.mod does not require $VIEWER" >&2; exit 1; }
 go mod edit -modfile="$src/go.mod" -replace "$CORE=$src/cli" -replace "$VIEWER=$src_viewer/go"
 # Build with the run-local modfile; -mod=mod lets go.sum grow for the replaced module's own dependencies.
-build() { CGO_ENABLED=0 GOFLAGS=-mod=mod go build -modfile="$src/go.mod" -trimpath -buildvcs=false "$@"; }
+build() { CGO_ENABLED=0 GOFLAGS=-mod=mod go_asg go build -modfile="$src/go.mod" -trimpath -buildvcs=false "$@"; }
 
 # As the tag's own release build (capsulectl/scripts/release-build.sh): CGO off, -trimpath, no VCS stamp, and the core's and the
 # plugin's versions injected. A main build has no release: both versions read v0.0.0-main.<12 hex of the commit>.

@@ -8,8 +8,8 @@
 #   dep_version REF          the version a tool built from REF reports.
 #
 # Set ROOT before sourcing. Nothing here resolves main again: one run builds from one set of commits.
-# A commit of an ASG module is fetched from its repository, never from the Go module proxy, which lags a push by minutes.
-export GOPRIVATE="${GOPRIVATE:+$GOPRIVATE,}github.com/action-state-group/*"
+#   go_asg CMD...    a `go build` or `go install`, with ASG modules from the Go module proxy and, only for one the proxy
+#                    does not have, from its repository, saying so.
 dep() { python3 -B "$ROOT/steps/finding.py" pin "$1"; }
 dep_ref() { local line; line=$(dep "$1") || return 1; echo "${line#* }"; }
 fetch_dep() {
@@ -34,6 +34,36 @@ fetch_dep() {
     git -C "$dir" fetch -q --no-tags --depth 1 "${LOOP_DEPS_BASE:-https://github.com}/$repo" "$spec" || { echo "fetch_dep: cannot fetch $repo $ref" >&2; exit 1; }
     git -C "$dir" -c advice.detachedHead=false checkout -q "FETCH_HEAD^{commit}"
   ) 7> "$dir.lock"
+}
+# go_asg CMD...: run a go command. The ASG repositories are public, so their modules come from the Go module proxy, under
+# the checksum database, like any other: fetching actionstate from its repository instead is a clone of 3.4 GB (loop#647).
+# The proxy can lag a push by minutes, or time out on a large repository, and then answers 404. Go would fall back to the
+# repository without a word, so the first try leaves `direct` out of the proxy list; only when the proxy says it lacks an
+# ASG module is that one repository fetched directly, with a line saying so (also on fd $LOOP_NOTICE_FD, which a caller that
+# keeps this output in a log opens to the person). Settings are read with `go env`, so `go env -w` ones count: a proxy list
+# with no `direct` in it is left as it is, and GOPRIVATE and GONOSUMDB are never changed.
+go_asg() {
+  local proxy first noproxy missing log rc msg
+  proxy=$(go env GOPROXY) && noproxy=$(go env GONOPROXY) || return 1
+  first=$(printf '%s' "$proxy" | sed -E 's/[,|]direct([,|]|$)/\1/g')
+  if [ "$first" = "$proxy" ] || [ -z "$first" ]; then "$@"; return; fi
+  log=$(mktemp) || return 1
+  while :; do
+    rc=0; GOPROXY=$first GONOPROXY=$noproxy "$@" 2> "$log" || rc=$?
+    cat "$log" >&2
+    [ "$rc" -ne 0 ] || break
+    missing=$(sed -nE 's#.*reading [^ ]*/(github\.com/action-state-group/[^/ ]+)(/[^ ]*)?/@v/[^ ]*: (404 Not Found|410 Gone).*#\1#p' "$log" | head -n 1)
+    # Nothing the proxy lacks, or a repository already fetched directly: the failure is something else.
+    case ",$noproxy," in *",$missing,"*) break ;; esac
+    [ -n "$missing" ] || break
+    msg="The Go module proxy does not have a part of ${missing#github.com/} yet, so it is fetched from its repository instead (a large download, up to a few GB)."
+    echo "$msg" >&2
+    if [ -n "${LOOP_NOTICE_FD:-}" ]; then echo "$msg" >&"$LOOP_NOTICE_FD"; fi
+    noproxy="${noproxy:+$noproxy,}$missing"
+    # direct is how Go reaches what GONOPROXY names; everything else still goes to the proxy.
+  done
+  rm -f "$log"
+  return "$rc"
 }
 # dep_version REF: the version string a tool built from REF reports: a release tag's own (v0.1.3), and for a main build
 # (REF is the commit) v0.0.0-main.<12 hex of the commit>.
