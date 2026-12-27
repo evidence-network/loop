@@ -42,6 +42,7 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 
 What it needs, before you run it:
 
+- **Room and time for the first run:** it downloads about 850 MB, uses about 4.5 GB of disk and takes about 4 minutes to install on a 6-core machine (measured on a clean Ubuntu 24.04 container, your system packages extra; a slower machine or network takes longer), then about 3 minutes to run.
 - **git and python3** to start the command.
 - **System packages**, which the command checks first and, if one is missing, answers with the one install line for your system: curl, openssl 3 (as `openssl`), flock, a C compiler, python3 3.10 or later with its venv module, and network. On Debian or Ubuntu, as root (when you are not root, put `sudo` in front of each of the two commands):
   `apt-get update && apt-get install -y ca-certificates git curl openssl util-linux build-essential python3 python3-venv`. On a Mac: `xcode-select --install`, then `brew install git openssl@3 python3 flock`.
