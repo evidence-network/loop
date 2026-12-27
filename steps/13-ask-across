@@ -302,7 +302,7 @@ def judge_ledger_pair(work, asker, asked, asker_key, asked_key, capsulectl, vwor
         errs += ledger_ask_errors(name, request, extract, posted, deadline, adv["within"], carried, reply_bytes)
         arrived = reply_arrival(carried, reply_bytes)
         if arrived is not None and arrived <= deadline:
-            outcome, refused = verifier.check(d / f"{ASK_PREFIX}.request.json", reply, adv["node_key"], adv["checkpoint_key"])
+            outcome, refused = verifier.check(d / f"{ASK_PREFIX}.request.json", reply, adv["node_key"], adv["checkpoint_key"], node=asked)
             saw = {"artifact": "verified", "refusal": "refusal"}.get(outcome)
             if saw is None:
                 errs.append(f"{name}: the reply does not verify under the listed key: {refused or outcome}")

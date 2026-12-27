@@ -1275,6 +1275,8 @@ def verify_step(d, pop_dir, population, tmp):
                 (work / n).unlink()
         older_reader.used.clear()  # this judgment's only
         older_reader.seen.clear()
+        older_reader.used_nodes.clear()
+        older_reader.seen_nodes.clear()
         staple_verify.absent.clear()
         try:
             again = rederive(m, c)
@@ -1284,6 +1286,7 @@ def verify_step(d, pop_dir, population, tmp):
         finally:
             if older_reader.seen:  # also when the judge broke after it
                 entry["older_reader"] = sorted(older_reader.seen)
+                entry["older_reader_nodes"] = sorted(older_reader.seen_nodes, key=str)
             older_reader.used.clear()
     except Unreproducible as e:
         what, why, issue = e.args
@@ -1390,7 +1393,8 @@ def main(argv=None):
             lines.append(f"{e['dir']}: did not hold: {'; '.join(e['problems'])}")
     detail = (f"run {out.parent.name}, offline, from the bundle and the repository's keys only: "
               + ("; ".join(lines) or "no step findings") + ". The manifest, per step, is this step's proof file."
-              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])}))
+              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])},
+                                      {n for e in entries for n in e.get("older_reader_nodes", [])}))
     pinned = sorted({n for e in entries if e["status"] == "reproduced"
                      for n in load(out.parent / e["dir"] / "finding.json")["pinned"]})
     finding.write(out, result=result, population=population, asserts=ASSERTS, pinned=pinned, proof=["verified.json"],

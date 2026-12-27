@@ -493,7 +493,7 @@ class Verifier:
         env = dict(os.environ, XDG_CONFIG_HOME=str(self.home / "config"), CAPSULECTL_PLUGIN_ROOTS=self.reader.plugins)
         return subprocess.run([str(self.reader.core), *args], env=env, capture_output=True, text=True)
 
-    def check(self, request_path, reply_path, key, checkpoint_key):
+    def check(self, request_path, reply_path, key, checkpoint_key, node=None):
         """(outcome, refusal text) of the reply verified again for exactly these request bytes."""
         self.n += 1
         self.reader = older_reader.choose(self.capsulectl, load(request_path).get("profile"))
@@ -521,7 +521,7 @@ class Verifier:
         if (d / "request.json").read_bytes() != Path(request_path).read_bytes():
             return None, "the verifier book seals other bytes than the request's"
         rid = json.loads(r.stdout.strip().splitlines()[-1])["record_id"]
-        self.reader.checks()
+        self.reader.checks(node)
         r = self.cap("book", "request", "--profile", name, "--for", rid, "--response", str(reply_path),
                      "--responder-key", key, "--responder-checkpoint-key", checkpoint_key)
         if r.returncode != 0:
@@ -608,7 +608,7 @@ def judge_ask(ask_dir, adv, asker_key, events, verdict, verifier, not_checked=No
             errs.append(f"{name}: the reply bytes are not the ones the response record keeps")
         else:
             outcome, refused = verifier.check(ask_dir / "request.json", reply, adv["node_key"],
-                                              adv["checkpoint_key"])
+                                              adv["checkpoint_key"], node=ask_dir.parent.name)
             if outcome != st.get("outcome"):
                 errs.append(f"{name}: the reply does not verify again under the listed key: "
                             f"{refused or outcome}")

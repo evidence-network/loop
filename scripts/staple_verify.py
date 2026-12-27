@@ -177,7 +177,7 @@ def unchecked(why, legacy=False):
     return {"state": "NOT_CHECKED", "errors": [], "not_checked": [why], "outside": [], "report": None, "legacy": legacy}
 
 
-def verify(commitment_path, node_key_id, binary_path=None):
+def verify(commitment_path, node_key_id, binary_path=None, node=None):
     """{"state": PASS|FAIL|NOT_CHECKED, "errors": [...], "not_checked": [...], "outside": [...], "report": dict|None}
     for the history card staples of the commitment file, sent by the node whose key id (hex) is given. history_card/1 and
     history_card/2 staples are run the same way; capsule-cli reports them under the kind history_card/1 or history_card/2
@@ -200,7 +200,7 @@ def verify(commitment_path, node_key_id, binary_path=None):
         absent.append(f"the staple reader {pinned_version()} is not installed ({SETUP})")
         return unchecked(absent[-1])
     if reader:
-        reader.checks()
+        reader.checks(node)
     # One run per distinct checkpoint key, each card judged by the run that holds only its own entry's key: capsulectl
     # accepts a card signed by any key it is given, so a union would let one entry's key vouch for another's card.
     by_key = {}
@@ -252,7 +252,7 @@ def verify(commitment_path, node_key_id, binary_path=None):
             "report": report if staples else None, "legacy": False, "by": read_by(reader)}
 
 
-def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None):
+def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None, node=None):
     """The same result as verify() for a standard_history/1 staple: its published request and reply bytes, held by
     the node whose key id (hex) is given. `outside` lists the properties a served answer cannot carry."""
     try:
@@ -266,7 +266,7 @@ def verify_standard(request_bytes, reply_bytes, holder_key_id, binary_path=None)
         absent.append(f"the staple reader {pinned_version()} is not installed ({SETUP})")
         return unchecked(absent[-1])
     if reader:
-        reader.checks()
+        reader.checks(node)
     # The carried form {history, request, reply} hands capsulectl each part's exact octets: request_binding hashes the
     # request octets, so a re-serialised request (escaped non-ASCII, other spacing) would fail for a correct staple.
     try:

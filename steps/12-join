@@ -406,7 +406,7 @@ def staple_signatures(node_dir, name, commitment, node_key):
     (scripts/staple_verify.py). A property that fails is a failure; one that cannot run (no binary, a card entry
     without a checkpoint_key) is a not_checked entry. The report is kept as staple-verify.json beside the commitment."""
     node_dir = Path(node_dir)
-    got = staple_verify.verify(node_dir / commitment, node_key)
+    got = staple_verify.verify(node_dir / commitment, node_key, node=name)
     proof = []
     if got["report"] is not None:
         (node_dir / "staple-verify.json").write_text(json.dumps(got["report"], indent=2, sort_keys=True) + "\n")
@@ -567,7 +567,7 @@ def verify_rows(node_dir, adv, reader, asked, home):
     errs = []
     for base, probe, checkpoint_key in asked:
         rid = load(node_dir / f"{base}.asked.json")["record_id"]
-        reader.checks()
+        reader.checks(node_dir.name)
         r = cap("book", "request", "--profile", "stranger", "--for", rid,
                 "--response", str(node_dir / f"{base}.answer.json"),
                 "--responder-key", adv["node_key"], "--responder-checkpoint-key", checkpoint_key)

@@ -196,6 +196,15 @@ def pay_pr_pins(path=ROOT / "versions.lock"):
     return [n for n in pins(path) if n.startswith("pay-lightning-pr-")]
 
 
+def older_reader_line(m):
+    """loop#765, Sherlock's words: the fixed reader's version and commit stay in finding.json's detail."""
+    names = m[1].split(" and ") if m[1] else []
+    who = " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else "A node here"
+    verb, whose = ("answer", "Their") if len(names) > 1 else ("answers", "Its")
+    return (f" {who} still {verb} in an older format. {whose} answers were checked with the reader kept for that format, "
+            "not this run's own.")
+
+
 # What a person watching a run reads for a step's detail: the recorded detail (finding.json, the tests) names record types, a
 # ruling id and a derivation; the line printed in the run says the same in plain words, wording by Sherlock2 (loop#536).
 PLAIN = [
@@ -211,10 +220,8 @@ PLAIN = [
                 + ("A stranger asked" if m[3] == "1" else f"{m[3]} strangers asked") + " for its history card"
                 + (", and the card it sent passed its signature checks. The card is the node's own statement" if m[4] else "")
                 + ". Who controls the node was not checked; that check is optional.")),
-    # loop#765, Sherlock's words: the fixed reader's version and commit stay in finding.json's detail.
-    (re.compile(r" Reader of the answers under [^:\n]+: the fixed older one \([^)\n]*\), not the run's own capsulectl\."),
-     " This node still answers in an older format. Its answers were checked with the reader kept for that format, "
-     "not this run's own."),
+    (re.compile(r" Reader of the answers under [^:,\n]+(?:, from ([^:\n]+))?: the fixed older one \([^)\n]*\), not the run's "
+                r"own capsulectl\."), older_reader_line),
     (re.compile(r"(?:ask|probe) backend: goose\. "), ""),
 ]
 

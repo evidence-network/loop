@@ -24,6 +24,8 @@ DIGESTS = Path(__file__).resolve().parent / "older-reader.sha256"
 # The older versions whose answers the fixed reader checked: `used` since the last finding, which sentence() empties, and `seen`
 # since step 08 began to judge a step again, which it reads whether or not that judge wrote a finding.
 used, seen = set(), set()
+# The nodes whose answers those were, for the run's line to name (loop#765); None where the caller cannot tell which.
+used_nodes, seen_nodes = set(), set()
 
 
 class Missing(SystemExit):
@@ -35,11 +37,14 @@ class Reader(NamedTuple):
     plugins: str   # its plugin directory
     profile: str   # the older version it is the fixed reader of, else ""
 
-    def checks(self):
-        """Say that this reader now checks an answer; called where the answer is handed to it, not where it is chosen."""
+    def checks(self, node=None):
+        """Say that this reader now checks an answer of `node`; called where the answer is handed to it, not where it is
+        chosen."""
         if self.profile:
             used.add(self.profile)
             seen.add(self.profile)
+            used_nodes.add(node)
+            seen_nodes.add(node)
 
 
 def directory():
@@ -97,14 +102,17 @@ def choose(capsulectl, profile):
     return Reader(directory() / "capsulectl", str(directory()), profile)
 
 
-def sentence(versions=None):
+def sentence(versions=None, nodes=None):
     """What a finding says of the fixed reader, for the versions it checked answers under; empty when it checked none. With no
-    `versions`, those since the last finding, and the next one starts again."""
+    `versions`, those since the last finding (and their nodes), and the next one starts again."""
     if versions is None:
-        versions = set(used)
+        versions, nodes = set(used), set(used_nodes)
         used.clear()
+        used_nodes.clear()
     versions = sorted(versions)
     if not versions:
         return ""
     repo, ref = finding.need(ROW)
-    return f" Reader of the answers under {' and '.join(versions)}: the fixed older one ({repo} {ref}), not the run's own capsulectl."
+    # Named only when every answer's node is known: a partial list would read as the whole one.
+    who = "" if not nodes or None in nodes else f", from {' and '.join(sorted(nodes))}"
+    return f" Reader of the answers under {' and '.join(versions)}{who}: the fixed older one ({repo} {ref}), not the run's own capsulectl."

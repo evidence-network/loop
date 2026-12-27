@@ -39,7 +39,8 @@ DROPPED = (r"Looking up the current versions of the parts the demo uses\.\.\.",
 REPLACED = (
     # steps/older_reader.py's sentence(), as steps/finding.py prints it: said only while a node of the run still answers
     # under an older interop version.
-    (r" This node still answers in an older format\. Its answers were checked with the reader kept for that format, not this run's own\.", ""),
+    (r" (?:A node here|[\w-]+(?:(?:, | and )[\w-]+)*) still answers? in an older format\. (?:Its|Their) answers were checked with "
+     r"the reader kept for that format, not this run's own\.", ""),
     (r"(?<![\w<.])/[^\s:]*?(?=/goose/)", "<findings>"),
     (r"(?<![\w<.>])/(?:Users|home|private|var|tmp)/[\w./+-]*", "<path>"),
     (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?", "<time>"),
