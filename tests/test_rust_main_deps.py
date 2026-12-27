@@ -86,6 +86,14 @@ def graph(tmp, edges):
     return {"packages": list(pkgs.values()), "resolve": {"root": "driver", "nodes": nodes}}
 
 
+class RewriteTest(unittest.TestCase):
+    def test_a_git_dependency_is_rewritten_to_the_checkout_alone(self):
+        seen = set()
+        line = 'a = { git = "https://example/a", rev = "0123", features = ["x"] }'
+        out = rust_main_deps.rewrite(f"[dependencies]\n{line}\n", {"a": "/co/a"}, seen)
+        self.assertEqual(out, '[dependencies]\na = { path = "/co/a",features = ["x"] }\n')
+
+
 class PrepareKeepsOneLog(unittest.TestCase):
     def prepare(self, *graphs, lock="the driver's lock", log_line=f'{CRATE} = "=0.6.0"'):
         """prepare() of a driver on evidencebook and the log, with cargo answering `graphs` in turn: (patched crates, stderr, manifest)."""

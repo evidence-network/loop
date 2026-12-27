@@ -1559,8 +1559,10 @@ class LedgerProofTest(unittest.TestCase):
 
 @unittest.skipUnless(ledger_proof.checker(), "loop-ledger-check is not installed: run steps/ledger-check.setup.sh (CI does)")
 class LedgerCheckBinaryTest(unittest.TestCase):
-    """ledger_proof.check on a real signed checkpoint reply (tests/fixtures/ledger-check, made by the crate's
-    `fixture` test): the chain's 6th line was appended after the reply, its 2nd line is a preimage-redacted one."""
+    """ledger_proof.check on a real signed checkpoint reply (tests/fixtures/ledger-check): the chain's 6th line was
+    appended after the reply, its 2nd line is a preimage-redacted one. The files are the draft -01 sample: the crate's
+    `fixture` test made them before checkpointed-local-log#459 and now signs the current form, so do not regenerate
+    over them."""
 
     FIXTURE = ROOT / "tests" / "fixtures" / "ledger-check"
 
@@ -1573,6 +1575,9 @@ class LedgerCheckBinaryTest(unittest.TestCase):
         info, why = ledger_proof.check(self.raw, self.reply, self.key, "capsules.jsonl")
         self.assertIsNone(why)
         self.assertEqual((info["lines"], info["redacted_lines"]), (5, [2]))
+        # The committed fixture is signed in the draft -01 claims form, which the answer says (loop#750).
+        self.assertEqual(info["checkpoint_form"], "earlier-form")
+        self.assertIn("earlier form of draft -01", info["checkpoint_form_note"])
 
     def test_a_dropped_line_a_wrong_key_and_a_short_copy_do_not(self):
         lines = self.raw.splitlines(keepends=True)
@@ -1582,6 +1587,12 @@ class LedgerCheckBinaryTest(unittest.TestCase):
         self.assertIn("not by the given key", why)
         _, why = ledger_proof.check(b"".join(lines[:3]), self.reply, self.key, "capsules.jsonl")
         self.assertIn("fewer lines", why)
+
+    def test_an_earlier_form_statement_with_a_bad_signature_does_not(self):
+        cose = self.reply["checkpoint_cose"]  # its last bytes are the COSE signature
+        reply = dict(self.reply, checkpoint_cose=cose[:-2] + f"{int(cose[-2:], 16) ^ 1:02x}")
+        _, why = ledger_proof.check(self.raw, reply, self.key, "capsules.jsonl")
+        self.assertIn("does not verify", why)
 
 
 if __name__ == "__main__":
