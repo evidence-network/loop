@@ -548,18 +548,23 @@ rm -f "$gate"
 # (another step, a pin, a baseline it cannot read) still counts.
 excused=(-e '')
 [ -z "$refused" ] || excused+=(-e 'mesh step 06: PASS -> NOT_CHECKED')
-# One day without a fresh pair is said by step 09 and is no regression; the second in a row turns the run red.
+# One day without a fresh pair is said by step 09 and is no regression; the second in a row turns the run red. The
+# mark holds the UTC date missed, so a rerun of that day counts no second one and a mark days old starts over.
 missed=$LAB_DIR/twins-missed
 missed_twice=""
 if [ -n "$twins_day" ]; then
   if grep -q 'no fresh pair was judged today' "$OUT/09-dispute/finding.json" 2> /dev/null; then
-    if [ -e "$missed" ]; then
+    today=${STARTED_AT%%T*}
+    before=$(cat "$missed" 2> /dev/null)
+    yesterday=$(utc_day $(($(date -u +%s) - 86400 - ($(date +%s) - START_S))))
+    if [ "$before" = "$yesterday" ] || [ "$before" = "$today twice" ]; then
       missed_twice=1
-      log "no fresh pair was judged today, nor on the run before ($(cat "$missed")): the run is red"
+      log "no fresh pair was judged today, nor yesterday: the run is red"
+      echo "$today twice" > "$missed"
     else
       excused+=(-e 'mesh step 09: PASS -> NOT_CHECKED')
+      echo "$today" > "$missed"
     fi
-    echo "$NAME" > "$missed"
   else
     rm -f "$missed"
   fi

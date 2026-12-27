@@ -493,8 +493,13 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual(day["reason"], "lab.sh twins exited 4")
         self.assertTrue((self.lab / "twins-missed").exists())
         r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("nor on the run before", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stderr)  # a rerun of the same day is not a second day
+        mark = self.lab / "twins-missed"
+        for before, rc in (("2020-01-01", 0), (time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400)), 1)):
+            mark.write_text(before + "\n")
+            r = self.run_daily(LAB_TWINS="1", STUB_TWINS_RC="4")
+            self.assertEqual(r.returncode, rc, before + ": " + r.stderr)
+        self.assertIn("nor yesterday", r.stdout + r.stderr)
         r = self.run_daily(LAB_TWINS="1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse((self.lab / "twins-missed").exists())

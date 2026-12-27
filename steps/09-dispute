@@ -877,7 +877,8 @@ def judge_live(pop, out, started):
     for name in sorted(key_errors):
         details.append(f"node {name}: no readable node key ({key_errors[name]})")
     fault, bracket = fault_of(out, held_brackets(out, readable))
-    if fault:
+    stale = no_fresh_pair(out, bracket)
+    if fault and not stale:
         details.append(fault)
     ledgers = {node_id: out / name / "ledger" for name, (node_id, _) in readable.items()}
     held = {name: len(lines(out / name / "ledger" / RECEIVED)) + len(lines(out / name / "ledger" / ISSUED))
@@ -895,7 +896,7 @@ def judge_live(pop, out, started):
         perrs, pnotes, _ = ledger_proof.judge(out / name / "ledger", LEDGER_FILES, key, name)
         whole_errs += [f"node {name}: {e}" for e in perrs]
         not_checked += pnotes
-    if bracket is not None:
+    if bracket is not None and not stale:
         per_party, aside = in_bracket(per_party, held_by(per_party, {n: out / n / "ledger" for n in per_party}),
                                       bracket, announced)
         record = "twin-natural.json" if (out / "twin-natural.json").is_file() else "twin-fault.json"
@@ -903,7 +904,6 @@ def judge_live(pop, out, started):
         if aside:
             details.append("set aside, not judged: " + ", ".join(
                 f"{c} Result(s) of bracket {b}" for b, c in sorted(aside.items(), key=lambda x: str(x[0]))))
-    stale = no_fresh_pair(out, bracket)
     result = "NOT_CHECKED"
     (out / "checks.json").unlink(missing_ok=True)
     (out / "outcome.json").unlink(missing_ok=True)
