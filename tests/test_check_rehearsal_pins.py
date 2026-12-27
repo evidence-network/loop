@@ -57,6 +57,10 @@ class PinsTest(unittest.TestCase):
         self.finding("08-verify", self.pins("capsulectl/v0.1.3", repo="other/repo"))
         self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1)
 
+    def test_the_name_a_renamed_repository_had_passes(self):
+        self.finding("08-verify", self.pins(repo="action-state-group/evidencebook"))
+        self.assertEqual(check_rehearsal_pins.check(self.tmp), [])
+
     def test_stale_repository(self):
         self.finding("08-verify", self.pins(repo="other/repo"))
         self.assertEqual(len(check_rehearsal_pins.check(self.tmp)), 1)

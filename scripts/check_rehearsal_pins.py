@@ -15,7 +15,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "steps"))
 import check_versions_lock as cvl  # noqa: E402
+import finding  # noqa: E402
 
 
 def read_lock(path):
@@ -47,6 +49,8 @@ def check(root):
                 continue
             want = lock[name]
             got = (rec.get("repository"), rec.get("ref")) if isinstance(rec, dict) else (None, None)
+            if isinstance(got[0], str) and finding.RENAMED.get(got[0]) == want[0]:  # step 10 takes it too (loop#749)
+                got = (want[0], got[1])
             if cvl.is_floating(want[1]):
                 if got[0] != want[0] or not isinstance(got[1], str) or cvl.is_floating(got[1]) or cvl.check_ref(got[1]):
                     errs.append(f"{rel}: pinned {name} is {got[0]} {got[1]}, versions.lock floats {want[0]} {want[1]}: "
