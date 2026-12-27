@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_rehearsal_pins  # noqa: E402
 
-REPO = "action-state-group/evidencebook"
+REPO = "action-state-group/actionstate"
 LOCK = f"# c\ncapsulectl {REPO} capsulectl/v0.1.3\nother x/y {'a' * 40}\n"
 
 

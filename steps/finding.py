@@ -307,6 +307,10 @@ def digest_only(findings_dir):
     return False
 
 
+# Repositories GitHub renamed: a record committed before the rename keeps the name it ran under.
+RENAMED = {"action-state-group/evidencebook": "action-state-group/actionstate"}
+
+
 def check_pinned(step_dir, pinned, lock_path=None):
     """Errors for a record's `pinned`. A fixed row must be the current versions.lock entry. A floating row (main) is
     the commit the run resolved: it must name the lock's repository and equal the snapshot (deps.json) kept beside
@@ -323,6 +327,8 @@ def check_pinned(step_dir, pinned, lock_path=None):
             errs.append(f"{where}: {e}")
     for n, pin in pinned.items():
         repo, ref = pin.get("repository"), pin.get("ref")
+        if n in lock and RENAMED.get(repo) == lock[n][0]:
+            repo = lock[n][0]
         if n not in lock:
             errs.append(f"{where}: pinned {n} is not the versions.lock entry")
         elif not check_versions_lock.is_floating(lock[n][1]):

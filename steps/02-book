@@ -93,7 +93,7 @@ import live  # noqa: E402
 
 ASSERTS = ("the record is in the node's book at a stated position, under a signed checkpoint "
            "that verifies; the checkpoint's witness receipt verifies")
-PINNED = ["evidencebook", "checkpointed-local-log", "evidence-request", "aac-rust"]
+PINNED = ["capsule-evidence-store", "checkpointed-local-log", "evidence-request", "aac-rust"]
 PROOF = ["record.json", "placement.json", "checkpoint.json", "checkpoint.cose", "inclusion.json",
          "witness-receipt.json", "witnesses.json", "verify.json"]
 WITNESS_NOT_CHECKED = {
@@ -111,8 +111,8 @@ def driver():
     else:
         tools = Path(os.environ.get("LOOP_TOOLS", Path.home() / ".cache" / "evidence-network-loop"))
         p = tools / "02-book" / "bin" / "loop-step02-book"
-        if p.is_file() and not finding.driver_current(p, "evidencebook", "checkpointed-local-log"):
-            print(f"02-book: {p} was not built at this run's evidencebook and checkpointed-local-log commits "
+        if p.is_file() and not finding.driver_current(p, "capsule-evidence-store", "checkpointed-local-log"):
+            print(f"02-book: {p} was not built at this run's capsule-evidence-store and checkpointed-local-log commits "
                   "(steps/02-book.setup.sh): not used", file=sys.stderr)
             return None
     return p if p.is_file() and os.access(p, os.X_OK) else None

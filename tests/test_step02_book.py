@@ -1,7 +1,7 @@
-"""steps/02-book: the record's place in the book is checked by evidencebook on the proof bytes.
+"""steps/02-book: the record's place in the book is checked by the capsule-evidence-store crate on the proof bytes.
 
 The step's verdicts come from the driver steps/02-book.setup.sh installs (a
-Rust build of evidencebook's crate at the pinned tag). Without it these tests
+Rust build against the capsule-evidence-store crate). Without it these tests
 SKIP, saying so: they never pass without the verifier. With LOOP_REQUIRE_TOOLS=1
 (CI, after the setups ran) a missing driver is an error instead.
 """
@@ -30,7 +30,7 @@ step = importlib.util.module_from_spec(_spec)
 _loader.exec_module(step)
 
 BIN = step.driver()
-NO_DRIVER = ("SKIPPED LOUDLY: step 02's driver is not installed, so evidencebook's verifier cannot run; "
+NO_DRIVER = ("SKIPPED LOUDLY: step 02's driver is not installed, so the store crate's verifier cannot run; "
              "run steps/02-book.setup.sh (needs cargo and crates.io)")
 if BIN is None:
     if os.environ.get("LOOP_REQUIRE_TOOLS") == "1":
@@ -38,11 +38,11 @@ if BIN is None:
     print(f"\ntest_step02_book: {NO_DRIVER}", file=sys.stderr)
 
 
-def pinned_evidencebook_version():
-    """The evidencebook commit the run resolved (versions.lock's evidencebook row floats on main): the drivers name it in verify.json."""
+def run_store_commit():
+    """The store crate's commit the run resolved (versions.lock's capsule-evidence-store row floats on main): the drivers name it in verify.json."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "steps"))
     import finding
-    return finding.need("evidencebook")[1]
+    return finding.need("capsule-evidence-store")[1]
 
 
 @unittest.skipIf(BIN is None, NO_DRIVER)
@@ -113,8 +113,8 @@ class Step02BookTest(unittest.TestCase):
         self.assertIn("https://witness.rehearsal.invalid", r["detail"])
         v = json.loads((self.out / "verify.json").read_text())
         self.assertEqual(v["witnesses_verified"], ["https://witness.rehearsal.invalid"])
-        self.assertIn(pinned_evidencebook_version(), v["verifier"])
-        self.assertEqual(set(r["pinned"]), {"evidencebook", "checkpointed-local-log", "evidence-request", "aac-rust"})
+        self.assertIn(run_store_commit(), v["verifier"])
+        self.assertEqual(set(r["pinned"]), {"capsule-evidence-store", "checkpointed-local-log", "evidence-request", "aac-rust"})
         paths = [p["path"] for p in r["proof"]]
         for p in ("checkpoint.json", "checkpoint.cose", "witness-receipt.json", "witnesses.json", "verify.json"):
             self.assertIn(p, paths)

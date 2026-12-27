@@ -192,7 +192,7 @@ class CheckoutRefTest(unittest.TestCase):
 
     def lock(self, ref):
         path = self.tmp / "versions.lock"
-        path.write_text(f"goose-g1 action-state-group/evidencebook {ref}\n")
+        path.write_text(f"goose-g1 action-state-group/actionstate {ref}\n")
         return path
 
     def test_tag_pin_at_its_tag_reads_as_the_tag(self):

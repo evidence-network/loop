@@ -380,11 +380,11 @@ class ReportTest(Base):
         self.assertIn(digest, {hashlib.sha256(x.encode()).hexdigest() for x in scripts})
 
     def test_planted_tools_built_with_another_viewer_commit_are_refused(self):
-        tools = self.stamped_tools({"viewer": "action-state-group/evidencebook " + "0" * 40})
+        tools = self.stamped_tools({"viewer": "action-state-group/actionstate " + "0" * 40})
         with mock.patch.object(step.judge10, "tools", return_value=tools):
             f = self.report()
         self.assertEqual(f["result"], "FAIL")
-        self.assertIn("were built with the viewer of action-state-group/evidencebook " + "0" * 40, f["detail"])
+        self.assertIn("were built with the viewer of action-state-group/actionstate " + "0" * 40, f["detail"])
         self.assertFalse(self.page.exists())
 
     def test_planted_tools_with_no_viewer_stamp_are_refused(self):
@@ -405,7 +405,7 @@ class ReportTest(Base):
     def test_planted_tools_rebuilt_from_other_evidencebook_or_capsule_cli_commits_are_refused(self):
         for key, name in (("book", "capsulectl-book"), ("cli", "capsule-cli")):
             with self.subTest(key=key):
-                repo = {"book": "action-state-group/evidencebook", "cli": "action-state-group/capsule-cli"}[key]
+                repo = {"book": "action-state-group/actionstate", "cli": "action-state-group/capsule-cli"}[key]
                 tools = self.stamped_tools({key: f"{repo} " + "1" * 40})  # the right repository, another commit
                 with mock.patch.object(step.judge10, "tools", return_value=tools):
                     f = self.report()
@@ -413,7 +413,7 @@ class ReportTest(Base):
                 self.assertIn(f"built from {name} {repo} " + "1" * 40, f["detail"])
 
     def test_mutant_without_the_stamp_check_the_other_viewer_commit_passes(self):
-        tools = self.stamped_tools({"viewer": "action-state-group/evidencebook " + "0" * 40})
+        tools = self.stamped_tools({"viewer": "action-state-group/actionstate " + "0" * 40})
         real = step.read_stamp
         fixed = lambda path: {**real(path), "viewer": "%s %s" % finding.need("capsulectl-book")}
         with mock.patch.object(step.judge10, "tools", return_value=tools), mock.patch.object(step, "read_stamp", fixed):

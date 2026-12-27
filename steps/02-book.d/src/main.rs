@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Step 02 Book's driver over the pinned evidencebook crate.
+//! Step 02 Book's driver over the pinned capsule-evidence-store crate.
 //!
 //!   loop-step02-book book   --key PEM --book-id ID --book-dir DIR --out DIR --time YYYY-MM-DDTHH:MM:SSZ [--note TEXT]
 //!   loop-step02-book reseal  --key PEM --record FILE
@@ -21,11 +21,11 @@
 //! checkpoint digest. It checks nothing; whoever holds the receipt verifies it.
 //!
 //! `verify` reads only those files and checks them with the library:
-//! the record id is recomputed from the record (evidencebook JSON-DIGEST),
+//! the record id is recomputed from the record (capsule-evidence-store JSON-DIGEST),
 //! the record's seal is checked against the public key, the checkpoint's
 //! signature and signer are checked, and the record's inclusion at the stated
 //! position under the checkpoint root is checked with
-//! `evidencebook::substrate::verify_inclusion`. With --witnesses (a witness
+//! `capsule_evidence_store::substrate::verify_inclusion`. With --witnesses (a witness
 //! directory, `witnesses.json`), the receipts checkpoint.json carries are
 //! verified against checkpoint.cose by the library's served summary
 //! (`served_summary::summary_value`), which counts a checkpoint witnessed only
@@ -57,11 +57,11 @@
 
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use evidencebook::ask::Entry;
-use evidencebook::canonical::json_digest;
-use evidencebook::record::{EpistemicType, Header};
-use evidencebook::served_summary::{summary_value, Coverage, Labels};
-use evidencebook::substrate::{
+use capsule_evidence_store::ask::Entry;
+use capsule_evidence_store::canonical::json_digest;
+use capsule_evidence_store::record::{EpistemicType, Header};
+use capsule_evidence_store::served_summary::{summary_value, Coverage, Labels};
+use capsule_evidence_store::substrate::{
     record_id_from_hex, verify_inclusion, Checkpoint, CllSubstrate, InclusionEvidence, RecordId,
     WitnessEntry, CHECKPOINT_KIND,
 };
@@ -165,7 +165,7 @@ fn seal(key: &SigningKey, header: Value, id: &RecordId) -> Value {
     })
 }
 
-// `seal::header` rather than a `Header` literal: the pinned crate and evidencebook main give `Header` different members.
+// `seal::header` rather than a `Header` literal: the pinned crate and its main give `Header` different members.
 // `time` is whole-second UTC (finding.py `now`), which it writes unchanged.
 fn header(book_id: &str, seq: u64, time: &str, note: &str) -> Result<Header, String> {
     let entry = Entry {
@@ -174,7 +174,7 @@ fn header(book_id: &str, seq: u64, time: &str, note: &str) -> Result<Header, Str
         links: Vec::new(),
         statement: json!({ "note": note }),
     };
-    evidencebook::seal::header(book_id, seq, time, &entry).map_err(|e| e.to_string())
+    capsule_evidence_store::seal::header(book_id, seq, time, &entry).map_err(|e| e.to_string())
 }
 
 fn book(f: &Flags) -> Result<(), String> {
@@ -451,7 +451,7 @@ fn verify(f: &Flags) -> Result<u8, String> {
         "record_header",
         matches!(header_ok, Ok(true)),
         match &header_ok {
-            Ok(true) => format!("a valid evidencebook header in book {book_id}"),
+            Ok(true) => format!("a valid evidence-book header in book {book_id}"),
             Ok(false) => format!("the header names another book than {book_id}"),
             Err(e) => e.clone(),
         },
@@ -525,7 +525,7 @@ fn verify(f: &Flags) -> Result<u8, String> {
 
     let all = c.0.iter().all(|v| v["ok"] == json!(true));
     let out = json!({
-        "verifier": format!("evidencebook (Rust) at commit {} (versions.lock's evidencebook, main as the run resolved it): canonical::json_digest, Checkpoint::verify_signature_offline, substrate::verify_inclusion, served_summary (AAC's witness receipt verifier)", option_env!("LOOP_EVIDENCEBOOK_COMMIT").unwrap_or("unknown")),
+        "verifier": format!("capsule-evidence-store (Rust) at commit {} (versions.lock's capsule-evidence-store, main as the run resolved it): canonical::json_digest, Checkpoint::verify_signature_offline, substrate::verify_inclusion, served_summary (AAC's witness receipt verifier)", option_env!("LOOP_STORE_COMMIT").unwrap_or("unknown")),
         "book_id": book_id,
         "position": position,
         "record_id": id_hex,

@@ -4,24 +4,23 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 license = "Apache-2.0"
-description = "Step 02 Book's driver: append to an evidencebook book, cut a checkpoint, take a rehearsal witness receipt, verify with the library."
+description = "Step 02 Book's driver: append to an evidence book, cut a checkpoint, take a rehearsal witness receipt, verify with the library."
 
 [[bin]]
 name = "loop-step02-book"
 path = "src/main.rs"
 
-# evidencebook is the Rust crate in action-state-group/evidencebook at the tag
-# versions.lock pins (crates.io 0.0.21); checkpointed-local-log is the log that
-# crate embeds (crates/checkpointed-local-log-v0.6.0). The crate verifies
-# witness receipts with AAC's verifier (agent-action-capsule, locked here at the
-# version versions.lock pins). Cargo.lock is committed; steps/02-book.setup.sh
-# builds with --locked and checks it against versions.lock.
+# capsule-evidence-store is the evidence-book crate in
+# action-state-group/capsule-evidence (rust/capsule-emit-store, crates.io 0.0.7);
+# checkpointed-local-log is the log that crate embeds. The crate verifies witness
+# receipts with AAC's verifier (agent-action-capsule). Cargo.lock is committed;
+# steps/02-book.setup.sh builds against the run's main commits of both.
 [dependencies]
-evidencebook = "=0.0.21"
+capsule-evidence-store = "=0.0.7"
 # src/main.rs uses the named read of a draft -01 checkpoint (loop#750), which is in no
 # release yet: it builds against the run's main commit (steps/02-book.setup.sh), and
 # this line and Cargo.lock only seed that resolution.
-checkpointed-local-log = "=0.6.0"
+checkpointed-local-log = "=0.14.1"
 ed25519-dalek = { version = "2", features = ["pkcs8", "pem"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 hex = "0.4"

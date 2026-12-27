@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install the Goose node: evidencebook's python/examples/goose at the goose-g1 pin in versions.lock, a thin MCP client
+# Install the Goose node: actionstate's python/examples/goose at the goose-g1 pin in versions.lock, a thin MCP client
 # of the capsulectl-deal plugin (x-deal-v1), under ${LOOP_TOOLS:-~/.cache/evidence-network-loop}/goose:
-#   src/                     the evidencebook checkout at the pin
+#   src/                     the actionstate checkout at the pin
 #   bin/capsulectl-deal      built from that checkout's deal/go module (capsulectl/ in an older commit), ./cmd/capsulectl-deal
 #   bin/capsule-engine       built from capsule-engine at its own pin (the admission a deal's agreement cites)
 #   venv/                    the interpreter, with cryptography, mcp and websockets (the Nostr mailbox)
@@ -40,8 +40,8 @@ fetch "$REPO" "$REF" "$DEST/src"
 fetch "$CE_REPO" "$CE_REF" "$DEST/capsule-engine"
 fetch "$CLI_REPO" "$CLI_SHA" "$DEST/capsule-cli"
 mkdir -p "$DEST/bin"
-# As evidencebook's own CI builds them for the Goose node (.github/workflows/ci.yml, the goose job), with capsule-cli at the
-# run's commit in place of the release evidencebook's go.mod names: a run-local go.mod copy, the checkout's own untouched.
+# As actionstate's own CI builds them for the Goose node (.github/workflows/ci.yml, the goose job), with capsule-cli at the
+# run's commit in place of the release actionstate's go.mod names: a run-local go.mod copy, the checkout's own untouched.
 CORE=github.com/action-state-group/capsule-cli
 # The plugin's module: deal/go on evidencebook main (moved from capsulectl/ by evidencebook#2131), capsulectl/ at an older commit.
 # module-dir:begin

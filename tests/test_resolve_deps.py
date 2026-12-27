@@ -227,6 +227,15 @@ class FindingReadsTheSnapshotTest(Base):
         bad = {"a": {"repository": "action-state-group/a", "ref": "e" * 40}}
         self.assertIn("not the commit the run's deps.json resolved", finding.check_pinned(step, bad, self.lockfile)[0])
 
+    def test_a_record_from_before_a_repository_rename_still_checks(self):
+        lock = self.dir / "renamed.lock"
+        lock.write_text("a action-state-group/actionstate main\n")
+        step = self.dir / "renamed" / "01-seal"
+        step.mkdir(parents=True)
+        for repo, errors in (("action-state-group/evidencebook", 0), ("action-state-group/actionstate", 0), ("action-state-group/other", 1)):
+            pinned = {"a": {"repository": repo, "ref": "c" * 40}}
+            self.assertEqual(len(finding.check_pinned(step, pinned, lock)), errors, repo)
+
 
 if __name__ == "__main__":
     unittest.main()

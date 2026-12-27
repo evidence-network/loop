@@ -241,7 +241,7 @@ class GateTest(unittest.TestCase):
     def test_a_goose_only_pin_moves_no_mesh_baseline(self):
         lock = self.dir / "versions.lock"
         # The repository's own goose-g1 and capsule-engine rows float now, and a floating row is no pin: these pins are fixed ones.
-        lock.write_text(LOCK.read_text() + "goose-g1x action-state-group/evidencebook 0123456789abcdef\n")
+        lock.write_text(LOCK.read_text() + "goose-g1x action-state-group/actionstate 0123456789abcdef\n")
         saved = dict(gate.PIN_OWNER)
         gate.PIN_OWNER["goose-g1x"] = "goose"
         try:
@@ -255,7 +255,7 @@ class GateTest(unittest.TestCase):
         # a mesh baseline recorded before the pin was owned by Goose still verifies after the pin moves
         self.update("a", {"01": "PASS"})
         doc = json.loads(self.baseline.read_text())
-        doc["ecosystems"]["mesh"]["pins"]["goose-g1"] = "action-state-group/evidencebook old"
+        doc["ecosystems"]["mesh"]["pins"]["goose-g1"] = "action-state-group/actionstate old"
         gate.write(self.baseline, doc)
         self.assertEqual(gate.cmd_verify(self.baseline), [])
         # and an update that no longer records it is not "the pin set changed" against that older baseline
@@ -286,7 +286,7 @@ class GateTest(unittest.TestCase):
     def test_a_floating_row_that_moved_since_the_baseline_is_not_a_moved_pin(self):
         self.update("a", {"01": "PASS"})
         doc = json.loads(self.baseline.read_text())
-        doc["ecosystems"]["mesh"]["pins"]["capsulectl"] = "action-state-group/evidencebook capsulectl/v0.1.1"  # a tag era
+        doc["ecosystems"]["mesh"]["pins"]["capsulectl"] = "action-state-group/actionstate capsulectl/v0.1.1"  # a tag era
         gate.write(self.baseline, doc)
         self.assertEqual(gate.cmd_verify(self.baseline), [])
 

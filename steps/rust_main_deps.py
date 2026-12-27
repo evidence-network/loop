@@ -6,14 +6,14 @@ Usage:
   rust_main_deps.py check   --work DIR --crate NAME=PATH [--crate ...] [--require NAME ...] [--out FILE]
 
 `prepare` makes WORK a run-local copy of the driver (steps/02-book.d, 05-deal.d, ledger-check.d) whose manifest names each
-direct ASG dependency (evidencebook, checkpointed-local-log) by path to its checkout, and lists every crate as a
+direct ASG dependency (capsule-evidence-store, checkpointed-local-log) by path to its checkout, and lists every crate as a
 [patch.crates-io] entry so the crates that depend on one resolve to the checkout when their declared requirement admits
 its version. The driver's committed Cargo.lock seeds WORK/Cargo.lock: third-party crates stay where they were and only
 the ASG crates re-resolve.
 
-A crate's own manifest decides what it builds with: evidencebook main asks for agent-action-capsule ^0.13 while that
+A crate's own manifest decides what it builds with: evidencebook main asked for agent-action-capsule ^0.13 while that
 repository's main is 0.15 (and does not compile against it), so the patch is not used and Cargo takes the 0.13 release,
-the one evidencebook main itself builds with. A version that fits is not enough: a repository's main can still carry its
+the one evidencebook main itself built with. A version that fits is not enough: a repository's main can still carry its
 last release's number and already build on a newer log crate. When a crate has such a checkout and another copy of a
 crate the checkout builds on among its normal dependencies, the two would hand each other different types, so `prepare` takes that checkout out of
 the patch and the crate keeps the release. `check` says which it was for every listed crate: it fails, naming the

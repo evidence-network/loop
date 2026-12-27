@@ -107,20 +107,20 @@ class DriverCurrentTest(unittest.TestCase):
         (self.tmp / "loop-step02-book.commits").write_text("".join(f"{k.replace('_', '-')} {v}\n" for k, v in rows.items()))
 
     def test_a_driver_built_at_the_snapshot_commits_is_current(self):
-        self.stamp(evidencebook=finding.need("evidencebook")[1], checkpointed_local_log=finding.need("checkpointed-local-log")[1])
-        self.assertTrue(finding.driver_current(self.bin, "evidencebook", "checkpointed-local-log"))
+        self.stamp(**{"capsule-evidence-store": finding.need("capsule-evidence-store")[1]}, checkpointed_local_log=finding.need("checkpointed-local-log")[1])
+        self.assertTrue(finding.driver_current(self.bin, "capsule-evidence-store", "checkpointed-local-log"))
 
     def test_a_driver_built_when_only_the_aac_crates_moved_is_not_current(self):
-        self.stamp(evidencebook=finding.need("evidencebook")[1], checkpointed_local_log=finding.need("checkpointed-local-log")[1],
+        self.stamp(**{"capsule-evidence-store": finding.need("capsule-evidence-store")[1]}, checkpointed_local_log=finding.need("checkpointed-local-log")[1],
                    aac_rust="e" * 40, evidence_request=finding.need("evidence-request")[1])
-        self.assertFalse(finding.driver_current(self.bin, "evidencebook", "checkpointed-local-log"))
+        self.assertFalse(finding.driver_current(self.bin, "capsule-evidence-store", "checkpointed-local-log"))
 
     def test_a_driver_from_another_commit_or_with_no_record_is_not(self):
-        self.assertFalse(finding.driver_current(self.bin, "evidencebook"))  # no .commits
+        self.assertFalse(finding.driver_current(self.bin, "capsule-evidence-store"))  # no .commits
         self.stamp(evidencebook="f" * 40)
-        self.assertFalse(finding.driver_current(self.bin, "evidencebook"))
-        self.stamp(evidencebook=finding.need("evidencebook")[1])
-        self.assertFalse(finding.driver_current(self.bin, "evidencebook", "checkpointed-local-log"))  # a row the record lacks
+        self.assertFalse(finding.driver_current(self.bin, "capsule-evidence-store"))
+        self.stamp(**{"capsule-evidence-store": finding.need("capsule-evidence-store")[1]})
+        self.assertFalse(finding.driver_current(self.bin, "capsule-evidence-store", "checkpointed-local-log"))  # a row the record lacks
 
 
 if __name__ == "__main__":

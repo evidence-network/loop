@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Install what step 12 (Join) needs, exactly at its versions.lock pins:
 # capsulectl (the core) and capsulectl-book (the book plugin), both built from
-# source at the evidencebook tag they pin, with the release's own flags, so a
+# source at the actionstate tag they pin, with the release's own flags, so a
 # host needs no release asset for its platform: capsulectl-book from ./cmd/capsulectl-book of the module at report/go (capsulectl/ in an older commit),
 # and the core from the capsule-cli version that module's go.mod and go.sum
 # lock. The binaries go to $LOOP_TOOLS/bin (default
 # ~/.cache/evidence-network-loop/bin), where join.sh and steps/02-book and
 # 12-join look for them, with capsulectl.built-from naming the tag and commit.
-# Both are built with the viewer in the same evidencebook commit (report/viewer/, loop#562, loop#678): its Go module replaces the one
+# Both are built with the viewer in the same actionstate commit (report/viewer/, loop#562, loop#678): its Go module replaces the one
 # report/go's go.mod requires in the run-local go.mod (the setup stops if nothing requires it), and its page runtime is staged from that
 # commit's ts/ with the viewer's own scripts/pageruntime.sh --stage (its committed copy can lag ts/), which needs node and npm.
-# capsulectl.viewer-built, written last, records the evidencebook and capsule-cli commits, the viewer (the evidencebook commit), the staged
+# capsulectl.viewer-built, written last, records the actionstate and capsule-cli commits, the viewer (the actionstate commit), the staged
 # runtime's sha256, the commit and tag that runtime was built at, and each binary's sha256;
 # steps/11-report runs only binaries that match it.
 # The step also runs aac-go's cross_language binding on each binding record, which
@@ -40,7 +40,7 @@ read -r core_repo core_tag < <(dep capsulectl)
 read -r book_repo book_tag < <(dep capsulectl-book)
 read -r cli_repo cli_sha < <(dep capsule-cli)
 [ -n "${core_tag:-}" ] && [ -n "${book_tag:-}" ] || { echo "12-join.setup: capsulectl or capsulectl-book is not pinned" >&2; exit 1; }
-# Both come from one evidencebook commit: the plugin embeds the core it is built against.
+# Both come from one actionstate commit: the plugin embeds the core it is built against.
 [ "$core_repo $core_tag" = "$book_repo $book_tag" ] || {
   echo "12-join.setup: capsulectl ($core_repo $core_tag) and capsulectl-book ($book_repo $book_tag) must resolve to the same commit" >&2; exit 1; }
 # One setup at a time builds into this bin: a second one replacing a binary between the first's build and its stamp would leave a stamp
@@ -54,7 +54,7 @@ flock 8
 # merge, so the cache key holds the remote's tag list as well as the commit.
 # (Listing them asks the remote even when everything is cached; a remote that cannot be reached stops the setup, as the run's own
 # dependency resolution would have.)
-viewer_repo="$book_repo"; viewer_sha="$book_tag"  # the viewer is evidencebook's report/viewer/
+viewer_repo="$book_repo"; viewer_sha="$book_tag"  # the viewer is actionstate's report/viewer/
 viewer_url="${LOOP_DEPS_BASE:-https://github.com}/$viewer_repo"
 viewer_tags="$(git ls-remote --tags "$viewer_url" 'refs/tags/ts/v*' | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)" \
   || { echo "12-join.setup: cannot list $viewer_repo's tags" >&2; exit 1; }
@@ -114,7 +114,7 @@ src="$(mktemp -d)"
 trap 'rm -rf "$src"' EXIT
 fetch_dep "$book_repo" "$book_tag" "$src/repo" || exit 1
 commit="$(git -C "$src/repo" rev-parse HEAD)"
-# capsule-cli at the run's commit governs the build: the module graph of evidencebook main names a capsule-cli release,
+# capsule-cli at the run's commit governs the build: the module graph of actionstate main names a capsule-cli release,
 # and this run's capsule-cli commit replaces it (a run-local go.mod copy; the checkout's own is untouched).
 fetch_dep "$cli_repo" "$cli_sha" "$src/cli" || exit 1
 # The viewer's release tags, which the depth-1 fetch above does not bring (without them the staging script builds a different runtime),

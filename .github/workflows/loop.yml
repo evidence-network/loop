@@ -188,14 +188,14 @@ jobs:
           # commitment is signed by the node itself (capsules-plugin#51).
           declare -A OWNER=(
             [rehearsal:01]=action-state-group/agent-action-capsule
-            [rehearsal:02]=action-state-group/evidencebook
+            [rehearsal:02]=action-state-group/actionstate
             [rehearsal:03]=evidence-network/loop
-            [rehearsal:12]=action-state-group/evidencebook
+            [rehearsal:12]=action-state-group/actionstate
             [rehearsal:13]=evidence-network/loop
             [rehearsal:10]=evidence-network/loop
             [rehearsal:11]=evidence-network/loop
             [live:01]=action-state-group/agent-action-capsule
-            [live:02]=action-state-group/evidencebook
+            [live:02]=action-state-group/actionstate
             [live:03]=Mesh-LLM/capsules-plugin
             [live:12]=Mesh-LLM/capsules-plugin
           )
