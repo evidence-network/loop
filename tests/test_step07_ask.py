@@ -1573,6 +1573,9 @@ class LedgerCheckBinaryTest(unittest.TestCase):
         info, why = ledger_proof.check(self.raw, self.reply, self.key, "capsules.jsonl")
         self.assertIsNone(why)
         self.assertEqual((info["lines"], info["redacted_lines"]), (5, [2]))
+        # The committed fixture is signed in the draft -01 claims form, which the answer says (loop#750).
+        self.assertEqual(info["checkpoint_form"], "earlier-form")
+        self.assertIn("earlier form of draft -01", info["checkpoint_form_note"])
 
     def test_a_dropped_line_a_wrong_key_and_a_short_copy_do_not(self):
         lines = self.raw.splitlines(keepends=True)

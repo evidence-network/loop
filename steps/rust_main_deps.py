@@ -49,7 +49,7 @@ def rewrite(text, paths, seen):
             if crate in paths:
                 if val.startswith("{"):
                     rest = re.sub(r'\bversion\s*=\s*"[^"]*"\s*,?\s*', "", val[1:])
-                    rest = re.sub(r'\bpath\s*=\s*"[^"]*"\s*,?\s*', "", rest).strip()
+                    rest = re.sub(r'\b(?:path|git|rev)\s*=\s*"[^"]*"\s*,?\s*', "", rest).strip()
                     rest = ("," + rest) if rest and not rest.startswith("}") else rest
                     body = f'{{ path = "{paths[crate]}"{rest if rest.startswith(",") else " " + rest if rest else " }"}'
                     line = f"{m['key']} = {body}"

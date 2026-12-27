@@ -11,9 +11,10 @@ name = "loop-ledger-check"
 path = "src/main.rs"
 
 # checkpointed-local-log is the library that reads the node's signed checkpoints. Cargo.lock is committed;
-# steps/ledger-check.setup.sh builds with --locked.
+# steps/ledger-check.setup.sh builds it against the run's main commit. A git commit, not a release: the named read of a
+# draft -01 checkpoint (checkpointed-local-log#459) is in no release yet (loop#750).
 [dependencies]
-checkpointed-local-log = "=0.16.0"
+checkpointed-local-log = { git = "https://github.com/action-state-group/checkpointed-local-log", rev = "010c264513c6088fc828afcd3c9c1830befa7410" }
 serde_json = "1"
 hex = "0.4"
 sha2 = "0.10"

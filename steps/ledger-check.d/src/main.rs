@@ -11,7 +11,10 @@
 //!   * the other files (leaf `sha256-line`): the SHA-256 of the line's bytes, or, for a redacted line, the
 //!     `line_sha256` its marker names (the SHA-256 of the line as the node holds it).
 //! Exit 0 when the copy checks (a JSON object on stdout), 1 when it does not (the reason on stderr), 2 for usage.
-use cll::checkpoint::{verify_checkpoint_cose_offline, CheckpointRecord};
+use cll::checkpoint::{
+    verify_checkpoint_cose_offline, verify_earlier_form_checkpoint_cose, CheckpointRecord,
+    SignatureProfile, EARLIER_FORM, EARLIER_FORM_SENTENCE,
+};
 use cll::mmr::{leaf_count, Hash, LeafFormat};
 use cll::range_proof::{verify_range_with_format, RangeProof};
 use serde_json::{json, Value};
@@ -108,7 +111,13 @@ fn check(copy: &[u8], reply: &Value, key_id: &str, range: Option<(u64, u64)>) ->
     if cp.key_id != key_id {
         return Err(format!("the checkpoint is signed by {}, not by the given key", cp.key_id));
     }
-    let verified = verify_checkpoint_cose_offline(&cose);
+    let mut verified = verify_checkpoint_cose_offline(&cose);
+    // A node's plugin still signs the draft -01 claims form, which the default verifier reports as earlier-form and not
+    // verified (checkpointed-local-log#459); the named read makes the same checks on it (loop#750).
+    if verified.reason == Some(EARLIER_FORM) {
+        verified = verify_earlier_form_checkpoint_cose(&cose, None, SignatureProfile::Default);
+    }
+    let earlier = verified.reason == Some(EARLIER_FORM);
     let stated = verified
         .decoded
         .filter(|_| verified.ok)
@@ -154,12 +163,17 @@ fn check(copy: &[u8], reply: &Value, key_id: &str, range: Option<(u64, u64)>) ->
     if !verify_range_with_format(LeafFormat::Cll02, &root, cp.mmr_size, from, to, &digests, &proof) {
         return Err(format!("the copied lines are not leaves {from}..={to} of the checkpointed {file}"));
     }
-    Ok(json!({
+    let mut answer = json!({
         "ok": true, "file": file, "lines": lines.len(), "from": from, "to": to, "size_leaves": leaves,
         "log_id": cp.log_id, "cut": cp.timestamp, "key_id": cp.key_id, "leaf_digest": rule,
         // Lines whose leaf digest the copy states (a redacted line) instead of recomputing.
         "redacted_lines": redacted,
-    }))
+        "checkpoint_form": if earlier { EARLIER_FORM } else { "current" },
+    });
+    if earlier {
+        answer["checkpoint_form_note"] = json!(EARLIER_FORM_SENTENCE);
+    }
+    Ok(answer)
 }
 
 fn run(args: &[String]) -> i32 {
@@ -289,6 +303,7 @@ mod tests {
         let reply = reply_for(CHAIN, &copy, 5, "capsules/abc");
         let ok = check(&copy, &reply, &key(), None).unwrap();
         assert_eq!(ok["lines"], 5);
+        assert_eq!(ok["checkpoint_form"], "current"); // reply_for signs with the library's own encoder
         let lines: Vec<&[u8]> = complete_lines(&copy).0;
         let dropped = [lines[0], lines[1], lines[3], lines[4]].map(|l| [l, b"\n"].concat()).concat();
         assert!(check(&dropped, &reply, &key(), None).unwrap_err().contains("holds 4 lines"));
