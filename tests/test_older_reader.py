@@ -97,12 +97,24 @@ class Choose(ReaderCase):
             self.choose("evidence-interop/3")
 
     def test_the_sentence_names_the_versions_it_checked_answers_under_and_the_release(self):
+        for node in ("lab-2", "lab-1"):
+            self.choose("evidence-interop/1").checks(node)
+        self.assertIn(", from lab-1 and lab-2:", older_reader.sentence())
         self.choose("evidence-interop/1")
         self.assertEqual(older_reader.sentence(), "", "chosen, but it read no answer")
         for profile in ("evidence-interop/1", None, "evidence-interop/1"):
             self.choose(profile).checks()
         want = " Reader of the answers under {}: the fixed older one ({} {}), not the run's own capsulectl."
         self.assertEqual(older_reader.sentence(), want.format("evidence-interop/0 and evidence-interop/1", *finding.need("older-reader")))
+        for versions in ("evidence-interop/1", "evidence-interop/0 and evidence-interop/1"):
+            for nodes, who, verb, whose in ((None, "A node here", "answers", "Its"), ({"lab-1"}, "lab-1", "answers", "Its"),
+                                            ({"lab-2", "lab-1"}, "lab-1 and lab-2", "answer", "Their"),
+                                            ({"a", "b", "c"}, "a, b and c", "answer", "Their"),
+                                            ({"lab-1", None}, "A node here", "answers", "Its")):  # one unknown: none named
+                said = older_reader.sentence(set(versions.split(" and ")), nodes)
+                self.assertEqual(finding.plain("x." + said),  # the run's line (loop#765)
+                                 f"x. {who} still {verb} in an older format. {whose} answers were checked with the reader "
+                                 "kept for that format, not this run's own.")
         self.choose("evidence-interop/3").checks()
         self.assertEqual(older_reader.sentence(), "", "the next finding in the same process starts again")
         self.assertEqual(older_reader.seen, {"evidence-interop/0", "evidence-interop/1"})

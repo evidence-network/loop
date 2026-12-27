@@ -406,7 +406,7 @@ def staple_signatures(node_dir, name, commitment, node_key):
     (scripts/staple_verify.py). A property that fails is a failure; one that cannot run (no binary, a card entry
     without a checkpoint_key) is a not_checked entry. The report is kept as staple-verify.json beside the commitment."""
     node_dir = Path(node_dir)
-    got = staple_verify.verify(node_dir / commitment, node_key)
+    got = staple_verify.verify(node_dir / commitment, node_key, node=name)
     proof = []
     if got["report"] is not None:
         (node_dir / "staple-verify.json").write_text(json.dumps(got["report"], indent=2, sort_keys=True) + "\n")
@@ -567,7 +567,7 @@ def verify_rows(node_dir, adv, reader, asked, home):
     errs = []
     for base, probe, checkpoint_key in asked:
         rid = load(node_dir / f"{base}.asked.json")["record_id"]
-        reader.checks()
+        reader.checks(node_dir.name)
         r = cap("book", "request", "--profile", "stranger", "--for", rid,
                 "--response", str(node_dir / f"{base}.answer.json"),
                 "--responder-key", adv["node_key"], "--responder-checkpoint-key", checkpoint_key)
@@ -592,7 +592,7 @@ def book_plugin(capsulectl):
     return Path(os.environ.get("CAPSULECTL_PLUGIN_ROOTS", str(Path(capsulectl).parent))) / "capsulectl-book"
 
 
-def verify_sealed_replies(asked, capsulectl, work):
+def verify_sealed_replies(asked, capsulectl, work, node=None):
     """{label: [what did not verify]} for replies to requests a tool other than the book composed and sent.
     Step 07's live replies use it; step 12's own doctor probes go through verify_answers, whose requests the
     stranger's book composes itself.
@@ -607,11 +607,11 @@ def verify_sealed_replies(asked, capsulectl, work):
     for row in asked:
         by_reader.setdefault(older_reader.choose(capsulectl, row[1].get("profile")), []).append(row)
     for n, (reader, rows) in enumerate(by_reader.items()):
-        found.update(verify_with(reader, rows, Path(work) / f"reader-{n}"))
+        found.update(verify_with(reader, rows, Path(work) / f"reader-{n}", node))
     return found
 
 
-def verify_with(reader, asked, work):
+def verify_with(reader, asked, work, node=None):
     """verify_sealed_replies for the rows one reader checks."""
     work = Path(work)
     home = work / "sealed-replies"
@@ -654,7 +654,7 @@ def verify_with(reader, asked, work):
         if r.returncode != 0 or not rid:
             found[label] = [f"the sealed request is not one the book records as sent: {r.stderr.strip()}"]
             continue
-        reader.checks()
+        reader.checks(node)
         r = cap("book", "request", "--profile", "sealed", "--for", rid, "--response", str(files["reply"]),
                 "--responder-key", responder_key, "--responder-checkpoint-key", checkpoint_key)
         verdict = last(r)

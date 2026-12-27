@@ -447,7 +447,8 @@ def rederive_07_live(m, c):
                                 "rule on 07's extract but cannot show it complete", "issue": LEDGER_ISSUE})
     elif m.ledger_proof.checker() is None:  # 07's verdict rests on that check, so a missing tool is not a result
         raise Unreproducible("step 07: its ledger checkpoint check, run again here",
-                             "loop-ledger-check is not installed where 08 runs (steps/ledger-check.setup.sh)", LIVE_ISSUE)
+                             "loop-ledger-check is not installed where 08 runs, or was built at other commits than the run's "
+                             "(steps/ledger-check.setup.sh)", LIVE_ISSUE)
     return m.conclude(c.work, c.population, *m.judge_reporter(pop, c.work, stop=True), c.started, "reporter")
 
 
@@ -534,7 +535,8 @@ def ledger_relies(c, m, nn, checkpointed):
         return
     if m.ledger_proof.checker() is None:  # the verdict rests on that check, so a missing tool is not a result
         raise Unreproducible(f"step {nn}: its ledger checkpoint checks, run again here",
-                             "loop-ledger-check is not installed where 08 runs (steps/ledger-check.setup.sh)", LIVE_ISSUE)
+                             "loop-ledger-check is not installed where 08 runs, or was built at other commits than the run's "
+                             "(steps/ledger-check.setup.sh)", LIVE_ISSUE)
     c.relies += [
         {"what": f"step {nn}: each line of a node's copied capsules.jsonl is the record its capsule_id names",
          "why": "the checkpoint check takes a chain line's capsule_id as the line states it; it does not recompute "
@@ -1275,6 +1277,8 @@ def verify_step(d, pop_dir, population, tmp):
                 (work / n).unlink()
         older_reader.used.clear()  # this judgment's only
         older_reader.seen.clear()
+        older_reader.used_nodes.clear()
+        older_reader.seen_nodes.clear()
         staple_verify.absent.clear()
         try:
             again = rederive(m, c)
@@ -1284,6 +1288,7 @@ def verify_step(d, pop_dir, population, tmp):
         finally:
             if older_reader.seen:  # also when the judge broke after it
                 entry["older_reader"] = sorted(older_reader.seen)
+                entry["older_reader_nodes"] = sorted(older_reader.seen_nodes, key=str)
             older_reader.used.clear()
     except Unreproducible as e:
         what, why, issue = e.args
@@ -1375,6 +1380,8 @@ def main(argv=None):
         not_checked = [{"what": "the run's findings", "why": f"{out.parent.name} holds no other step's finding",
                         "issue": RUN_ISSUE}]
     result = "FAIL" if failed else ("NOT_CHECKED" if not_checked else "PASS")
+    # For the run's line only (loop#765): the manifest steps 10 and 11 read does not carry them.
+    reader_nodes = {n for e in entries for n in e.pop("older_reader_nodes", [])}
     manifest = {"run": out.parent.name, "population": population, "result": result, "steps": entries,
                 "run_json": {"sha256": finding.sha256(out.parent / "run.json") if (out.parent / "run.json").is_file() else None,
                              "steps": listed}}
@@ -1390,7 +1397,7 @@ def main(argv=None):
             lines.append(f"{e['dir']}: did not hold: {'; '.join(e['problems'])}")
     detail = (f"run {out.parent.name}, offline, from the bundle and the repository's keys only: "
               + ("; ".join(lines) or "no step findings") + ". The manifest, per step, is this step's proof file."
-              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])}))
+              + older_reader.sentence({v for e in entries for v in e.get("older_reader", [])}, reader_nodes))
     pinned = sorted({n for e in entries if e["status"] == "reproduced"
                      for n in load(out.parent / e["dir"] / "finding.json")["pinned"]})
     finding.write(out, result=result, population=population, asserts=ASSERTS, pinned=pinned, proof=["verified.json"],

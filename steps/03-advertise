@@ -426,7 +426,7 @@ def verify_node(out, name, rec, key_id, read, live, coverage=True):
         if not errs:
             sv = (sv_.unchecked("the staple is a rehearsal stand-in in an evidence-commitment/0, not a card the node's book "
                                 "signed; capsule-cli takes no keys for /0")
-                  if rec.get("inputs") == "stand-in" else sv_.verify(out / proofs[0], key_id))
+                  if rec.get("inputs") == "stand-in" else sv_.verify(out / proofs[0], key_id, node=name))
             errs += sv["errors"]
             rec["staple_verify"] = {k: sv[k] for k in ("state", "not_checked", "outside")}
             rec["staple_verify"]["by"] = sv.get("by")  # which capsulectl judged it
@@ -436,7 +436,7 @@ def verify_node(out, name, rec, key_id, read, live, coverage=True):
                 proofs.append(f"{name}.staple-verify.json")
             if "standard_history" in doc and None not in staple_bytes.values() and len(staple_bytes) == 2:
                 # The holder key is the commitment's key_id from the node's record, never the reply's own responder.
-                std = sv_.verify_standard(staple_bytes["request"], staple_bytes["reply"], key_id)
+                std = sv_.verify_standard(staple_bytes["request"], staple_bytes["reply"], key_id, node=name)
                 errs += std["errors"]
                 rec["standard_verify"] = {k: std[k] for k in ("state", "not_checked", "outside")}
                 rec["standard_verify"]["by"] = std.get("by")
