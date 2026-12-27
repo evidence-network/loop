@@ -596,7 +596,9 @@ def outcomes(per_party, held_results):
 def verdict_sentence(per_party, bracket):
     """The referee's verdict words over the Results judged, and the day of the pair when the bracket is stamped with it
     (lab.sh twins): a PASS here says the Results check out, not that the referee caught a difference (loop#758)."""
-    words = sorted({str(r["verdict"]) for rs in per_party.values() for r in rs})
+    # Only a Result whose every check held is the referee's word: an altered copy says what whoever altered it wrote.
+    words = sorted({str(r["verdict"]) for rs in per_party.values() for r in rs
+                    if all(c is not None and c["ok"] for c in r.get("checks", {}).values()) and r.get("checks")})
     if not words:
         return ""
     day = re.match(r"lab-twins-(\d{4})(\d\d)(\d\d)T", bracket or "")
