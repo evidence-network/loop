@@ -329,6 +329,8 @@ class BuildLinesTest(unittest.TestCase):
         r = self.run_tools({})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr.splitlines(), [
+            # loop#647: the size and time, before anything is downloaded
+            "A first install downloads about 4.4 GB, uses about 8 GB of disk and takes 6 minutes or more.",
             "Using your Go 1.27.5", "Using your Rust 1.100.1",
             "Building the demo's tools, 1 of 5: the Goose node...", "Building the demo's tools, 2 of 5: the record checker...",
             "Building the demo's tools, 3 of 5: the join tool...", "Building the demo's tools, 4 of 5: the history card checker...",
