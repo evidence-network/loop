@@ -81,7 +81,8 @@ class GooseSummaryTest(unittest.TestCase):
         self.assertIn("The seller's history card (the seller's own statement): since Nov 29, 2026 the seller has signed 3 "
                       "summaries of its own record book; the latest covers 6 entries (an entry is one thing the seller wrote "
                       "down, not one sale). The card does not say how many sales the seller has made, or whether this "
-                      "purchase is among those entries. It carries no witness receipt (an outside party's signed note that it saw a "
+                      "purchase is one of the entries it covers. This purchase is shown "
+                      "by the receipt above, not by the card. It carries no witness receipt (an outside party's signed note that it saw a "
                       "summary), so this run has nothing from outside the seller confirming these summaries.", text)
         # loop#558: where the page is and how to see it from a machine with no browser
         status = self.out / "status.html"
@@ -107,12 +108,12 @@ class GooseSummaryTest(unittest.TestCase):
         (work / "run" / "buyer-statement.json").write_text(json.dumps(
             {"record": {"payload": {"x-deal-v1": {"at": "2026-12-07T09:05:00Z"}}}}))
         code, text = self.run_summary("ran", "--work", str(work), "--results", str(results_file(self.root)))
-        for want in ("\n  When: Dec 7, 2026 at 09:05 UTC\n", f"\n  Buyer's key (its exact identifier): {BUYER}\n",
-                     "\n  Technical details\n", "Purchase reference (the number both sides file this deal under): deal-1",
+        for want in ("\n  Bought on: Dec 7, 2026 at 09:05 UTC\n", f"\n  Buyer's key (its exact identifier): {BUYER}\n",
+                     "\n  Technical details\n", "Purchase reference (the number both sides file this purchase under): deal-1",
                      goose_summary.STRANGERS):
             self.assertIn(want, text)
         page = (self.out / "status.html").read_text()
-        self.assertIn("<th>When</th><td>Dec 7, 2026 at 09:05 UTC</td>", page)
+        self.assertIn("<th>Bought on</th><td>Dec 7, 2026 at 09:05 UTC</td>", page)
         self.assertIn("<details><summary>Technical details</summary>", page)
 
     def test_without_a_stated_time_or_a_passed_step_07_neither_is_claimed(self):
@@ -120,7 +121,7 @@ class GooseSummaryTest(unittest.TestCase):
         _, text = self.run_summary("ran", "--work", str(work), "--results",
                                    str(results_file(self.root, **{"07": "FAIL"})))
         self.assertIn("\nReceipt\n", text)
-        self.assertNotIn("When:", text)
+        self.assertNotIn("Bought on:", text)
         self.assertNotIn(goose_summary.STRANGERS, text)
         self.assertNotIn(goose_summary.STRANGERS.split(",")[0], (self.out / "status.html").read_text())
 

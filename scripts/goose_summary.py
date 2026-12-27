@@ -109,11 +109,12 @@ def card(path):
         return None
 
 
-def card_text(c):
+def card_text(c, receipt=True):
     """What the card says, in plain words. The caller says it is the seller's own statement: this run recounts none of it, and
     the card carries no count of deals (only its checkpoints and the log size they cover)."""
     n = c["checkpoints"]
     size = c["log_size"]
+    above = "This purchase is shown by the receipt above, not by the card. " if receipt else ""
     try:
         since = datetime.date.fromisoformat(c["started"]).strftime("%b %-d, %Y")
     except (TypeError, ValueError):
@@ -125,7 +126,7 @@ def card_text(c):
     return (f"since {since} the seller has signed {n} summar{'y' if n == 1 else 'ies'} of its own record book; the latest "
             f"covers {size if size is not None else 'an unknown number of'} {'entry' if size == 1 else 'entries'} (an entry "
             f"is one thing the seller wrote down, not one sale). The card does not say how many sales the seller has made, or "
-            f"whether this purchase is among those entries. {witnessed}")
+            f"whether this purchase is one of the entries it covers. {above}{witnessed}")
 
 
 REPORT = "https://github.com/evidence-network/loop/issues"
@@ -158,21 +159,21 @@ PARTS = (("Purchase", ("05", "06")), ("Seller's history card", ("07", "12")))
 
 
 # Why a refusal in step 07 is the expected answer (loop#609): printed only when step 07 passed.
-STRANGERS = ("Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger, the other side of "
-             "this deal included. The refused request asked about the asker's own record of joining, not about this purchase: "
-             "a signed refusal is the expected answer, and it does not affect the receipt.")
+STRANGERS = ("Step 07: each side asks the other for a record through a public mailbox. A public mailbox cannot tell who is "
+             "asking, so everyone is treated as a stranger, even the other side of this deal. The request was for the asker's own "
+             "joining record, not for this purchase. A signed refusal is the expected answer and does not change the receipt.")
 
 
 def receipt_rows(receipt):
     """The receipt as (label, value): what a person reads first, then the references behind it (loop#608)."""
     rows = [("Bought", bought(receipt["item"])), ("Amount paid", receipt["amount"] + " (simulated)")]
     if receipt.get("when"):
-        rows.append(("When", receipt["when"]))
+        rows.append(("Bought on", receipt["when"]))
     rows += [("Paid by", f"the buyer, {NODE}"), ("Buyer's key (its exact identifier)", receipt["buyer"]),
              ("Paid to", f"the seller, {NODE}"), ("Seller's key (its exact identifier)", receipt["seller"]),
              ("Payment", "simulated payment, no money moved")]
     technical = [("Payment reference (the payment system's number for this payment)", receipt["settlement_id"]),
-                 ("Purchase reference (the number both sides file this deal under)", receipt["deal_id"])]
+                 ("Purchase reference (the number both sides file this purchase under)", receipt["deal_id"])]
     return rows, technical
 
 
@@ -261,7 +262,7 @@ def page(headline, closing, receipt, cards, lines, passed_07=False):
         parts += ["<h2>The seller's history card</h2>",
                   "<p>What the buyer's counterparty answered when asked for its history card.</p>",
                   table([("Seller's key (its exact identifier)", f"<code>{e(receipt['seller'])}</code>" if receipt else "?"),
-                         ("What it says (the seller's own statement)", e(card_text(c)))]),
+                         ("What it says (the seller's own statement)", e(card_text(c, receipt)))]),
                   details(table([("Card format", e(c["derivation"])),
                                  ("Record book the card summarizes", f"<code>{e(c['stream'])}</code>")]))]
     steps, checked = lines

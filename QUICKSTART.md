@@ -48,14 +48,14 @@ Purchase, part 2 of 2: each side asks the other for records, then waits about 2 
 
 Purchase (steps 05 and 06): checked.
 Seller's history card (steps 07 and 12): checked.
-Step 07 asks each node through its public mailbox, where anyone who asks counts as a stranger, the other side of this deal included. The refused request asked about the asker's own record of joining, not about this purchase: a signed refusal is the expected answer, and it does not affect the receipt.
+Step 07: each side asks the other for a record through a public mailbox. A public mailbox cannot tell who is asking, so everyone is treated as a stranger, even the other side of this deal. The request was for the asker's own joining record, not for this purchase. A signed refusal is the expected answer and does not change the receipt.
 
 Purchase: yes (simulated payment, no money moved). Bought: 1k tokens of AI-written text (a token is part of a word) for 0.50 USD (simulated). The buyer (key starting <hex>) paid the seller (key starting <hex>); both are Goose nodes this simulated run started.
 
 Receipt
   Bought: 1k tokens of AI-written text (a token is part of a word)
   Amount paid: 0.50 USD (simulated)
-  When: <time>
+  Bought on: <time>
   Paid by: the buyer, a Goose node this simulated run started
   Buyer's key (its exact identifier): <hex>
   Paid to: the seller, a Goose node this simulated run started
@@ -63,9 +63,9 @@ Receipt
   Payment: simulated payment, no money moved
   Technical details
     Payment reference (the payment system's number for this payment): <hex>
-    Purchase reference (the number both sides file this deal under): deal-<hex>
+    Purchase reference (the number both sides file this purchase under): deal-<hex>
 
-The seller's history card (the seller's own statement): since <date> the seller has signed 3 summaries of its own record book; the latest covers 18 entries (an entry is one thing the seller wrote down, not one sale). The card does not say how many sales the seller has made, or whether this purchase is among those entries. It carries no witness receipt (an outside party's signed note that it saw a summary), so this run has nothing from outside the seller confirming these summaries.
+The seller's history card (the seller's own statement): since <date> the seller has signed 3 summaries of its own record book; the latest covers 18 entries (an entry is one thing the seller wrote down, not one sale). The card does not say how many sales the seller has made, or whether this purchase is one of the entries it covers. This purchase is shown by the receipt above, not by the card. It carries no witness receipt (an outside party's signed note that it saw a summary), so this run has nothing from outside the seller confirming these summaries.
 Status page (receipt and the seller's history card), a file on the computer that ran this demo: <findings>/goose/<date>-rehearsal/status.html
 Open it in a web browser. If that computer has no web browser (a server or a container), copy the file to yours first. From a Docker container, with CONTAINER replaced by its name (docker ps lists it): docker cp CONTAINER:<findings>/goose/<date>-rehearsal/status.html .
 DONE: a simulated purchase happened and 8 of the 12 steps passed; the other 4 are not wired for Goose yet.
