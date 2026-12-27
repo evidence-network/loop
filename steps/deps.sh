@@ -60,9 +60,9 @@ go_asg() {
       continue
     fi
     missing=$(sed -nE 's#.*(github\.com/action-state-group/[^/@ ]+)[^@ ]*@[^ ]*: verifying .*#\1#p; s#.*verifying (github\.com/action-state-group/[^/@ ]+)[^@ ]*@.*#\1#p' "$log" | head -n 1)
-    # The database's answer must be about this module: on the line that names it or one of its indented continuation lines, never
-    # on a following line of its own, which is about something else.
-    if [ -n "$missing" ] && awk -v m="$missing" '/^[[:space:]]/ { if (on) print; next } { on = index($0, "verifying ") && (index($0, m "@") || index($0, m "/")); if (on) print }' "$log" |
+    # The database's answer must be about this module: on the line that names it or the indented `server response:` line under it,
+    # never on any other line, which is about something else.
+    if [ -n "$missing" ] && awk -v m="$missing" '/^[[:space:]]+server response:/ { if (on) print; next } { on = index($0, "verifying ") && (index($0, m "@") || index($0, m "/")); if (on) print }' "$log" |
        grep -qE 'server response: not found|404 Not Found|410 Gone' &&
        case ",$noproxy," in *",$missing,"*) true ;; *) false ;; esac && case ",$nosum," in *",$missing,"*) false ;; esac; then
       nosum="${nosum:+$nosum,}$missing"
