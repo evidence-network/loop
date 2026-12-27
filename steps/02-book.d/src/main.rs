@@ -278,6 +278,18 @@ fn signed_receipt(digest: &[u8], key: &SigningKey, at: Option<i64>) -> Result<([
     Ok((entry, sign1.to_tagged_vec().map_err(|e| e.to_string())?))
 }
 
+/// A checkpoint statement, read by the default verifier, or, when it is in the draft -01 claims form a node still
+/// signs, by the library's named read of that form (checkpointed-local-log#459, loop#750): the same checks, and the
+/// result's `reason` stays `earlier-form` so the answer can say so.
+fn read_statement(statement: &[u8]) -> cll::checkpoint::CoseCheckpointVerification {
+    use cll::checkpoint::{verify_earlier_form_checkpoint_cose, SignatureProfile, EARLIER_FORM};
+    let checked = cll::checkpoint::verify_checkpoint_cose_offline(statement);
+    if checked.reason != Some(EARLIER_FORM) {
+        return checked;
+    }
+    verify_earlier_form_checkpoint_cose(statement, None, SignatureProfile::Default)
+}
+
 /// The lab test witness's answer to `POST <endpoint>/checkpoints` (lab/witness.py
 /// serves it): given the raw COSE checkpoint statement a book delivers, it checks
 /// the statement's own signature with checkpointed-local-log, then signs a receipt
@@ -288,7 +300,7 @@ fn lab_receipt(f: &Flags) -> Result<(), String> {
     let key = signing_key(need(f, "key")?)?;
     let at: i64 = need(f, "at")?.parse().map_err(|e| format!("--at: {e}"))?;
     let statement = read(Path::new(need(f, "statement")?))?;
-    let checked = cll::checkpoint::verify_checkpoint_cose_offline(&statement);
+    let checked = read_statement(&statement);
     let decoded = match (checked.ok, checked.decoded) {
         (true, Some(d)) => d,
         _ => return Err(format!("the checkpoint statement does not verify: {}", checked.errors.join("; "))),
@@ -314,7 +326,7 @@ fn lab_check(f: &Flags) -> Result<u8, String> {
     let statement = read(Path::new(need(f, "statement")?))?;
     let receipt = read_json(Path::new(need(f, "receipt")?))?;
     let key_id = need(f, "key-id")?;
-    let checked = cll::checkpoint::verify_checkpoint_cose_offline(&statement);
+    let checked = read_statement(&statement);
     let decoded = match (checked.ok, checked.decoded) {
         (true, Some(d)) => d,
         _ => {
@@ -323,6 +335,10 @@ fn lab_check(f: &Flags) -> Result<u8, String> {
             println!("{out}");
             return Ok(1);
         }
+    };
+    let form = match checked.reason {
+        Some(cll::checkpoint::EARLIER_FORM) => " (a statement in the earlier form of draft -01)",
+        _ => "",
     };
     let record = decoded.to_checkpoint_record();
     let mut cp: Checkpoint = serde_json::from_value(serde_json::to_value(&record).map_err(|e| e.to_string())?)
@@ -341,7 +357,7 @@ fn lab_check(f: &Flags) -> Result<u8, String> {
     let out = json!({
         "ok": ok,
         "detail": if ok {
-            format!("the receipt verifies under witness key {key_id} over checkpoint {} of {}", cp.mmr_size, cp.log_id)
+            format!("the receipt verifies under witness key {key_id} over checkpoint {} of {}{form}", cp.mmr_size, cp.log_id)
         } else {
             format!("the receipt does not verify under witness key {key_id} over checkpoint {} of {}", cp.mmr_size, cp.log_id)
         },

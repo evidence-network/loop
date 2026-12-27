@@ -18,6 +18,9 @@ path = "src/main.rs"
 # builds with --locked and checks it against versions.lock.
 [dependencies]
 evidencebook = "=0.0.21"
+# src/main.rs uses the named read of a draft -01 checkpoint (loop#750), which is in no
+# release yet: it builds against the run's main commit (steps/02-book.setup.sh), and
+# this line and Cargo.lock only seed that resolution.
 checkpointed-local-log = "=0.6.0"
 ed25519-dalek = { version = "2", features = ["pkcs8", "pem"] }
 serde_json = { version = "1", features = ["preserve_order"] }
