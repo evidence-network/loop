@@ -232,7 +232,7 @@ class FindingReadsTheSnapshotTest(Base):
         lock.write_text("a action-state-group/actionstate main\n")
         step = self.dir / "renamed" / "01-seal"
         step.mkdir(parents=True)
-        for repo, errors in (("action-state-group/evidencebook", 0), ("action-state-group/actionstate", 0), ("action-state-group/other", 1)):
+        for repo, errors in (("action-state-group/evidencebook", 0), ("action-state-group/actionstate", 0), ("action-state-group/other", 1), ([], 1), (None, 1)):
             pinned = {"a": {"repository": repo, "ref": "c" * 40}}
             self.assertEqual(len(finding.check_pinned(step, pinned, lock)), errors, repo)
 

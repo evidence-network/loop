@@ -10,7 +10,7 @@ witness (`witness` in population.json: the rehearsal witness, a TEST key) is
 then given the checkpoint and returns a receipt over its digest, which the
 book keeps on the checkpoint. The proof bytes (record.json, placement.json,
 checkpoint.json with the receipt, checkpoint.cose, inclusion.json,
-witness-receipt.json, witnesses.json) are then checked by evidencebook's own
+witness-receipt.json, witnesses.json) are then checked by capsule-evidence-store's own
 verifier (the crates.io crate versions.lock pins), through the driver steps/02-book.setup.sh
 installs; its verdict is verify.json. The receipt is verified by the
 library's served summary, which runs AAC's witness receipt verifier against
@@ -191,12 +191,12 @@ def decide(bin_, out, *, population, book_id, pub, started):
                              proof=proof, detail=f"{where}: did not hold: {'; '.join(failed)}",
                              started=started)
     if has_witness:
-        detail = (f"{where}: evidencebook found these held on the proof bytes: {', '.join(held)}. "
+        detail = (f"{where}: capsule-evidence-store found these held on the proof bytes: {', '.join(held)}. "
                   f"The checkpoint's receipt from {', '.join(verdict['witnesses_verified'])} verifies under "
                   f"witnesses.json; that witness is the rehearsal TEST witness.")
         return finding.write(out, result="PASS", population=population, asserts=ASSERTS, pinned=PINNED,
                              proof=proof, detail=detail, started=started)
-    detail = (f"{where}: evidencebook found these held on the proof bytes: {', '.join(held)}. "
+    detail = (f"{where}: capsule-evidence-store found these held on the proof bytes: {', '.join(held)}. "
               f"Witness part not checked ({verdict['witness_receipts']} receipts on the checkpoint).")
     return finding.write(out, result="NOT_CHECKED", population=population, asserts=ASSERTS, pinned=PINNED,
                          proof=proof, detail=detail, not_checked=[WITNESS_NOT_CHECKED], started=started)

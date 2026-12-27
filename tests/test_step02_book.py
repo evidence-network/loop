@@ -110,6 +110,7 @@ class Step02BookTest(unittest.TestCase):
         for c in ("inclusion", "checkpoint_signature", "checkpoint_signer", "record_seal", "witness_receipt"):
             self.assertIn(c, r["detail"])
         self.assertIn("position 1", r["detail"])
+        self.assertIn("capsule-evidence-store found", r["detail"])
         self.assertIn("https://witness.rehearsal.invalid", r["detail"])
         v = json.loads((self.out / "verify.json").read_text())
         self.assertEqual(v["witnesses_verified"], ["https://witness.rehearsal.invalid"])

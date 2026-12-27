@@ -197,6 +197,7 @@ class Step05DealRehearsalTest(unittest.TestCase):
             self.assertIn(c, f["detail"])
         self.assertEqual(finding.gaps(f["detail"]), [])  # loop#134: the declarations are real controller-binding/0
         self.assertIn("the 2 bindings accepted under apply in a second language", f["detail"])
+        self.assertIn("capsule-evidence-store found", f["detail"])
         decls = json.loads((self.out / "declarations.json").read_text())
         self.assertEqual({d["binding_version"] for d in decls}, {"controller-binding/0"})
         self.assertEqual({len(d["sigs"]) for d in decls}, {2})

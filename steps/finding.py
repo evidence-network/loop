@@ -327,7 +327,7 @@ def check_pinned(step_dir, pinned, lock_path=None):
             errs.append(f"{where}: {e}")
     for n, pin in pinned.items():
         repo, ref = pin.get("repository"), pin.get("ref")
-        if n in lock and RENAMED.get(repo) == lock[n][0]:
+        if n in lock and isinstance(repo, str) and RENAMED.get(repo) == lock[n][0]:
             repo = lock[n][0]
         if n not in lock:
             errs.append(f"{where}: pinned {n} is not the versions.lock entry")
