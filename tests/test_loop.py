@@ -410,7 +410,7 @@ class LoopTest(unittest.TestCase):
         nodes = json.loads((out / "03-advertise" / "verification.json").read_text())["nodes"]
         self.assertEqual({n["inputs"] for n in nodes}, {"signed by the node"})  # the harness signed neither
         # capsule-cli is pinned too when it is installed where this runs (the signed staples are then verified with it)
-        self.assertEqual(sorted(set(self.finding("03-advertise", out)["pinned"]) - {"capsule-cli"}), ["goose-g1"])
+        self.assertEqual(sorted(set(self.finding("03-advertise", out)["pinned"]) - {"staple-reader"}), ["goose-g1"])
         six = self.finding("06-settle", out)
         self.assertIn("the exchange read from the Goose nodes' payer and payee legs", six["detail"])
         self.assertIn("ledger_count:buyer", six["detail"])  # inside the assertion (evidencebook#920)
