@@ -87,6 +87,8 @@ if [ -z "${LOOP_DEPS:-}" ]; then
   export LOOP_DEPS="$work/deps.json"
 fi
 
+# The size up front, so a person can decide before waiting (loop#647): measured on a clean ubuntu:24.04 container, 2026-12-27.
+echo "A first install downloads about 850 MB, uses about 4.5 GB of disk and takes about 4 minutes on a 6-core machine: that is the install alone, and a slower machine or network takes longer." >&2
 # Node and npm are seen to here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
 # --preflight decides, with its own cache test, and installs the pinned Node.js when the host has none new enough; when it cannot,
 # it prints the plain-words steps and stops the install, loop#571, loop#741).
@@ -100,6 +102,9 @@ goose_toolchain_ensure || exit 1
 # One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,
 # which outlives this run, and its end is shown only when it fails.
 logs=$LOOP_TOOLS/install-logs
+# A set-up's output goes to a log; a line the person must see while it runs (steps/deps.sh go_asg) goes to fd 3.
+exec 3>&2
+export LOOP_NOTICE_FD=3
 mkdir -p "$logs" || exit 1
 n=0
 for s in goose 01-seal 12-join capsule-cli 02-book; do

@@ -42,6 +42,7 @@ One loop, two layers, picked with `loop.sh --ecosystem mesh|muse|cross|goose` (d
 
 What it needs, before you run it:
 
+- **Room and time for the first run:** it downloads about 850 MB and uses about 4.5 GB of disk, not counting packages your system installs for it. On a 6-core machine the install takes about 4 minutes and the run 2 to 3 minutes after it, about 7 minutes in all (measured on a clean Ubuntu 24.04 container; a slower machine or network takes longer).
 - **git and python3** to start the command.
 - **System packages**, which the command checks first and, if one is missing, answers with the one install line for your system: curl, openssl 3 (as `openssl`), flock, a C compiler, python3 3.10 or later with its venv module, and network. On Debian or Ubuntu, as root (when you are not root, put `sudo` in front of each of the two commands):
   `apt-get update && apt-get install -y ca-certificates git curl openssl util-linux build-essential python3 python3-venv`. On a Mac: `xcode-select --install`, then `brew install git openssl@3 python3 flock`.
@@ -52,9 +53,8 @@ What it needs, before you run it:
 Then follow the [quickstart](QUICKSTART.md): the command, what it does and what one real run prints. It is generated
 from `loop.sh` and a real run (`scripts/quickstart.py`), not written by hand.
 
-Run `./loop.sh --ecosystem goose` as it is. Piped as `2>&1 | tail`, it shows nothing until the whole run ends (about 3
-minutes once the tools are installed, longer the first time) and looks hung; to keep a copy of what it prints and
-still see it, add `2>&1 | tee run.log`.
+Run `./loop.sh --ecosystem goose` as it is. Piped as `2>&1 | tail`, it shows nothing until the whole run ends (about 7
+minutes the first time) and looks hung; to keep a copy of what it prints and still see it, add `2>&1 | tee run.log`.
 
 The twelve steps, in the order `loop.sh` names them. Each asserts one fact and writes one finding. The Mesh and Goose columns say what the step checks in each ecosystem; whether a step passes today is on the status page ([status/README.md](status/README.md)), not here.
 

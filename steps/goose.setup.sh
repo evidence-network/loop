@@ -51,8 +51,14 @@ MOD="$DEST/src/$(module_dir "$DEST/src" deal/go capsulectl-deal)" || { echo "goo
 MODFILE="$DEST/capsulectl-deal.go.mod"
 cp "$MOD/go.mod" "$MODFILE"; cp "$MOD/go.sum" "${MODFILE%.mod}.sum"
 (cd "$MOD" && go mod edit -modfile="$MODFILE" -replace "$CORE=$DEST/capsule-cli")
-(cd "$MOD" && GOFLAGS=-mod=mod go build -modfile="$MODFILE" -o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal)
-GOWORK=off go -C "$DEST/capsule-engine/go" build -o "$DEST/bin/capsule-engine" ./cmd/capsule-engine
+# The report viewer is built from this checkout too, as steps/12-join.setup.sh does: the version the module names is a
+# commit the module proxy times out on, and fetching it from the repository clones all of actionstate (loop#647).
+VIEWER=github.com/action-state-group/actionstate/report/viewer/go
+if [ -f "$DEST/src/report/viewer/go/go.mod" ]; then
+  (cd "$MOD" && go mod edit -modfile="$MODFILE" -replace "$VIEWER=$DEST/src/report/viewer/go")
+fi
+(cd "$MOD" && GOFLAGS=-mod=mod go_asg go build -modfile="$MODFILE" -o "$DEST/bin/capsulectl-deal" ./cmd/capsulectl-deal)
+GOWORK=off go_asg go -C "$DEST/capsule-engine/go" build -o "$DEST/bin/capsule-engine" ./cmd/capsule-engine
 echo "$REPO $REF capsule-engine $CE_REPO $CE_REF capsule-cli $CLI_REPO $CLI_SHA" >"$DEST/bin/built-from"
 python3 -m venv "$DEST/venv"
 "$DEST/venv/bin/python" -m pip install --quiet --disable-pip-version-check cryptography "mcp==2.3.0" "websockets==17.4"
