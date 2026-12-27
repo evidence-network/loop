@@ -206,10 +206,10 @@ PLAIN = [
      r"\n  the two askers are the two parties of the deal made earlier in this run (\1)"),
     (re.compile(r"(\w+): joined as (\w+) \(loop_join's commitment and its join record verify\), the commitment it is asked "
                 r"through names no controller binding \(optional, u137\), history_card/2 probed by (\d+) stranger\(s\)"
-                r"(?:; its stapled history_card/2 verifies with capsule-cli (\w+))?"),
+                r"(?:; its stapled history_card/2 verifies with (capsule-cli \w+|capsulectl(?: of)? [\w./-]*\w))?"),
      lambda m: (f"\n  {m[1]}: joined as {m[2]}. Its join record and its signed statement of what it discloses both verify. "
                 + ("A stranger asked" if m[3] == "1" else f"{m[3]} strangers asked") + " for its history card"
-                + (f", and the card it sent verifies (checked with capsule-cli {m[4]})" if m[4] else "")
+                + (f", and the card it sent verifies (checked with {m[4]})" if m[4] else "")
                 + ". Not checked here: linking the node to a controller, which is optional.")),
     (re.compile(r"(?:ask|probe) backend: goose\. "), ""),
 ]

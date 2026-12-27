@@ -129,8 +129,14 @@ class StaleTest(unittest.TestCase):
 
     def test_the_installed_capsule_cli_is_judged_unless_overridden(self):
         self.snapshot()
+        deps = Path(os.environ["LOOP_DEPS"])
+        snap = json.loads(deps.read_text())
+        for row in snap["dependencies"]:  # its own commit, so judging it against another row would show
+            if row["name"] == "staple-reader":
+                row["sha"] = "3" * 40
+        deps.write_text(json.dumps(snap))
         cli = self.program(self.tools / "capsule-cli" / "bin" / "capsulectl")
-        want = finding.need("capsule-cli")[1]
+        want = finding.need("staple-reader")[1]
         (cli.parent / "capsule-cli.built-from").write_text(f"repo {want} {want}\n")
         self.assertEqual(tool_cache.stale(), [])
         (cli.parent / "capsule-cli.built-from").write_text(f"repo {OLD} {OLD}\n")

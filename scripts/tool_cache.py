@@ -102,7 +102,7 @@ def stale():
                          "(steps/12-join.setup.sh)")
     # The steps run whatever capsule-cli is installed (scripts/staple_verify.py); an override is the caller's own choice.
     if staples.is_file() and not os.environ.get("CAPSULE_CLI"):
-        stamp, want = _stamp(staples.parent / "capsule-cli.built-from"), finding.need("capsule-cli")[1]
+        stamp, want = _stamp(staples.parent / "capsule-cli.built-from"), finding.need("staple-reader")[1]
         if stamp[1:2] != [want]:
             found.append(f"capsule-cli: installed {stamp[1] if len(stamp) > 1 else 'unstamped'}, the run resolved {want} "
                          "(steps/capsule-cli.setup.sh)")

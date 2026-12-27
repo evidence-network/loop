@@ -65,7 +65,8 @@ class MeasureTest(unittest.TestCase):
         d = self.node_dir("2027-01-01", 0)
         line = (d / "checkpoints.verification").read_text()
         self.assertTrue(line.startswith("refusal reason=policy_declined "), line)
-        self.assertLess(measured[1]["tree"], 8 * 1024)
+        # Far under the answer the cap refused. RUN.json holds one entry per floating versions.lock row, so this grows with them.
+        self.assertLess(measured[1]["tree"], 10 * 1024)
 
     def test_a_settled_answer_is_in_the_tree_twice_and_in_git_once(self):
         measured = self.measure(nodes=1, days=1, start=4)[1]

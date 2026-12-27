@@ -128,6 +128,7 @@ class SetupPermissionsTest(Tmp):
         import finding
         self.repo, self.tag = finding.need("capsulectl-book")
         self.cli_repo, self.cli = finding.need("capsule-cli")
+        self.sr_repo, self.sr = finding.need("staple-reader")
         self.viewer_repo, self.viewer = self.repo, self.tag  # the viewer is evidencebook's report/viewer/ (loop#678)
         self.bin = self.tmp / "tools" / "bin"
         self.bin.mkdir(parents=True)
@@ -138,8 +139,8 @@ class SetupPermissionsTest(Tmp):
         # (the snapshot's commits are made up in tests, so a fetch would fail and must never be attempted)
         cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
         cli_bin.mkdir(parents=True)
-        write_tool(cli_bin / "capsulectl", self.cli, 0o755)
-        (cli_bin / "capsule-cli.built-from").write_text(f"{self.cli_repo} {self.cli} {self.cli}\n")
+        write_tool(cli_bin / "capsulectl", self.sr, 0o755)
+        (cli_bin / "capsule-cli.built-from").write_text(f"{self.sr_repo} {self.sr} {self.sr}\n")
         self.remote = self.tmp / "remote"
         self.viewer_git = self.remote / self.viewer_repo
         self.viewer_git.mkdir(parents=True)
@@ -401,13 +402,13 @@ class ViewerFetchTest(Tmp):
         import json
         snap = test_deps.snapshot(ROOT / "versions.lock")
         for d in snap["dependencies"]:
-            d["sha"] = {"capsulectl": book, "capsulectl-book": book, "capsule-cli": cli}.get(d["name"], d["sha"])
+            d["sha"] = {"capsulectl": book, "capsulectl-book": book, "capsule-cli": cli, "staple-reader": cli}.get(d["name"], d["sha"])
         deps = self.tmp / "deps.json"
         deps.write_text(json.dumps(snap))
         cli_bin = self.tmp / "tools" / "capsule-cli" / "bin"
         cli_bin.mkdir(parents=True)
         write_tool(cli_bin / "capsulectl", cli, 0o755)
-        (cli_bin / "capsule-cli.built-from").write_text(f"action-state-group/capsule-cli {cli} {cli}\n")
+        (cli_bin / "capsule-cli.built-from").write_text(f"action-state-group/capsule-evidence {cli} {cli}\n")
         stand_in_reader(self)
         r = subprocess.run(["bash", str(ROOT / "steps" / "12-join.setup.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, PATH=node20_path(self.tmp), LOOP_TOOLS=str(self.tmp / "tools"), LOOP_DEPS=str(deps),

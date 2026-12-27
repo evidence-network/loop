@@ -97,15 +97,13 @@ capsulectl-book action-state-group/actionstate main
 # books stop reading with evidencebook#3289 (steps/older_reader.py). Fixed on purpose: a node with a log from before it keeps
 # answering under them. A change of tag also changes steps/older-reader.sha256.
 older-reader action-state-group/actionstate actionstate/v0.45.0
-# The capsule-cli release whose `capsulectl verify --history` checks the history_card/1 a commitment staples
-# (steps 03 and 12; scripts/staple_verify.py, steps/capsule-cli.setup.sh builds it from this tag). Not the capsulectl
-# pin above, which is the core evidencebook builds with. Every capsule-cli release before v0.1.1 (2026-11-27)
-# was a pre-release: the stapled-card verifier first shipped in v0.1.0-rc33 (agent-action-capsule#430), and
-# rc45 (2026-11-21) is the first whose reader accepts the bare checkpoint CWT sub capsules v0.1.20 signs (CLL -02; rc38 refuses it as "checkpoint CWT subject is invalid"), checks a staple of history_card/2 (rc42) and
-# is the capsulectl core evidencebook v0.21.0 builds with, which delivers the selected checkpoint to a witness past an older unreceipted row (capsule-cli#590).
-# v0.1.1 (2026-11-27, commit 129a80f3) is the first release that is not a pre-release, and the core capsulectl/v0.1.1
-# builds with. A mesh baseline pin, moved with a live run under it, like capsulectl (loop#503).
+# The capsule-cli core steps/12-join.setup.sh builds capsulectl with.
 capsule-cli action-state-group/capsule-cli main
+# The capsulectl that verifies a stapled history card written under evidence-interop/3 (steps 03 and 12;
+# scripts/staple_verify.py, steps/capsule-cli.setup.sh builds capsulectl/cmd/capsulectl of this row). Older cards are read by
+# the older-reader row's. Not the capsule-cli row above: that repository is archived and its core cannot read the new cards
+# (action-state-group/actionstate#3730).
+staple-reader action-state-group/capsule-evidence main
 # capsule-viewer: no step builds with it since evidencebook holds the viewer itself (report/viewer/, loop#678). The row stays because
 # step 11 findings committed before that name it in `pinned`, and steps/finding.py checks a `pinned` name against this file.
 capsule-viewer action-state-group/capsule-viewer main
@@ -134,10 +132,7 @@ demo-capsules Mesh-LLM/capsules-plugin 251f6eb25322d636df178db6b69b52d928e33514
 # The capsulectl v0.1.1 release (2026-11-27; commit 2ca6e8aa, which carries #933's 1372f2ea, the previous pin, loop#499):
 # steps/goose.setup.sh fetches the tag as refs/tags/capsulectl/v0.1.1, and the Goose runs record that tag as the revision
 # the steps compare with this pin (steps/finding.py checkout_ref; loop#501). The lab's Goose nodes take it at their next roll.
-# 2026-12-27, held at the commit before actionstate#3289 (19624e90, evidence-interop/3 only): with it a Goose node writes the
-# new log format, and the history card checker this loop builds calls its card checkpoint_invalid (steps 03 and 12 FAIL).
-# Back to main when the checker reads that format.
-goose-g1 action-state-group/actionstate e6649809f8ec6c51edf523fe4f1f15f8df165fc0
+goose-g1 action-state-group/actionstate main
 # The admission command a Goose node's deal agreement cites (`capsule-engine admission evaluate`): capsule-engine
 # go/v0.6.0, the commit evidencebook's CI runs the Goose node with (ci.yml, the goose job). Built by steps/goose.setup.sh.
 capsule-engine action-state-group/capsule-engine main

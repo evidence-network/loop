@@ -485,24 +485,27 @@ class Step08Test(unittest.TestCase):
         self.assertEqual(finding.check(empty), [])
 
 
-class Step08CapsuleCliTest(unittest.TestCase):
-    """A finding whose judge ran capsule-cli on the staples is not re-derived where it is not installed."""
+class Step08StapleReaderTest(unittest.TestCase):
+    """A finding whose judge read the staples is not re-derived where a card's reader is not installed."""
 
     def ctx(self, pinned):
         return type("C", (), {"record": {"pinned": pinned}})()
 
-    def test_a_recorded_pin_without_the_binary_is_not_reproduced(self):
-        with unittest.mock.patch.object(step.staple_verify, "binary", return_value=None):
-            for nn in ("03", "12"):
-                with self.assertRaises(step.Unreproducible) as caught:
-                    step.need_capsule_cli(self.ctx({"capsule-cli": {}}), nn)
-                self.assertIn("steps/capsule-cli.setup.sh", caught.exception.args[1])
+    def setUp(self):
+        step.staple_verify.absent.clear()
+        self.addCleanup(step.staple_verify.absent.clear)
 
-    def test_no_pin_or_an_installed_binary_is_reproduced(self):
-        with unittest.mock.patch.object(step.staple_verify, "binary", return_value=None):
-            step.need_capsule_cli(self.ctx({"goose-g1": {}}), "03")
-        with unittest.mock.patch.object(step.staple_verify, "binary", return_value=Path("/bin/true")):
-            step.need_capsule_cli(self.ctx({"capsule-cli": {}}), "12")
+    def test_a_card_left_unread_for_want_of_a_reader_is_not_reproduced(self):
+        step.staple_verify.absent.append("run steps/older-reader.setup.sh")
+        for pin in ("capsule-cli", "staple-reader"):
+            with self.assertRaises(step.Unreproducible) as caught:
+                step.need_staple_reader(self.ctx({pin: {}}), "03-advertise")
+            self.assertIn("steps/older-reader.setup.sh", caught.exception.args[1])
+
+    def test_no_pin_or_every_card_read_is_reproduced(self):
+        step.need_staple_reader(self.ctx({"staple-reader": {}}), "12-join")
+        step.staple_verify.absent.append("run steps/older-reader.setup.sh")
+        step.need_staple_reader(self.ctx({"goose-g1": {}}), "03-advertise")
 
 
 @unittest.skipUnless(HAS_BASE and HAS_GO, NO_GO)

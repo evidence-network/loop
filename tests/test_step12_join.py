@@ -429,7 +429,7 @@ class DoctorBackendTest(Tmp):
         # on the list the run declares complete (CB-1 option A, agent-action-capsule#495): nothing stays outside.
         self.assertEqual(finding.gaps(r["detail"]), [])
         self.assertIn("revocation PASS: no statement applies in the list evidence-network/loop step 12", r["detail"])
-        self.assertEqual(set(r["pinned"]), {"capsulectl", "capsulectl-book", "aac-go", "capsule-cli"})
+        self.assertEqual(set(r["pinned"]), {"capsulectl", "capsulectl-book", "aac-go", "capsule-cli", "staple-reader"})
         for node in ("alice", "bob"):
             signed = json.loads((self.out / node / "disclosure-policy.json").read_text())
             self.assertEqual(signed["policy"], json.loads(step.DEFAULT_PACK.read_text()))
