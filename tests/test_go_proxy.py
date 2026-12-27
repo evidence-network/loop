@@ -58,7 +58,7 @@ class GoAsgTest(unittest.TestCase):
         # the second try went to the repository (which this test cannot reach)
         self.assertIn("git ls-remote", r.stderr)
 
-    def test_a_commit_the_checksum_database_lacks_too_is_left_to_go_sum_and_said(self):
+    def test_a_commit_the_checksum_database_lacks_too_goes_without_that_check_and_says_so(self):
         # A stand-in for go that prints what go 1.27.5 printed against proxy.golang.org and sum.golang.org on 2026-12-27.
         fake = self.dir / "build"
         fake.write_text(f"""#!/bin/sh
@@ -74,7 +74,22 @@ printf '\\tserver response: not found: \\n' >&2; exit 1
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "built\n")
         self.assertIn("so it is fetched from its repository instead", notice)
-        self.assertIn("checked against go.sum only", notice)
+        self.assertIn("without that check", notice)
+
+    def test_another_modules_404_never_turns_the_checksum_database_off(self):
+        fake = self.dir / "build"
+        fake.write_text(f"""#!/bin/sh
+case ",$GONOPROXY," in *,{MODULE},*) ;; *)
+  echo "go: {MODULE}@v1.0.0: reading {self.proxy}/{MODULE}/@v/v1.0.0.info: 404 Not Found" >&2; exit 1 ;; esac
+case ",$GONOSUMDB," in *,{MODULE},*) echo built; exit 0 ;; esac
+echo "go: {MODULE}@v1.0.0: verifying module: checksum mismatch" >&2
+echo "go: downloading x" >&2; echo "" >&2
+echo "reading example.com/@v/v1.zip: 404 Not Found" >&2; exit 1
+""")
+        fake.chmod(0o755)
+        r, notice = self.run_go(str(fake))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("without that check", notice)
 
     def test_another_failure_is_returned_as_it_is(self):
         r, notice = self.run_go("go build ./nothing-here")

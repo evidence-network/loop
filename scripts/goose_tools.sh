@@ -87,6 +87,8 @@ if [ -z "${LOOP_DEPS:-}" ]; then
   export LOOP_DEPS="$work/deps.json"
 fi
 
+# The size up front, so a person can decide before waiting (loop#647): measured on a clean ubuntu:24.04 container, 2026-12-27.
+echo "A first install downloads about 850 MB, uses about 4.5 GB of disk and takes about 4 minutes on a 6-core machine: that is the install alone, and a slower machine or network takes longer." >&2
 # Node and npm are seen to here, before anything builds, only when step 12's build is not already in place (steps/12-join.setup.sh
 # --preflight decides, with its own cache test, and installs the pinned Node.js when the host has none new enough; when it cannot,
 # it prints the plain-words steps and stops the install, loop#571, loop#741).
@@ -95,8 +97,6 @@ bash "$ROOT/steps/12-join.setup.sh" --preflight < /dev/null || exit 1
 # A new enough Go and Rust, installed under $LOOP_TOOLS when the host has none (this process only). GOTOOLCHAIN=local keeps go
 # from fetching a toolchain of its own, which would bypass the pinned and checksum-verified one.
 export GOTOOLCHAIN=local
-# The size up front, so a person can decide before waiting (loop#647): measured on a clean ubuntu:24.04 container, 2026-12-27.
-echo "A first install downloads about 850 MB, uses about 4.5 GB of disk and takes about 4 minutes on a 6-core machine: that is the install alone, and a slower machine or network takes longer." >&2
 goose_toolchain_ensure || exit 1
 
 # One plain line per tool while it builds (loop#547); each setup's own output goes to its log under $LOOP_TOOLS/install-logs,

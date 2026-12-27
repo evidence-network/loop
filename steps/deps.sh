@@ -41,7 +41,7 @@ fetch_dep() {
 # repository without a word, so the first try leaves `direct` out of the proxy list; only when the proxy says it lacks an
 # ASG module is that one repository fetched directly, with a line saying so (also on fd $LOOP_NOTICE_FD, which a caller that
 # keeps this output in a log opens to the person). The checksum database cannot know a commit the proxy lacks: when it says
-# so too, that repository alone is left to go.sum, with a line saying so. Settings are read with `go env`, so `go env -w`
+# so too, that repository alone goes without it (go.sum still checks what a build lists), with a line saying so. Settings are read with `go env`, so `go env -w`
 # ones count, the user's are added to and never dropped, and a proxy list with no `direct` in it is left as it is.
 go_asg() {
   local proxy first noproxy nosum missing log rc
@@ -60,10 +60,11 @@ go_asg() {
       continue
     fi
     missing=$(sed -nE 's#.*(github\.com/action-state-group/[^/@ ]+)[^@ ]*@[^ ]*: verifying .*#\1#p; s#.*verifying (github\.com/action-state-group/[^/@ ]+)[^@ ]*@.*#\1#p' "$log" | head -n 1)
-    if [ -n "$missing" ] && grep -qE 'server response: not found|404 Not Found|410 Gone' "$log" &&
+    # The database's answer must be about this module: on the line that names it or one of the two after (not another module's 404).
+    if [ -n "$missing" ] && grep -A2 -E "verifying .*$missing[/@]|$missing[^ ]*@[^ ]*: verifying" "$log" | grep -qE 'server response: not found|404 Not Found|410 Gone' &&
        case ",$noproxy," in *",$missing,"*) true ;; *) false ;; esac && case ",$nosum," in *",$missing,"*) false ;; esac; then
       nosum="${nosum:+$nosum,}$missing"
-      _go_asg_say "The Go checksum database does not have that part of ${missing#github.com/} yet either, so it is checked against go.sum only."
+      _go_asg_say "The Go checksum database does not have that part of ${missing#github.com/} yet either, so it is taken at the exact commit from its repository without that check (go.sum still applies where the build lists it)."
       continue
     fi
     break # something else failed: returned as it is
