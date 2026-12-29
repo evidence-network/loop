@@ -131,7 +131,8 @@ jobs:
           demo="$HOME/ard-demo/bin"
           plugins="$HOME/.local/lib/capsulectl/plugins"
           mkdir -p "$bin" "$demo" "$plugins"
-          version="eval-${RELEASE:0:12}"
+          # Not the commit's short hash: seven digits in a row in a version make every seal fail (actionstate#4158).
+          version="0.0.0-dev"  # the commit is recorded as PluginCommit and as the run's release
           dist="$RUNNER_TEMP/dist"
           bash "$EB/plugin/go/scripts/release-build.sh" "$version" "$RELEASE" "$dist"
           core=github.com/action-state-group/capsule-evidence/capsulectl
