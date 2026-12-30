@@ -109,11 +109,6 @@ jobs:
             # the full run as committed on this ref, rescores included: what the gate will read
             full=(findings/recovery-*-"$REPEAT_OF"-*)
             [ ${#full[@]} -eq 1 ] && [ -d "${full[0]}" ] || { echo "run $REPEAT_OF has no committed findings here" >&2; exit 2; }
-            set -f  # the ids are words, never file patterns
-            args=()
-            for s in $SEEDS; do args+=(--seed "$s"); done
-            set +f
-            python3 -B scripts/recovery_gate.py repeatable --findings "${full[0]}" "${args[@]}"
             [ "$(jq -r .release "${full[0]}/frozen.json")" = "$RELEASE" ] || { echo "release differs from that run's" >&2; exit 2; }
             claude=$(jq -r .tools.claude "${full[0]}/frozen.json")
             [[ "$claude" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the frozen claude version is not a version" >&2; exit 2; }
@@ -121,6 +116,7 @@ jobs:
             cp -R "${full[0]}/env" "$OUT/env"
             echo "OUT=$OUT" >> "$GITHUB_ENV"
             echo "CLAUDE_VERSION=$claude" >> "$GITHUB_ENV"
+            echo "REPEAT_FULL=${full[0]}" >> "$GITHUB_ENV"
             exit 0
           fi
           if [ -z "$RESUME" ]; then
@@ -150,6 +146,17 @@ jobs:
           git clone https://github.com/action-state-group/actionstate.git "$RUNNER_TEMP/evidencebook"
           git -C "$RUNNER_TEMP/evidencebook" checkout --detach "$RELEASE"
           echo "EB=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
+      # Before anything is paid, the gate says whether these seeds of that run may be repeated: the same rule it applies
+      # to the result.
+      - name: These seeds may be repeated
+        if: ${{ env.REPEAT_FULL != '' }}
+        env:
+          SEEDS: ${{ inputs.seeds }}
+        run: |
+          set -f  # the ids are words, never file patterns
+          args=()
+          for s in $SEEDS; do args+=(--seed "$s"); done
+          python3 -B scripts/recovery_gate.py repeatable --evidencebook "$EB" --findings "$REPEAT_FULL" "${args[@]}"
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ runner.temp }}/evidencebook/plugin/go/go.mod

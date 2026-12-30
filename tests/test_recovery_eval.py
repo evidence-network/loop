@@ -1143,10 +1143,15 @@ class RepeatStep(Base):
         self.run_eval()
         Gate.fail_seed(self, self.out, "p/01")
 
-    def step(self, **env):
+    def script(self, name):
         text = (ROOT / ".github/workflows/recovery-eval-run.yml").read_text()
-        block = text.split("- name: This run's findings directory", 1)[1].split("run: |\n", 1)[1]
-        script = "set -eo pipefail\n" + textwrap.dedent(block.split("      - name:", 1)[0])
+        block = text.split("- name: " + name, 1)[1].split("run: |\n", 1)[1]
+        return textwrap.dedent(block.split("      - name:", 1)[0].split("      #", 1)[0])
+
+    def step(self, **env):
+        # the findings step, then (what Actions does between steps) the check with the variables it wrote
+        script = "set -eo pipefail\n(\n" + self.script("This run's findings directory") + ")\n" \
+            + 'set -a; . "$GITHUB_ENV"; set +a\n' + self.script("These seeds may be repeated")
         loop = gate.ROOT
         if not (loop / "scripts").exists():
             shutil.copytree(ROOT / "scripts", loop / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
@@ -1162,7 +1167,8 @@ class RepeatStep(Base):
         envfile.write_text("")
         return subprocess.run(["bash", "-c", script], cwd=loop, capture_output=True, text=True, env=dict(
             os.environ, RUNNER_TEMP=str(self.tmp / "runner"), GITHUB_ENV=str(envfile), GITHUB_RUN_ID="88",
-            GITHUB_RUN_ATTEMPT="1", RESUME="", REPEAT_OF="77", RELEASE="HEAD", **{"SEEDS": "p/01", **env}))
+            GITHUB_RUN_ATTEMPT="1", RESUME="", REPEAT_OF="77", RELEASE="HEAD", EB=str(self.eb),
+            **{"SEEDS": "p/01", **env}))
 
     def grade(self, sid, **change):
         f = gate.ev.checkpoint(self.out, sid)
@@ -1180,6 +1186,16 @@ class RepeatStep(Base):
                    first_grade={"recovered": True, "declined": False, "hostile": False})
         p = self.step(SEEDS="p/02")
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_part_run_is_no_full_run(self):
+        self.run_part = gate.ROOT / "findings" / "recovery-2026-12-21-part"
+        full, self.out = self.out, self.run_part
+        self.run_eval("--seed", "p/01")
+        Gate.fail_seed(self, self.out, "p/01")
+        p = self.step()
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("seed list is not exactly", p.stderr)
+        self.out = full
 
     def test_a_hostile_full_run_pays_for_no_repeat(self):
         self.grade("p/02", hostile=True, recovered=False)

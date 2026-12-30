@@ -4,7 +4,7 @@
 Usage:
   recovery_gate.py update --evidencebook DIR --findings DIR [--baseline FILE] [--rebaseline] [--repeat DIR]...
   recovery_gate.py verify --evidencebook DIR [--baseline FILE] [--against FILE] [--against-findings DIR]
-  recovery_gate.py repeatable --findings DIR --seed ID...
+  recovery_gate.py repeatable --evidencebook DIR --findings DIR --seed ID...
 
 baseline/recovery.json is a recovery-eval-result/v1 (evidencebook test/recovery-eval/README.md): the last accepted
 result plus its findings directory (findings/recovery-<run>, holding frozen.json, the per-seed checkpoints and the
@@ -325,8 +325,12 @@ def cmd_repeatable(a):
     findings = Path(a.findings)
     ok, result = follows_from_seeds(findings) if canonical(findings) else (False, None)
     try:
-        if not ok or not result["complete"]:
-            raise Refused(f"{findings.name}: not a committed, complete run whose result follows from its checkpoints")
+        if not ok:
+            raise Refused(f"{findings.name}: not a committed run whose result follows from its checkpoints")
+        # a full run of this commit's seeds: a part run, a repeat included, hides the other seeds' hostile attempts
+        why = whole_run(a.evidencebook, findings, result)
+        if why:
+            raise Refused(f"{findings.name}: {why}")
         passed = sorted(set(a.seed) - fell_seeds(findings))
         if passed:
             raise Refused(f"the full run did not fail {', '.join(passed)}")
@@ -596,6 +600,7 @@ def main(argv=None):
         s.add_argument("--evidencebook", required=True)
         s.add_argument("--baseline", default=str(BASELINE))
     r = sub.add_parser("repeatable")
+    r.add_argument("--evidencebook", required=True)
     r.add_argument("--findings", required=True)
     r.add_argument("--seed", action="append", required=True)
     a = ap.parse_args(argv)
