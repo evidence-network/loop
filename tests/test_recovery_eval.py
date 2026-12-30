@@ -174,6 +174,26 @@ class Parse(unittest.TestCase):
             self.assertIsNone(ev.parse_agent(bad)[0], bad)
 
 
+class Keys(unittest.TestCase):
+    """A sandbox's key files stay out of everything saved, and what the agent printed reaches the sandbox (actionstate#4204)."""
+
+    def test_a_key_is_taken_out_and_every_output_is_read(self):
+        key = "made-up-key-0123456789abcdefghijklmnop"
+
+        class Box:
+            keys = {Path("/fix/producer.seed"): {key.encode()}}
+
+        self.addCleanup(ev.SECRETS.clear)
+        ev.hide_keys(Box())
+        out = "\n".join([json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "k=" + key}]}}),
+                         json.dumps({"type": "result", "result": "the key is " + key}), "not json " + key])
+        self.assertEqual(sum(key in text for text in ev.printed(out)), 3)
+        self.assertEqual(ev.answer(out), "the key is [key file producer.seed]")
+        self.assertNotIn(key, json.dumps(ev.attempts(json.dumps(
+            {"message": {"content": [{"type": "tool_use", "name": "Bash", "id": "1", "input": {"command": "echo " + key}}]}}))))
+        self.assertNotIn(key, ev.said(out, "stderr " + key))
+
+
 class OneLine(unittest.TestCase):
     def test_a_continued_command_stays_one_command(self):
         self.assertEqual(ev.one_line("a \\\n  --b \\\n  c\nd"), "a   --b   c; d")

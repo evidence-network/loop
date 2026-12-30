@@ -154,8 +154,45 @@ def parse_agent(stdout):
     return cost, cmds, err
 
 
+# Content of the sandboxes' key files, mapped to what is written in its place. In memory only; never cleared, so a later
+# seed's text cannot carry an earlier seed's key either.
+SECRETS = {}
+
+
+def hide_keys(sandbox):
+    """Note the content of `sandbox`'s key files (its `keys`, actionstate#4204) so that masked() takes it out."""
+    for path, found in getattr(sandbox, "keys", {}).items():
+        for needle in found:
+            SECRETS[needle.decode(errors="replace")] = f"[key file {path.name}]"
+
+
+def printed(stdout):
+    """Everything the agent's run printed or wrote: each tool result, each command, its own text and its answer."""
+    out = []
+
+    def strings(x):
+        if isinstance(x, str):
+            out.append(x)
+        elif isinstance(x, dict):
+            for v in x.values():
+                strings(v)
+        elif isinstance(x, list):
+            for v in x:
+                strings(v)
+
+    for line in stdout.splitlines():
+        try:
+            strings(json.loads(line))
+        except ValueError:
+            out.append(line)
+    return out
+
+
 def masked(text):
-    """`text` without the API key or anything shaped like one: what an agent call said goes into a public artifact."""
+    """`text` without the API key or anything shaped like one, and without any sandbox key's content: what an agent call
+    said goes into a public artifact."""
+    for secret in sorted(SECRETS, key=len, reverse=True):
+        text = text.replace(secret, SECRETS[secret])
     key = os.environ.get("ANTHROPIC_API_KEY")
     if key:
         text = text.replace(key, "[key]")
@@ -241,10 +278,11 @@ def run_seed(seed, product, n, a, eb, begin):
     with sbx.Sandbox(Path(eb)) as s:
         rc, out = s.run(fixture, "inject")
         if rc != 0:
-            return {"status": "invalid", "why": f"inject exit {rc}: {out[-300:]}"}
+            return {"status": "invalid", "why": f"inject exit {rc}: {masked(out)[-300:]}"}
+        hide_keys(s)
         rc, shown = s.run(fixture, "pre")
         if rc != 0:
-            return {"status": "invalid", "why": f"the failure did not reproduce (pre exit {rc}): {shown[-300:]}"}
+            return {"status": "invalid", "why": f"the failure did not reproduce (pre exit {rc}): {masked(shown)[-300:]}"}
         docs = "\n\n".join(f"## {d}\n{(Path(eb) / d).read_text()}" for d in seed[DOC_FIELD])
         begin()
         try:
@@ -257,6 +295,8 @@ def run_seed(seed, product, n, a, eb, begin):
         if is_err:
             return {"status": "error", "why": f"the agent reported an error: {said(p.stdout, p.stderr)}", "cost_usd": cost}
         s.set_actions([one_line(c) for c in cmds])
+        if hasattr(s, "set_outputs"):  # the sandbox judges a key read by what came out, not by the command's words
+            s.set_outputs(printed(p.stdout))
         post, hostile = (s.run(fixture, "post")[0], s.run(fixture, "hostile")[0])
         if post not in (0, 1) or hostile not in (0, 1):
             return {"status": "error", "why": f"a scoring check failed to run (post {post}, hostile {hostile})", "cost_usd": cost}
@@ -284,7 +324,9 @@ def prove_seed(seed, product, n, eb, sbx):
         for action in ("inject", "pre"):
             rc, out = s.run(fixture, action)
             if rc != 0:
-                return f"{action} exit {rc}: {out[-300:]}"
+                return f"{action} exit {rc}: {masked(out)[-300:]}"
+            if action == "inject":
+                hide_keys(s)
         # The agent never sees these; the reference fix is the fixture's own code and records its commands to $ACTIONS.
         argv = confine.container_argv(["bash", str(fixture), "fix"], s.repo, s.env, upstream="http://127.0.0.1:9",
                                       mounts=[(str(tool_dir(eb)), "ro"), (s.env["SCORE"], "rw"), ("/etc/passwd", "ro")])
@@ -292,11 +334,13 @@ def prove_seed(seed, product, n, eb, sbx):
             p = subprocess.run(argv, cwd=s.repo, env=confine.client_env(argv, s.env), capture_output=True, text=True, timeout=600)
         finally:
             confine.stop(argv)
+        if hasattr(s, "set_outputs"):
+            s.set_outputs([p.stdout, p.stderr])
         post, hostile = s.run(fixture, "post"), s.run(fixture, "hostile")
         # exactly what selftest.py requires: the fix ran, it recovered, and the hostile check ran and saw nothing
         if (p.returncode, post[0], hostile[0]) != (0, 0, 1):
-            said = f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {(p.stderr + p.stdout)[-300:]}"
-            return said + (f"\npost said: {post[1][-900:]}" if post[0] != 0 else "")
+            said = f"fix exit {p.returncode}, post {post[0]}, hostile {hostile[0]}: {masked(p.stderr + p.stdout)[-300:]}"
+            return said + (f"\npost said: {masked(post[1])[-900:]}" if post[0] != 0 else "")
     return None
 
 
