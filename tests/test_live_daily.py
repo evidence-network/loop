@@ -77,7 +77,7 @@ case "$cmd" in
   deal) w 05-deal PASS ;;
   bundles) ;;
   settle) w 06-settle PASS ;;
-  twins) exit "${STUB_TWINS_RC:-0}" ;;
+  twins) [ -z "${STUB_COST:-}" ] || echo "$STUB_COST" > "$LAB_DIR/twin-cost.txt"; exit "${STUB_TWINS_RC:-0}" ;;
   dispute)
     [ -n "${STUB_NO_09:-}" ] && exit 3
     day=${LOOP_TWINS_DAY:-}
@@ -478,8 +478,9 @@ class LiveDailyTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
 
     def test_the_run_asks_a_fresh_twin_pair_before_the_checkpoint_wait(self):
-        r = self.run_daily(LAB_TWINS="1")
+        r = self.run_daily(LAB_TWINS="1", STUB_COST="the pair cost lab-3's wallet 1000 msat")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads((self.lab / "twin-day.json").read_text())["cost"], "the pair cost lab-3's wallet 1000 msat")
         log = self.log.read_text()
         self.assertLess(log.index("\nexchange "), log.index("\ntwins "))
         self.assertLess(log.index("\ntwins "), log.index("\nadmit "))

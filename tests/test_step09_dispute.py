@@ -631,6 +631,11 @@ class FreshPairTest(unittest.TestCase):
             day = out / "twin-day.json"
             day.write_text(json.dumps({"since": "2026-12-28T13:10:00Z", "reason": None}))
             self.assertIsNone(step.no_fresh_pair(out, "lab-twins-20261228T131500Z"))
+            self.assertIsNone(step.pair_cost(out))
+            kept = day.read_text()
+            day.write_text('{"since": "x", "reason": null, "cost": "the pair cost lab-3\'s wallet nothing"}')
+            self.assertEqual(step.pair_cost(out), "the pair cost lab-3's wallet nothing")
+            day.write_text(kept)
             for bracket in ("lab-twins-20261223T073628Z", "lab-twins-20261228T130959Z", None, "other"):
                 self.assertIn("since the run began", step.no_fresh_pair(out, bracket), bracket)
             day.write_text(json.dumps({"since": "2026-12-28T13:10:00Z", "reason": "lab.sh twins exited 4"}))
