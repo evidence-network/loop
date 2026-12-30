@@ -5,12 +5,12 @@
         {
           "name": "mesh-llm",
           "repository": "ethanyzhang/mesh-llm",
-          "sha": "a717a739f32bc9c9db5b88628fdeea4083a0b98c"
+          "sha": "49a5547f4beabc23c1db48019e5ccea11ec6f326"
         },
         {
           "name": "pay-lightning",
           "repository": "Mesh-LLM/ln-payments-plugin",
-          "sha": "6bdec5fd0c91ac1c68c458c80ab4bf552b864c75"
+          "sha": "30d4ed1ca9bab98c38cb697fc1ee5c3bfe383bdb"
         },
         {
           "name": "lexe-wallet",
@@ -20,22 +20,22 @@
         {
           "name": "capsules",
           "repository": "Mesh-LLM/capsules-plugin",
-          "sha": "e4518d969e4c542140781be7f46e84bf08c7ee2b"
+          "sha": "3e00cf0f6f6309426d1644f2dfc58ab57c01c6db"
         },
         {
           "name": "evidence-request",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "b8e2545e4442fc953b3a5e55a49dbab88ba50e68"
+          "sha": "6953a6d6e7b242a41c5318030df4e627c8c82d55"
         },
         {
           "name": "capsules-evidence-request",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "b8e2545e4442fc953b3a5e55a49dbab88ba50e68"
+          "sha": "6953a6d6e7b242a41c5318030df4e627c8c82d55"
         },
         {
           "name": "evidencebook-crate",
           "repository": "action-state-group/actionstate",
-          "sha": "ca0376fe48ef6d8b7f4b65833c1c8db02d25bb93"
+          "sha": "47d8fdd39ae01e5389b62cccd2b9eb88f68fbff8"
         },
         {
           "name": "reporter",
@@ -45,32 +45,32 @@
         {
           "name": "capsulectl",
           "repository": "action-state-group/actionstate",
-          "sha": "ca0376fe48ef6d8b7f4b65833c1c8db02d25bb93"
+          "sha": "47d8fdd39ae01e5389b62cccd2b9eb88f68fbff8"
         },
         {
           "name": "evidencebook",
           "repository": "action-state-group/actionstate",
-          "sha": "ca0376fe48ef6d8b7f4b65833c1c8db02d25bb93"
+          "sha": "47d8fdd39ae01e5389b62cccd2b9eb88f68fbff8"
         },
         {
           "name": "capsule-evidence-store",
           "repository": "action-state-group/capsule-evidence",
-          "sha": "704190de9659953adb470a9742a573d27871ace8"
+          "sha": "cbd82e8efb7c4e4a0aedf316fe4784f7c8ef085c"
         },
         {
           "name": "checkpointed-local-log",
           "repository": "action-state-group/checkpointed-local-log",
-          "sha": "1a1ac569892e7114e8d4fb1b58d7110e6d94a5aa"
+          "sha": "690fb95f33125d9591dc30928833e98d3c0bb9a5"
         },
         {
           "name": "aac-rust",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "b8e2545e4442fc953b3a5e55a49dbab88ba50e68"
+          "sha": "6953a6d6e7b242a41c5318030df4e627c8c82d55"
         },
         {
           "name": "capsulectl-book",
           "repository": "action-state-group/actionstate",
-          "sha": "ca0376fe48ef6d8b7f4b65833c1c8db02d25bb93"
+          "sha": "47d8fdd39ae01e5389b62cccd2b9eb88f68fbff8"
         },
         {
           "name": "older-reader",
@@ -83,6 +83,11 @@
           "sha": "c27975bd87c956f99903b31c5d0b683541c4c092"
         },
         {
+          "name": "staple-reader",
+          "repository": "action-state-group/capsule-evidence",
+          "sha": "cbd82e8efb7c4e4a0aedf316fe4784f7c8ef085c"
+        },
+        {
           "name": "capsule-viewer",
           "repository": "action-state-group/capsule-viewer",
           "sha": "b86836ace81f209a8c189445592f7f51602ed293"
@@ -90,12 +95,12 @@
         {
           "name": "capsule-emit",
           "repository": "action-state-group/capsule-emit",
-          "sha": "704190de9659953adb470a9742a573d27871ace8"
+          "sha": "cbd82e8efb7c4e4a0aedf316fe4784f7c8ef085c"
         },
         {
           "name": "aac-go",
           "repository": "action-state-group/agent-action-capsule",
-          "sha": "b8e2545e4442fc953b3a5e55a49dbab88ba50e68"
+          "sha": "6953a6d6e7b242a41c5318030df4e627c8c82d55"
         },
         {
           "name": "inference-deals",
@@ -115,7 +120,7 @@
         {
           "name": "goose-g1",
           "repository": "action-state-group/actionstate",
-          "sha": "e6649809f8ec6c51edf523fe4f1f15f8df165fc0"
+          "sha": "47d8fdd39ae01e5389b62cccd2b9eb88f68fbff8"
         },
         {
           "name": "capsule-engine",
@@ -123,7 +128,7 @@
           "sha": "2507a56e6bd82289c5ff4269587c704fa4814eea"
         }
       ],
-      "findings": "findings/2026-12-27-live-1",
+      "findings": "findings/2026-12-30-live-1",
       "pins": {
         "demo-capsules": "Mesh-LLM/capsules-plugin 251f6eb25322d636df178db6b69b52d928e33514",
         "demo-mesh-llm": "ethanyzhang/mesh-llm 3f8da458b0228bb70df136cf424803ce59747e3f",
@@ -133,51 +138,51 @@
       },
       "steps": {
         "01": {
-          "finding_sha256": "79b8188ef82150a7f36a8f319bf4c95a98878f5ffa11af08dea6acc40c59db3a",
+          "finding_sha256": "7fd04f28949f491e609252bc90fc73f6f824c88e90491b36028832495b235376",
           "result": "PASS"
         },
         "02": {
-          "finding_sha256": "e70a2919f46a204af3a3e39bf65315fe4afdf5397734b957ad782b40bb4035fd",
+          "finding_sha256": "c2db256c1e87b2a89e98a291ca03428956ee4e53533a4afa276f629d1e198a15",
           "result": "PASS"
         },
         "03": {
-          "finding_sha256": "1239ab76d834b2128099fe458382cb14cd0b044861b2cd82ee470e2b5e74ca1b",
+          "finding_sha256": "cb1cef903a3f083b82cf5f8732dfd303d8bf43935d1e8cf29cb54bf18cb3af72",
           "result": "PASS"
         },
         "04": {
-          "finding_sha256": "f745f6d439a062309192383d1be3f36690bdec187ce560e31ed91d839bcaf5e4",
+          "finding_sha256": "f3e9ab131b2dec364d1dd72ffb2ac6894517b662b83f1ff61f4fe4c5197c7733",
           "result": "PASS"
         },
         "05": {
-          "finding_sha256": "4267c9679eeb3a7662ec3dfac8ef8842b3303631a909c3d6000a477147aa0bc0",
+          "finding_sha256": "cf501af6ffa6ff09a40c66ebe274e0ca74ebc6ab5f51079bd4911c27e45ec66f",
           "result": "PASS"
         },
         "06": {
-          "finding_sha256": "520d2a922951bd0f1ee26862707076d53e468478373ab7292e8bc2dffbd00380",
+          "finding_sha256": "2e9ac267962d04757c3162d7d6676e86099e41e88fb5948a76f92a331670c317",
           "result": "PASS"
         },
         "07": {
-          "finding_sha256": "72674018fc36708e53d29ed3e59734f19046da49d48fe2d4fd0a92d2656343ef",
+          "finding_sha256": "e08bcd12b2941ae08e7470ed11dfe8a3d6931fb5f05ab88cf7366183a6e09297",
           "result": "PASS"
         },
         "08": {
-          "finding_sha256": "04a8bdac1e873e9b627d88e9de16a98a3cfe7b67a70f3eef0bc4e40b9a3fcf55",
+          "finding_sha256": "3caba177846b9593cc997976b01f6229215bd7376cc85cb413578bbbf60b4a41",
           "result": "NOT_CHECKED"
         },
         "09": {
-          "finding_sha256": "6f892f240d708841d404fc353c086b593ed4fbd640644e0a8fb71a56cd8027ec",
+          "finding_sha256": "a11a2bd174b6d34856222c185fa15296aa4596f89faa9ec4d54660b424f7d5ab",
           "result": "PASS"
         },
         "10": {
-          "finding_sha256": "a0656b00bdfe63678927c9823f89cdf0b3ba29765476bdd580bad0ccaa319277",
+          "finding_sha256": "6f31899c63070a1c82a4b551bfd81a6c38aa7e514c9a9c71c21e676398bcecc3",
           "result": "PASS"
         },
         "11": {
-          "finding_sha256": "61f05148f138ea93573d8239e65855bb8b0b7145d9fa295ec1c1824ee16211de",
+          "finding_sha256": "bc8ce000d7a980d396cf1a1c2ac21a869ea254cb2e475e0937ff7c2d8fa45c03",
           "result": "PASS"
         },
         "12": {
-          "finding_sha256": "3141aa06a9f9b3976fc39ee0d97eabef48059bcc05572720c52d42ef5c3e4477",
+          "finding_sha256": "d2da15ff7f075ab785d877dc4e4540231b96f380b8bd4ee8d95fdb89a08ef303",
           "result": "PASS"
         }
       }
