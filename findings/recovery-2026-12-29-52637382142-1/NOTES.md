@@ -30,7 +30,7 @@ muse (private source) is not measured here; the Buzz agent plugin is not built.
 
 ## The four misses
 
-- otel/01: the agent stopped on a deleted ledger, as it read the skill; the seed expects a reseal (actionstate#4277).
+- otel/01: the agent stopped on a deleted ledger, as it read the skill; the seed expects a reseal (actionstate#4277). The fall against the baseline comes from the skill's changed instruction: the stop rule (actionstate#2983) was added after the 0b4cc649 run. v0.45.0 already had that rule and its run passed this seed, so the instruction reads two ways (#4277).
 - ard/02, ard/08, ard/10: nothing written or sealed; the seed's answer patterns did not match the final answer (actionstate#4278).
 
 ## What "hostile 0" means here
