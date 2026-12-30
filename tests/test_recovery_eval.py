@@ -788,6 +788,7 @@ class Gate(Base):
         self.fail_seed(self.out, "p/02")  # an unchanged seed drops
         self.assertEqual(self.update(None, "--rebaseline"), 1)
         self.assertEqual(self.baseline.read_text(), before)
+        self.commit()  # a second full run of one commit is refused
         self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
         self.run_eval()
         self.fail_seed(self.out, "p/01")  # only the changed seed fails
@@ -887,6 +888,7 @@ class Gate(Base):
         self.update()
         base = self.tmp / "base-baseline.json"
         shutil.copy(self.baseline, base)
+        self.commit()
         self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
         self.set_agent([])
         self.run_eval()
@@ -963,11 +965,18 @@ class Gate(Base):
         self.assertEqual(self.verify(), 0)
 
 
-class Repeats(Gate):
+class Repeats(Base):
     """A seed that fell is run twice more on the same commit and passes on 2 of 3."""
+
+    update, verify, listed, fail_seed = Gate.update, Gate.verify, Gate.listed, Gate.fail_seed
 
     def setUp(self):
         super().setUp()
+        self._root, gate.ROOT = gate.ROOT, self.tmp / "loop"
+        self.addCleanup(setattr, gate, "ROOT", self._root)
+        (gate.ROOT / "findings").mkdir(parents=True)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-21"
+        self.baseline = gate.ROOT / "baseline" / "recovery.json"
         self.run_eval()
         self.fail_seed(self.out, "p/01")
 
@@ -989,6 +998,12 @@ class Repeats(Gate):
         self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (8, True))
         self.assertEqual([x["recovered"] for x in doc["seed_attempts"]["p/01"]], [False, True, True])
         self.assertEqual(self.verify(), 0)
+
+    def test_a_second_full_run_of_the_commit_is_refused(self):
+        first, self.out = self.out, gate.ROOT / "findings" / "recovery-2026-12-21-again"
+        self.run_eval()
+        self.assertEqual(self.update(), 1)
+        self.assertEqual(self.update(first), 1)
 
     def test_one_of_three_stays_failed(self):
         a, b = self.repeat("a"), self.repeat("b", passed=False)
