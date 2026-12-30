@@ -146,7 +146,7 @@ class TwinsTest(Base):
 class CommandTest(Base):
     """The whole cmd_twins under `set -euo pipefail`, its requests and the lab's state stubbed."""
 
-    def twins(self, mode, pairs, fail_at=0):
+    def twins(self, mode, pairs, fail_at=0, stubs=""):
         lab = self.tmp / "lab"
         (lab / "run").mkdir(parents=True, exist_ok=True)
         record = lab / ("twin-natural.json" if mode == "natural" else "twin-fault.json")
@@ -171,6 +171,7 @@ curl() {{
   printf '{{"choices":[{{"message":{{"content":"%s"}}}}]}}' "$(sed -n "${{n}}p" "$ANSWERS")" > "$out"
 }}
 python3() {{ if [ "$2" = - ]; then cat > /dev/null; echo supplied; else command python3 "$@"; fi; }}
+{stubs}
 cmd_twins'''
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
             **os.environ, "LAB": str(LAB), "LAB_DIR": str(lab), "TWINS": "1", "TWIN_DIFF": mode, "DRY": "0",
@@ -178,6 +179,20 @@ cmd_twins'''
             "CALLS": str(calls), "ANSWERS": str(answers), "FAIL_AT": str(fail_at), "ROOT": str(LAB.parent.parent)})
         sent = calls.read_text().splitlines() if calls.exists() else []
         return r, sent
+
+    def test_the_pair_cost_is_said_only_within_one_utc_day(self):
+        stubs = ('pay_read() { if [ "$2" = balance ]; then echo \'{"spendable_msat": 500000}\'; return; fi; echo x >> "$CALLS.spent"; '
+                 'echo "{\\"spent_today_msat\\": $(wc -l < "$CALLS.spent" | tr -d " ")000}"; }\n'
+                 'date() { if [ "$*" = "-u +%F" ]; then echo x >> "$CALLS.day"; [ "$(wc -l < "$CALLS.day" | tr -d " ")" -lt "$NEW_DAY" ] '
+                 '&& echo 2026-12-29 || echo 2026-12-30; else command date "$@"; fi; }\n')
+        for new_day, said in ((9, "the pair cost lab-3's wallet 1000 msat"), (2, "")):
+            for f in self.tmp.glob("calls*"):
+                f.unlink()
+            r, _ = self.twins("injected", [("yes", "no")], stubs=f"NEW_DAY={new_day}\n{stubs}")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            cost = self.tmp / "lab/twin-cost.txt"
+            text = cost.read_text() if cost.exists() else ""
+            self.assertTrue(text.startswith(said) if said else not text, text)
 
     def test_a_natural_run_goes_on_until_the_twins_differ(self):
         r, sent = self.twins("natural", [("a", "a"), ("a", "b"), ("c", "d")])
