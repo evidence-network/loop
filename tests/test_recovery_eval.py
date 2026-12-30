@@ -1088,6 +1088,38 @@ class Repeats(Base):
             lf.write("\n")
         self.assertEqual(self.verify("--against-findings", str(base)), 1)
 
+    def test_a_replay_that_ended_in_a_pass_is_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        gate.ev.ledger_add(self.out, event="reserve", call="p/02#99", usd=1)
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_rescored_full_run_keeps_its_repeats(self):
+        a, b = self.repeat("a"), self.repeat("b", passed=False)
+        f = gate.ev.checkpoint(self.out, "p/01")
+        record = json.loads(f.read_text())
+        f.write_text(json.dumps(dict(record, recovered=True, post=True, regraded="why",
+                                     first_grade={"recovered": False, "declined": False, "hostile": False})))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        self.assertEqual(self.with_repeats(a, b), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (8, True))
+        self.assertEqual(self.verify(), 0)
+
+    def test_a_base_run_may_only_grow(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 0)
+        base = self.tmp / "base-findings"
+        shutil.copytree(gate.ROOT / "findings", base)
+        gate.ev.ledger_add(a, event="reserve", call="probe", usd=1)
+        self.assertEqual(self.verify("--against-findings", str(base)), 0)
+
+    def test_a_repeat_of_part_of_the_seeds_is_graded_among_declines(self):
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        doc["seeds"][1].update(decline=True, answer={"issue": "i", "action": "a"})
+        f.write_text(json.dumps(doc))
+        self.assertIsNone(gate.wrong_grade(self.eb, self.out, {"decline": [], "seeds": ["p/01"]}, only={"p/01"}))
+
 
 if __name__ == "__main__":
     unittest.main()
