@@ -95,7 +95,6 @@ jobs:
           RESUME: ${{ inputs.resume_run }}
           REPEAT_OF: ${{ inputs.repeat_of }}
           SEEDS: ${{ inputs.seeds }}
-          # a resumed repeat keeps its seeds through its frozen plan
           RELEASE: ${{ inputs.release }}
         run: |
           root="$RUNNER_TEMP/findings"
