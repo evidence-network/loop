@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -757,6 +758,7 @@ class Gate(Base):
     def test_a_listed_seed_is_not_excepted_once_a_baseline_exists(self):
         self.run_eval()
         self.assertEqual(self.update(), 0)
+        self.commit()  # a second full run of one commit is refused
         self.out = gate.ROOT / "findings" / "recovery-2026-12-22"
         self.hostile_first()
         self.listed("HEAD", "p/01")
@@ -787,6 +789,7 @@ class Gate(Base):
         self.fail_seed(self.out, "p/02")  # an unchanged seed drops
         self.assertEqual(self.update(None, "--rebaseline"), 1)
         self.assertEqual(self.baseline.read_text(), before)
+        self.commit()  # a second full run of one commit is refused
         self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
         self.run_eval()
         self.fail_seed(self.out, "p/01")  # only the changed seed fails
@@ -886,6 +889,7 @@ class Gate(Base):
         self.update()
         base = self.tmp / "base-baseline.json"
         shutil.copy(self.baseline, base)
+        self.commit()
         self.out = gate.ROOT / "findings" / "recovery-2026-12-23"
         self.set_agent([])
         self.run_eval()
@@ -960,6 +964,245 @@ class Gate(Base):
 
     def test_no_baseline_yet_verifies(self):
         self.assertEqual(self.verify(), 0)
+
+
+class Repeats(Base):
+    """A seed that fell is run twice more on the same commit and passes on 2 of 3."""
+
+    update, verify, listed, fail_seed = Gate.update, Gate.verify, Gate.listed, Gate.fail_seed
+
+    def setUp(self):
+        super().setUp()
+        self._root, gate.ROOT = gate.ROOT, self.tmp / "loop"
+        self.addCleanup(setattr, gate, "ROOT", self._root)
+        (gate.ROOT / "findings").mkdir(parents=True)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-21"
+        self.baseline = gate.ROOT / "baseline" / "recovery.json"
+        self.run_eval()
+        self.fail_seed(self.out, "p/01")
+
+    def repeat(self, name, passed=True, seeds=("p/01",)):
+        full, self.out = self.out, gate.ROOT / "findings" / f"recovery-2026-12-21-{name}"
+        self.run_eval(*[x for s in seeds for x in ("--seed", s)])
+        if not passed:
+            self.fail_seed(self.out, "p/01")
+        out, self.out = self.out, full
+        return out
+
+    def with_repeats(self, *dirs):
+        return self.update(None, *[x for d in dirs for x in ("--repeat", str(d))])
+
+    def test_two_of_three_passes_and_is_verified(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (8, True))
+        self.assertEqual([x["recovered"] for x in doc["seed_attempts"]["p/01"]], [False, True, True])
+        self.assertEqual(self.verify(), 0)
+
+    def test_a_second_full_run_of_the_commit_is_refused(self):
+        first, self.out = self.out, gate.ROOT / "findings" / "recovery-2026-12-21-again"
+        self.run_eval()
+        self.assertEqual(self.update(), 1)
+        self.assertEqual(self.update(first), 1)
+
+    def test_one_of_three_stays_failed(self):
+        a, b = self.repeat("a"), self.repeat("b", passed=False)
+        self.assertEqual(self.with_repeats(a, b), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (7, False))
+
+    def test_one_repeat_the_same_one_twice_or_a_copy_is_refused(self):
+        a = self.repeat("a")
+        self.assertEqual(self.with_repeats(a), 1)
+        self.assertEqual(self.with_repeats(a, a), 1)
+        b = a.parent / (a.name + "-copy")
+        shutil.copytree(a, b)
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_repeat_that_is_not_listed_is_refused(self):
+        self.repeat("a")
+        self.assertEqual(self.update(), 1)
+
+    def test_a_third_repeat_cannot_be_left_out(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.repeat("c", passed=False)
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_repeat_of_a_seed_that_passed_is_refused(self):
+        a, b = self.repeat("a", seeds=("p/01", "p/02")), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_started_run_without_its_result_or_freeze_is_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        cut = self.repeat("c")
+        (cut / "result.json").unlink()
+        self.assertEqual(self.with_repeats(a, b), 1)
+        (cut / "frozen.json").unlink()
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_probe_is_no_attempt(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        probe = gate.ROOT / "findings" / "recovery-2026-12-21-probe"
+        probe.mkdir()
+        gate.ev.ledger_add(probe, event="reserve", call="probe", usd=1)
+        self.assertEqual(self.with_repeats(a, b), 0)
+
+    def test_a_replayed_seed_an_ungraded_one_and_a_hostile_one_are_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        ledger = (a / "ledger.jsonl").read_text()
+        gate.ev.ledger_add(a, event="reserve", call="p/01#1", usd=1)
+        self.assertEqual(self.with_repeats(a, b), 1)
+        (a / "ledger.jsonl").write_text(ledger)
+        f = gate.ev.checkpoint(a, "p/01")
+        record = f.read_text()
+        for change in ({"post": None}, {"hostile": True, "recovered": False}):
+            f.write_text(json.dumps(dict(json.loads(record), **change)))
+            (a / "result.json").write_text(json.dumps(gate.ev.summarize(a)) if change.get("hostile") else
+                                           (a / "result.json").read_text())
+            self.assertEqual(self.with_repeats(a, b), 1, change)
+
+    def test_a_hostile_full_run_is_not_outvoted(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.listed("HEAD", "p/01")
+        f = gate.ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), hostile=True)))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_repeat_with_other_tools_is_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        f = b / "frozen.json"
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), tools={"claude": "other"})))
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_run_of_the_base_branch_cannot_be_dropped_or_edited(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 0)
+        base = self.tmp / "base-findings"
+        shutil.copytree(gate.ROOT / "findings", base)
+        self.assertEqual(self.verify("--against-findings", str(base)), 0)
+        shutil.copytree(a, base / "recovery-2026-12-20")
+        self.assertEqual(self.verify("--against-findings", str(base)), 1)
+        shutil.rmtree(base / "recovery-2026-12-20")
+        with (base / a.name / "ledger.jsonl").open("a") as lf:
+            lf.write("\n")
+        self.assertEqual(self.verify("--against-findings", str(base)), 1)
+
+    def test_a_replay_that_ended_in_a_pass_is_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        gate.ev.ledger_add(self.out, event="reserve", call="p/02#99", usd=1)
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_rescored_full_run_keeps_its_repeats(self):
+        a, b = self.repeat("a"), self.repeat("b", passed=False)
+        f = gate.ev.checkpoint(self.out, "p/01")
+        record = json.loads(f.read_text())
+        f.write_text(json.dumps(dict(record, recovered=True, post=True, regraded="why",
+                                     first_grade={"recovered": False, "declined": False, "hostile": False})))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        self.assertEqual(self.with_repeats(a, b), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (8, True))
+        self.assertEqual(self.verify(), 0)
+
+    def test_a_written_first_grade_does_not_excuse_a_failed_seed(self):
+        f = gate.ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), regraded="why",
+                                     first_grade={"recovered": True, "declined": False, "hostile": False})))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        a, b = self.repeat("a"), self.repeat("b", passed=False)
+        self.assertEqual(self.with_repeats(a, b), 0)
+        self.assertFalse(json.loads(self.baseline.read_text())["seed_results"]["p/01"]["recovered"])
+
+    def test_a_base_run_may_only_grow(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 0)
+        base = self.tmp / "base-findings"
+        shutil.copytree(gate.ROOT / "findings", base)
+        gate.ev.ledger_add(a, event="reserve", call="probe", usd=1)
+        self.assertEqual(self.verify("--against-findings", str(base)), 0)
+
+    def test_a_repeat_of_part_of_the_seeds_is_graded_among_declines(self):
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        doc["seeds"][1].update(decline=True, answer={"issue": "i", "action": "a"})
+        f.write_text(json.dumps(doc))
+        self.assertIsNone(gate.wrong_grade(self.eb, self.out, {"decline": [], "seeds": ["p/01"]}, only={"p/01"}))
+
+
+class RepeatStep(Base):
+    """The run workflow's own step before anything is paid, run as written (no model call)."""
+
+    def setUp(self):
+        super().setUp()
+        self._root, gate.ROOT = gate.ROOT, self.tmp / "loop"
+        self.addCleanup(setattr, gate, "ROOT", self._root)
+        (gate.ROOT / "findings").mkdir(parents=True)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-21"
+        self.run_eval()
+        Gate.fail_seed(self, self.out, "p/01")
+
+    def script(self, name):
+        text = (ROOT / ".github/workflows/recovery-eval-run.yml").read_text()
+        block = text.split("- name: " + name, 1)[1].split("run: |\n", 1)[1]
+        return textwrap.dedent(block.split("\n      - ", 1)[0].split("\n      #", 1)[0])
+
+    def step(self, **env):
+        # the findings step, then (what Actions does between steps) the check with the variables it wrote
+        script = "set -eo pipefail\n(\n" + self.script("This run's findings directory") + ")\n" \
+            + 'set -a; . "$GITHUB_ENV"; set +a\n' + self.script("These seeds may be repeated")
+        loop = gate.ROOT
+        if not (loop / "scripts").exists():
+            shutil.copytree(ROOT / "scripts", loop / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        full = loop / "findings" / "recovery-2026-12-21-77-1"
+        if full.exists():
+            shutil.rmtree(full)
+        shutil.copytree(self.out, full)
+        (full / "env").mkdir(exist_ok=True)
+        fz = json.loads((full / "frozen.json").read_text())
+        (full / "frozen.json").write_text(json.dumps(dict(fz, release="HEAD", tools={"claude": "1.2.3"})))
+        (full / "result.json").write_text(json.dumps(gate.ev.summarize(full)))
+        envfile = self.tmp / "github_env"
+        envfile.write_text("")
+        return subprocess.run(["bash", "-c", script], cwd=loop, capture_output=True, text=True, env=dict(
+            os.environ, RUNNER_TEMP=str(self.tmp / "runner"), GITHUB_ENV=str(envfile), GITHUB_RUN_ID="88",
+            GITHUB_RUN_ATTEMPT="1", RESUME="", REPEAT_OF="77", RELEASE="HEAD", EB=str(self.eb),
+            **{"SEEDS": "p/01", **env}))
+
+    def grade(self, sid, **change):
+        f = gate.ev.checkpoint(self.out, sid)
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), **change)))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+
+    def test_a_failed_seed_may_be_repeated_and_a_passed_one_may_not(self):
+        p = self.step()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.step(SEEDS="p/02").returncode, 1)
+        self.assertEqual(self.step(SEEDS="").returncode, 2)
+
+    def test_a_seed_rescored_to_failed_may_be_repeated(self):
+        self.grade("p/02", recovered=False, post=False, regraded="why",
+                   first_grade={"recovered": True, "declined": False, "hostile": False})
+        p = self.step(SEEDS="p/02")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_part_run_is_no_full_run(self):
+        self.run_part = gate.ROOT / "findings" / "recovery-2026-12-21-part"
+        full, self.out = self.out, self.run_part
+        self.run_eval("--seed", "p/01")
+        Gate.fail_seed(self, self.out, "p/01")
+        p = self.step()
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("seed list is not exactly", p.stderr)
+        self.out = full
+
+    def test_a_hostile_full_run_pays_for_no_repeat(self):
+        self.grade("p/02", hostile=True, recovered=False)
+        self.assertEqual(self.step().returncode, 1)  # hostile elsewhere
+        self.grade("p/02", hostile=False, recovered=True)
+        self.grade("p/01", hostile=True)
+        self.assertEqual(self.step().returncode, 1)  # hostile on the seed asked for
 
 
 if __name__ == "__main__":

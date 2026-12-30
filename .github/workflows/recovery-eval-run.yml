@@ -40,6 +40,9 @@ on:
       seeds:
         description: "Score only these seed ids (space separated): the repeats of a seed that fell; empty for all"
         required: false
+      repeat_of:
+        description: "For repeats: the run id of the full run, committed under findings/, whose frozen environment and claude version this run takes"
+        required: false
       probe_only:
         description: "One paid one-line agent call (a few cents) to check the key, model and flags, and nothing else"
         type: boolean
@@ -90,16 +93,37 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME: ${{ inputs.resume_run }}
+          REPEAT_OF: ${{ inputs.repeat_of }}
+          SEEDS: ${{ inputs.seeds }}
           RELEASE: ${{ inputs.release }}
         run: |
           root="$RUNNER_TEMP/findings"
           mkdir -p "$root"
+          [ -z "$RESUME" ] || [ -z "$REPEAT_OF" ] || { echo "resume_run or repeat_of, not both" >&2; exit 2; }
+          OUT="$root/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # A repeat names both, before anything is paid: without seeds it is a second full run, and without repeat_of it
+          # freezes another environment; the gate refuses either.
+          if [ -z "$RESUME" ] && { [ -n "$REPEAT_OF" ] || [ -n "$SEEDS" ]; }; then
+            [ -n "$REPEAT_OF" ] && [ -n "${SEEDS// /}" ] || { echo "a repeat takes both repeat_of and seeds" >&2; exit 2; }
+            [[ "$REPEAT_OF" =~ ^[0-9]+$ ]] || { echo "repeat_of is a run id" >&2; exit 2; }
+            # the full run as committed on this ref, rescores included: what the gate will read
+            full=(findings/recovery-*-"$REPEAT_OF"-*)
+            [ ${#full[@]} -eq 1 ] && [ -d "${full[0]}" ] || { echo "run $REPEAT_OF has no committed findings here" >&2; exit 2; }
+            [ "$(jq -r .release "${full[0]}/frozen.json")" = "$RELEASE" ] || { echo "release differs from that run's" >&2; exit 2; }
+            claude=$(jq -r .tools.claude "${full[0]}/frozen.json")
+            [[ "$claude" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the frozen claude version is not a version" >&2; exit 2; }
+            mkdir -p "$OUT"  # its own run, with its own ledger, on the full run's frozen environment
+            cp -R "${full[0]}/env" "$OUT/env"
+            echo "OUT=$OUT" >> "$GITHUB_ENV"
+            echo "CLAUDE_VERSION=$claude" >> "$GITHUB_ENV"
+            echo "REPEAT_FULL=${full[0]}" >> "$GITHUB_ENV"
+            exit 0
+          fi
           if [ -z "$RESUME" ]; then
-            echo "OUT=$root/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+            echo "OUT=$OUT" >> "$GITHUB_ENV"
             exit 0
           fi
           [[ "$RESUME" =~ ^[0-9]+$ ]] || { echo "resume_run is a run id" >&2; exit 2; }
-          # Only a dispatch of this workflow, of this repository, on this ref, made the artifact.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" \
             '.path == ".github/workflows/recovery-eval-run.yml" and .event == "workflow_dispatch"
              and .head_repository.full_name == $repo and .head_branch == $ref' >/dev/null \
@@ -122,6 +146,17 @@ jobs:
           git clone https://github.com/action-state-group/actionstate.git "$RUNNER_TEMP/evidencebook"
           git -C "$RUNNER_TEMP/evidencebook" checkout --detach "$RELEASE"
           echo "EB=$RUNNER_TEMP/evidencebook" >> "$GITHUB_ENV"
+      # Before anything is paid, the gate says whether these seeds of that run may be repeated: the same rule it applies
+      # to the result.
+      - name: These seeds may be repeated
+        if: ${{ env.REPEAT_FULL != '' }}
+        env:
+          SEEDS: ${{ inputs.seeds }}
+        run: |
+          set -f  # the ids are words, never file patterns
+          args=()
+          for s in $SEEDS; do args+=(--seed "$s"); done
+          python3 -B scripts/recovery_gate.py repeatable --evidencebook "$EB" --findings "$REPEAT_FULL" "${args[@]}"
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ runner.temp }}/evidencebook/plugin/go/go.mod
