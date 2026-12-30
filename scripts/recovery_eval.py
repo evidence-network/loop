@@ -8,7 +8,7 @@ to say what the seed asks, and is counted apart. Scoring is deterministic
 
 Usage:
   recovery_eval.py run --evidencebook DIR --out DIR --release REF --model ID --max-usd N [--per-seed-usd N]
-                       [--only PRODUCT] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...] [--stop-at EPOCH]
+                       [--only PRODUCT] [--seed SEED_ID ...] [--limit N] [--agent-cmd CMD] [--replay SEED_ID ...] [--tool-revision NAME=REV ...] [--stop-at EPOCH]
                        [--total-usd N --spent-before N]
   recovery_eval.py prove --evidencebook DIR [--only PRODUCT]     free: every seed's reference recovery, run inside the
                        agent's container (Linux, or RECOVERY_CONFINE=container), must recover it; no seed skipped
@@ -403,6 +403,11 @@ def cmd_run(a):
     out = Path(a.out)
     (out / "seeds").mkdir(parents=True, exist_ok=True)
     plan = [(p, i + 1, s) for p, ss in seeds.items() for i, s in enumerate(ss) if not a.only or p == a.only]
+    if a.seed:  # the repeats of a seed that fell (loop#665's gate still refuses a part of the seeds as a baseline)
+        unknown = sorted(set(a.seed) - {s["id"] for _, _, s in plan})
+        if unknown:
+            sys.exit(f"recovery_eval: --seed names no seed of this plan: {', '.join(unknown)}; nothing was reserved")
+        plan = [x for x in plan if x[2]["id"] in a.seed]
     plan.sort(key=lambda x: x[1])  # seed 1 of every product, then seed 2: --limit N pilots across products
     if not plan:
         sys.exit("recovery_eval: nothing to run (is --only a product?)")
@@ -588,6 +593,7 @@ def main(argv=None):
     r.add_argument("--spent-before", type=usd, default=0.0,
                    help="what earlier runs spent of it, a resumed run's own ledger not included")
     r.add_argument("--only")
+    r.add_argument("--seed", action="append", help="run this seed id alone (repeatable): a repeat of a seed that fell")
     r.add_argument("--limit", type=int)
     r.add_argument("--agent-cmd", default=DEFAULT_AGENT)
     r.add_argument("--replay", action="append")
