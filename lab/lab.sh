@@ -2142,7 +2142,7 @@ cmd_prune_stage() {
   done
   for d in "$src"/*; do
     name=${d##*/}
-    [[ $name =~ ^(mesh-llm|capsules|pay-lightning)-[0-9a-f]{40}$ ]] && [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [ ! -L "$src" ] && [[ $name =~ ^(mesh-llm|capsules|pay-lightning)-[0-9a-f]{40}$ ]] && [ -d "$d" ] && [ ! -L "$d" ] || continue
     [[ " ${doomed_src[*]-} " == *" $d "* ]] && continue
     for out in target .deps crates/evidence-plugin/target; do
       # no part of the path may be a link: what it points to is not this tree's build output

@@ -148,6 +148,14 @@ class PruneTest(unittest.TestCase):
         self.gone(*outputs)
         self.kept(outside.parent / "evidence-plugin" / "target", named, *self.C_src, *self.P_src, mesh / "file", cap / "crates" / "evidence-plugin")
 
+    def test_a_linked_src_dir_keeps_its_build_output(self):
+        (self.stage / "src").rename(self.tmp / "moved")
+        (self.stage / "src").symlink_to(self.tmp / "moved")
+        out = self.C_src[0] / "target"
+        out.mkdir()
+        self.assertEqual(self.prune().returncode, 0)
+        self.kept(out)
+
     def test_a_node_whose_capsules_runs_from_its_installed_copy_names_its_previous_build_by_the_mesh_llm_line(self):
         # loop#652: after the install, line 3 of old.paths is the node's installed plugin, outside the stage: it is recognised, not a reason to keep all.
         for n in tlr.NODES:
