@@ -1146,7 +1146,7 @@ class RepeatStep(Base):
     def script(self, name):
         text = (ROOT / ".github/workflows/recovery-eval-run.yml").read_text()
         block = text.split("- name: " + name, 1)[1].split("run: |\n", 1)[1]
-        return textwrap.dedent(block.split("      - name:", 1)[0].split("\n      #", 1)[0])
+        return textwrap.dedent(block.split("\n      - ", 1)[0].split("\n      #", 1)[0])
 
     def step(self, **env):
         # the findings step, then (what Actions does between steps) the check with the variables it wrote
