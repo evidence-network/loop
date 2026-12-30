@@ -1162,7 +1162,7 @@ class RepeatStep(Base):
         envfile.write_text("")
         return subprocess.run(["bash", "-c", script], cwd=loop, capture_output=True, text=True, env=dict(
             os.environ, RUNNER_TEMP=str(self.tmp / "runner"), GITHUB_ENV=str(envfile), GITHUB_RUN_ID="88",
-            GITHUB_RUN_ATTEMPT="1", RESUME="", REPEAT_OF="77", RELEASE="HEAD", SEEDS="p/01", **env))
+            GITHUB_RUN_ATTEMPT="1", RESUME="", REPEAT_OF="77", RELEASE="HEAD", **{"SEEDS": "p/01", **env}))
 
     def grade(self, sid, **change):
         f = gate.ev.checkpoint(self.out, sid)
