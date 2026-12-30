@@ -128,6 +128,22 @@ class PruneTest(unittest.TestCase):
             self.assertRegex(r.stdout, rf"prune-stage: removed {d} \d+ MiB")
         self.assertRegex(r.stdout, r"prune-stage: removed \d+ MiB under ")
 
+    def test_the_build_output_of_the_kept_trees_goes_and_their_sources_stay(self):
+        mesh, cap = self.C_src
+        outputs = [mesh / "target", mesh / ".deps", cap / "crates" / "evidence-plugin" / "target"]
+        named = self.P_src[0] / "target"
+        for d in [*outputs, named]:
+            d.mkdir(parents=True)
+            (d / "bin").write_text("x" * 2048)
+        self.env.write_text(f"export MESH_LLM_BIN={self.C}/mesh-llm\nexport LAB_TOOL={named}/release/tool\n")
+        r = self.prune(dry=True)
+        self.kept(*outputs)
+        self.assertRegex(r.stdout, rf"prune-stage: would remove {outputs[0]} \d+ MiB")
+        r = self.prune()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.gone(*outputs)
+        self.kept(named, *self.C_src, *self.P_src, mesh / "file", cap / "crates" / "evidence-plugin")
+
     def test_a_node_whose_capsules_runs_from_its_installed_copy_names_its_previous_build_by_the_mesh_llm_line(self):
         # loop#652: after the install, line 3 of old.paths is the node's installed plugin, outside the stage: it is recognised, not a reason to keep all.
         for n in tlr.NODES:
