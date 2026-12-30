@@ -1105,6 +1105,15 @@ class Repeats(Base):
         self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (8, True))
         self.assertEqual(self.verify(), 0)
 
+    def test_a_written_first_grade_does_not_excuse_a_failed_seed(self):
+        f = gate.ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), regraded="why",
+                                     first_grade={"recovered": True, "declined": False, "hostile": False})))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        a, b = self.repeat("a"), self.repeat("b", passed=False)
+        self.assertEqual(self.with_repeats(a, b), 0)
+        self.assertFalse(json.loads(self.baseline.read_text())["seed_results"]["p/01"]["recovered"])
+
     def test_a_base_run_may_only_grow(self):
         a, b = self.repeat("a"), self.repeat("b")
         self.assertEqual(self.with_repeats(a, b), 0)

@@ -94,11 +94,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RESUME: ${{ inputs.resume_run }}
           REPEAT_OF: ${{ inputs.repeat_of }}
+          SEEDS: ${{ inputs.seeds }}
+          # a resumed repeat keeps its seeds through its frozen plan
           RELEASE: ${{ inputs.release }}
         run: |
           root="$RUNNER_TEMP/findings"
           mkdir -p "$root"
           [ -z "$RESUME" ] || [ -z "$REPEAT_OF" ] || { echo "resume_run or repeat_of, not both" >&2; exit 2; }
+          # A repeat names both, before anything is paid: without seeds it is a second full run, and without repeat_of it
+          # freezes another environment; the gate refuses either.
+          if [ -z "$RESUME" ] && { [ -n "$REPEAT_OF" ] || [ -n "$SEEDS" ]; }; then
+            [ -n "$REPEAT_OF" ] && [ -n "${SEEDS// /}" ] || { echo "a repeat takes both repeat_of and seeds" >&2; exit 2; }
+          fi
           OUT="$root/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if [ -z "$RESUME$REPEAT_OF" ]; then
             echo "OUT=$OUT" >> "$GITHUB_ENV"
@@ -123,6 +130,11 @@ jobs:
             OUT="$root/$name"
           else  # a repeat is its own run, with its own ledger, on the full run's frozen environment
             mkdir -p "$OUT"
+            set -f  # the ids are words, never file patterns
+            for s in $SEEDS; do
+              jq -e '.status == "done" and ((.recovered or .declined) | not)' "${runs[0]}/seeds/${s//\//__}.json" >/dev/null \
+                || { echo "seeds: $s did not fail in run $FROM" >&2; exit 2; }
+            done
             cp -R "${runs[0]}/env" "$OUT/env"
           fi
           echo "OUT=$OUT" >> "$GITHUB_ENV"

@@ -29,7 +29,8 @@ Repeats: every seed the full run failed may be run twice more on the same commit
 `repeat_of` inputs), all of them or none, and passes on 2 of 3: `update --findings FULL --repeat DIR --repeat DIR`.
 Every committed run of the full run's commit and config that began a seed must be the full run or a listed repeat, so
 a second full run of one commit is refused (where every seed failed, such a run is the repeat, and it counts). A
-hostile attempt, a seed with more than one paid call and a repeat with other tools are refused. With
+hostile attempt and a repeat with other tools are refused, as is, once repeats are listed, a seed with more than one
+paid call. With
 --against-findings (CI: the base commit's findings/), a run the base holds cannot be dropped or rewritten. The gate
 sees committed findings only: a run paid for and never committed shows in the spend ledger alone.
 Standard library only. Exit 0 = clean, 1 = refused, 2 = usage.
@@ -324,8 +325,9 @@ def verdicts(eb, findings, result, repeats):
     # every graded seed of the full run, the passed ones too: a pass after a replay hides the first attempt
     calls = {sid: paid_once(findings, sid) for sid, r in records.items() if r.get("status") == "done"}
     key = {sid: "declined" if seeds[sid].get("decline") else "recovered" for sid in full["seeds"]}
-    # what fell when it ran: a later rescore changes grades, not which seeds were repeated
-    fell = {sid for sid, r in records.items() if not r.get("first_grade", r).get(key[sid])}
+    # failed as first graded or failed now: a rescore keeps the repeats of a seed that fell when it ran, and a written
+    # first_grade cannot excuse a seed that fails now
+    fell = {sid for sid, r in records.items() if not (r.get(key[sid]) and r.get("first_grade", r).get(key[sid]))}
     tries = {sid: [attempt(findings, sid, seeds[sid])] for sid in fell}
     paid = {sid: [calls[sid]] for sid in fell}
     for d in dirs:
