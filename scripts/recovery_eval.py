@@ -163,7 +163,7 @@ def hide_keys(sandbox):
     """Note the content of `sandbox`'s key files (its `keys`, actionstate#4204) so that masked() takes it out."""
     for path, found in getattr(sandbox, "keys", {}).items():
         for needle in found:
-            SECRETS[needle.decode(errors="replace")] = f"[key file {path.name}]"
+            SECRETS["".join(needle.decode(errors="replace").split())] = f"[key file {path.name}]"
 
 
 def printed(stdout):
@@ -192,7 +192,8 @@ def masked(text):
     """`text` without the API key or anything shaped like one, and without any sandbox key's content: what an agent call
     said goes into a public artifact."""
     for secret in sorted(SECRETS, key=len, reverse=True):
-        text = text.replace(secret, SECRETS[secret])
+        # through line wrapping, real or written out as \n
+        text = re.sub(r"(?:\s|\\[nrt])*".join(map(re.escape, secret)), lambda _: SECRETS[secret], text)
     key = os.environ.get("ANTHROPIC_API_KEY")
     if key:
         text = text.replace(key, "[key]")

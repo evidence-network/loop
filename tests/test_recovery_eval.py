@@ -192,6 +192,7 @@ class Keys(unittest.TestCase):
         self.assertNotIn(key, json.dumps(ev.attempts(json.dumps(
             {"message": {"content": [{"type": "tool_use", "name": "Bash", "id": "1", "input": {"command": "echo " + key}}]}}))))
         self.assertNotIn(key, ev.said(out, "stderr " + key))
+        self.assertEqual(ev.masked("a " + key[:20] + "\n" + key[20:30] + "\\n" + key[30:]), "a [key file producer.seed]")
 
 
 class OneLine(unittest.TestCase):
