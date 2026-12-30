@@ -839,6 +839,14 @@ def no_fresh_pair(out, bracket):
     return None
 
 
+def pair_cost(out):
+    """What the daily run's pair cost, as `lab.sh twins` said it, or None."""
+    try:
+        return read_json(Path(out) / TWIN_DAY).get("cost") or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def copy_twin_fault(out):
     """Copy the record `lab.sh twins` wrote into the proof, when there is one: $LAB_DIR/twin-fault.json, or
     twin-natural.json when LAB_TWIN_DIFFERENCE is natural."""
@@ -907,6 +915,8 @@ def judge_live(pop, out, started):
     result = "NOT_CHECKED"
     (out / "checks.json").unlink(missing_ok=True)
     (out / "outcome.json").unlink(missing_ok=True)
+    if not stale and pair_cost(out):
+        details.append(pair_cost(out))
     if stale:  # first: a daily run with no pair of its own says so, whatever else it could not read
         said = f"{NO_FRESH_PAIR}: {stale}"
         details.append(said)

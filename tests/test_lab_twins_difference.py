@@ -160,7 +160,7 @@ die() {{ echo "$*" >&2; exit 2; }}
 eval "$(sed -n "/^twins_body()/,/^}}/p;/^answers_differ()/,/^}}/p;/^cmd_twins()/,/^}}/p" "$LAB")"
 need() {{ :; }}; data_of() {{ echo "$LAB_DIR"; }}; node_id() {{ echo "$1"; }}; rejected_count() {{ echo 0; }}
 api_port() {{ echo 1; }}; console() {{ echo http://127.0.0.1:1; }}; twins_wait() {{ :; }}; cmd_running() {{ :; }}
-twin_natural_matches() {{ :; }}; say() {{ :; }}; run() {{ "$@"; }}
+twin_natural_matches() {{ :; }}; say() {{ :; }}; run() {{ "$@"; }}; pay_read() {{ :; }}
 curl() {{
   local out= bracket=
   while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; x-mesh-twin-bracket:*) bracket=$1 ;; esac; shift; done
@@ -175,7 +175,7 @@ cmd_twins'''
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
             **os.environ, "LAB": str(LAB), "LAB_DIR": str(lab), "TWINS": "1", "TWIN_DIFF": mode, "DRY": "0",
             "REQUESTER": "lab-3", "REFEREE": "lab-2", "TWIN_A": "lab-1", "TWIN_B": "lab-4", "MODEL_NAME": "m",
-            "CALLS": str(calls), "ANSWERS": str(answers), "FAIL_AT": str(fail_at)})
+            "CALLS": str(calls), "ANSWERS": str(answers), "FAIL_AT": str(fail_at), "ROOT": str(LAB.parent.parent)})
         sent = calls.read_text().splitlines() if calls.exists() else []
         return r, sent
 

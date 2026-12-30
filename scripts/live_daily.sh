@@ -458,7 +458,12 @@ if [ "${LAB_TWINS:-}" = 1 ]; then
   twins_day=$LAB_DIR/twin-day.json
   reason=null
   [ -z "$twins_why" ] || reason="\"$twins_why\""
-  printf '{"since": "%s", "reason": %s}\n' "$STARTED_AT" "$reason" > "$twins_day" || refuse 2 "cannot write $twins_day"
+  # What the pair cost, as lab.sh twins said it (loop#767); empty on a day without a pair.
+  cost=""
+  [ -n "$twins_why" ] || cost=$(cat "$LAB_DIR/twin-cost.txt" 2>/dev/null)
+  [ -z "$cost" ] || log "$cost"
+  cost=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$cost")
+  printf '{"since": "%s", "reason": %s, "cost": %s}\n' "$STARTED_AT" "$reason" "$cost" > "$twins_day" || refuse 2 "cannot write $twins_day"
 fi
 
 # --- 5. the checkpoints ---------------------------------------------------------------------------------------------
