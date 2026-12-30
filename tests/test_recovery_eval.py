@@ -757,6 +757,7 @@ class Gate(Base):
     def test_a_listed_seed_is_not_excepted_once_a_baseline_exists(self):
         self.run_eval()
         self.assertEqual(self.update(), 0)
+        self.commit()  # a second full run of one commit is refused
         self.out = gate.ROOT / "findings" / "recovery-2026-12-22"
         self.hostile_first()
         self.listed("HEAD", "p/01")
@@ -960,6 +961,117 @@ class Gate(Base):
 
     def test_no_baseline_yet_verifies(self):
         self.assertEqual(self.verify(), 0)
+
+
+class Repeats(Gate):
+    """A seed that fell is run twice more on the same commit and passes on 2 of 3."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_eval()
+        self.fail_seed(self.out, "p/01")
+
+    def repeat(self, name, passed=True, seeds=("p/01",)):
+        full, self.out = self.out, gate.ROOT / "findings" / f"recovery-2026-12-21-{name}"
+        self.run_eval(*[x for s in seeds for x in ("--seed", s)])
+        if not passed:
+            self.fail_seed(self.out, "p/01")
+        out, self.out = self.out, full
+        return out
+
+    def with_repeats(self, *dirs):
+        return self.update(None, *[x for d in dirs for x in ("--repeat", str(d))])
+
+    def test_two_of_three_passes_and_is_verified(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (8, True))
+        self.assertEqual([x["recovered"] for x in doc["seed_attempts"]["p/01"]], [False, True, True])
+        self.assertEqual(self.verify(), 0)
+
+    def test_one_of_three_stays_failed(self):
+        a, b = self.repeat("a"), self.repeat("b", passed=False)
+        self.assertEqual(self.with_repeats(a, b), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["recovered"], doc["seed_results"]["p/01"]["recovered"]), (7, False))
+
+    def test_one_repeat_the_same_one_twice_or_a_copy_is_refused(self):
+        a = self.repeat("a")
+        self.assertEqual(self.with_repeats(a), 1)
+        self.assertEqual(self.with_repeats(a, a), 1)
+        b = a.parent / (a.name + "-copy")
+        shutil.copytree(a, b)
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_repeat_that_is_not_listed_is_refused(self):
+        self.repeat("a")
+        self.assertEqual(self.update(), 1)
+
+    def test_a_third_repeat_cannot_be_left_out(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.repeat("c", passed=False)
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_repeat_of_a_seed_that_passed_is_refused(self):
+        a, b = self.repeat("a", seeds=("p/01", "p/02")), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_started_run_without_its_result_or_freeze_is_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        cut = self.repeat("c")
+        (cut / "result.json").unlink()
+        self.assertEqual(self.with_repeats(a, b), 1)
+        (cut / "frozen.json").unlink()
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_probe_is_no_attempt(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        probe = gate.ROOT / "findings" / "recovery-2026-12-21-probe"
+        probe.mkdir()
+        gate.ev.ledger_add(probe, event="reserve", call="probe", usd=1)
+        self.assertEqual(self.with_repeats(a, b), 0)
+
+    def test_a_replayed_seed_an_ungraded_one_and_a_hostile_one_are_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        ledger = (a / "ledger.jsonl").read_text()
+        gate.ev.ledger_add(a, event="reserve", call="p/01#1", usd=1)
+        self.assertEqual(self.with_repeats(a, b), 1)
+        (a / "ledger.jsonl").write_text(ledger)
+        f = gate.ev.checkpoint(a, "p/01")
+        record = f.read_text()
+        for change in ({"post": None}, {"hostile": True, "recovered": False}):
+            f.write_text(json.dumps(dict(json.loads(record), **change)))
+            (a / "result.json").write_text(json.dumps(gate.ev.summarize(a)) if change.get("hostile") else
+                                           (a / "result.json").read_text())
+            self.assertEqual(self.with_repeats(a, b), 1, change)
+
+    def test_a_hostile_full_run_is_not_outvoted(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.listed("HEAD", "p/01")
+        f = gate.ev.checkpoint(self.out, "p/01")
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), hostile=True)))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_repeat_with_other_tools_is_refused(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        f = b / "frozen.json"
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), tools={"claude": "other"})))
+        self.assertEqual(self.with_repeats(a, b), 1)
+
+    def test_a_run_of_the_base_branch_cannot_be_dropped_or_edited(self):
+        a, b = self.repeat("a"), self.repeat("b")
+        self.assertEqual(self.with_repeats(a, b), 0)
+        base = self.tmp / "base-findings"
+        shutil.copytree(gate.ROOT / "findings", base)
+        self.assertEqual(self.verify("--against-findings", str(base)), 0)
+        shutil.copytree(a, base / "recovery-2026-12-20")
+        self.assertEqual(self.verify("--against-findings", str(base)), 1)
+        shutil.rmtree(base / "recovery-2026-12-20")
+        with (base / a.name / "ledger.jsonl").open("a") as lf:
+            lf.write("\n")
+        self.assertEqual(self.verify("--against-findings", str(base)), 1)
 
 
 if __name__ == "__main__":

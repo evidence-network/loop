@@ -71,4 +71,10 @@ jobs:
           if git show "origin/$BASE:baseline/recovery.json" > "$RUNNER_TEMP/base-baseline.json" 2>/dev/null; then
             against=(--against "$RUNNER_TEMP/base-baseline.json")
           fi
+          # A run the base branch holds cannot be deleted or swapped for a luckier one.
+          if [ -n "$(git ls-tree -d --name-only "origin/$BASE" findings/ | grep '^findings/recovery-')" ]; then
+            mkdir -p "$RUNNER_TEMP/base-runs"
+            git archive "origin/$BASE" -- 'findings/recovery-*' | tar -x -C "$RUNNER_TEMP/base-runs"
+            against+=(--against-findings "$RUNNER_TEMP/base-runs/findings")
+          fi
           python3 -B scripts/recovery_gate.py verify --evidencebook "$EVIDENCEBOOK_DIR" ${against[@]+"${against[@]}"}

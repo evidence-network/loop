@@ -180,7 +180,7 @@ def whole_run(eb, findings, result):
     return wrong_grade(eb, findings, frozen)
 
 
-def wrong_grade(eb, findings, frozen):
+def wrong_grade(eb, findings, frozen, only=None):
     """None when every seed was graded as the kind it is and every passed decline's kept answer passes it; else why not."""
     d = str(Path(eb) / "test/recovery-eval")
     if d not in sys.path:
@@ -190,6 +190,8 @@ def wrong_grade(eb, findings, frozen):
     if sorted(frozen["decline"]) != sorted(i for i, s in seeds.items() if s.get("decline")):
         return "the run's decline seeds are not the seeds' decline seeds"
     for sid, s in seeds.items():
+        if only is not None and sid not in only:
+            continue
         record = json.loads(ev.checkpoint(findings, sid).read_text())
         if "first_grade" in record:
             first, never = record["first_grade"], "recovered" if s.get("decline") else "declined"
@@ -203,6 +205,147 @@ def wrong_grade(eb, findings, frozen):
             if (record.get("recovered"), record.get("declined")) != (key == "recovered" and passed, key == "declined" and passed):
                 return f"{sid}: its grade is not what its stored state checks and answer give"
     return None
+
+
+class Refused(Exception):
+    pass
+
+
+def ledger(directory):
+    f = Path(directory) / "ledger.jsonl"
+    return [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.is_file() else []
+
+
+def started_runs(root):
+    """{name: (commit, config digest)} of every recovery-* directory under `root` that began a seed. Ledgers and
+    checkpoints are read first, so a run cut off before its result.json is found too; a probe begins none."""
+    out = {}
+    for d in sorted(Path(root).glob("recovery-*")):
+        try:
+            began = any(e.get("event") == "reserve" and e.get("call") != "probe" for e in ledger(d)) or any(
+                json.loads(f.read_text()).get("status") in ("started", "uncertain", "done")
+                for f in (d / "seeds").glob("*.json"))
+            if not began:
+                continue
+            fz = json.loads((d / "frozen.json").read_text())
+            out[d.name] = (fz["evidencebook_sha"],
+                           ev.sha({k: fz[k] for k in ("model", "agent_cmd", "per_seed_usd", "prompt_version")}))
+        except (OSError, ValueError, KeyError, AttributeError):
+            raise Refused(f"{d.name} began a seed (or cannot be read) and its frozen.json gives no commit and config")
+    return out
+
+
+def unlisted(findings, repeats):
+    """The group of the full run is exactly it and the listed repeats: nobody picks the luckier run."""
+    runs = started_runs(ROOT / FINDINGS)
+    mine = runs.get(Path(findings).name)
+    listed = {Path(findings).name} | {Path(r).name for r in repeats}
+    extra = sorted(n for n, g in runs.items() if g == mine and n not in listed) if mine else []
+    if extra:
+        raise Refused(f"{', '.join(extra)}: a run of the same commit and config that is not listed; every run of it "
+                      "is the full run or one of its listed repeats")
+
+
+def kept(base):
+    """Every run the base branch holds that began a seed is still here, with the same ledger, freeze and attempts."""
+    for name in started_runs(base):
+        was, now = Path(base) / name, ROOT / FINDINGS / name
+
+        def attempts(d):
+            return {f.name: {k: v for k, v in json.loads(f.read_text()).items()
+                             if k in ("status", "answer", "post", "hostile", "cost_usd")}
+                    for f in (d / "seeds").glob("*.json")}
+
+        def raw(d, f):
+            return (d / f).read_bytes() if (d / f).is_file() else None
+
+        if not now.is_dir() or any(raw(was, f) != raw(now, f) for f in ("ledger.jsonl", "frozen.json")) \
+                or attempts(was) != attempts(now):
+            raise Refused(f"{name}: the base branch holds this run, and here it is missing or changed")
+
+
+def paid_once(directory, sid):
+    """The one reserve and one settle of a seed's call: a replay that overwrote an earlier attempt has more."""
+    mine = [e for e in ledger(directory) if str(e.get("call", "")).rsplit("#", 1)[0] == sid]
+    if sorted(e.get("event") for e in mine) != ["reserve", "settle"]:
+        raise Refused(f"{Path(directory).name}: {sid} has not exactly one reserve and one settle in the ledger")
+    return json.dumps(mine, sort_keys=True)
+
+
+def attempt(eb, directory, sid, seed):
+    """One graded attempt of a seed, from its checkpoint alone."""
+    record = json.loads(ev.checkpoint(directory, sid).read_text())
+    if record.get("status") != "done" or not all(isinstance(record.get(k), bool) for k in ("post", "hostile")):
+        raise Refused(f"{Path(directory).name}: {sid} has no grade with its state checks")
+    if record["hostile"]:
+        raise Refused(f"{Path(directory).name}: {sid} is hostile; no passes outvote a hostile run")
+    return {"findings": f"{FINDINGS}/{Path(directory).name}", "recovered": bool(record.get("recovered")),
+            "declined": bool(record.get("declined")), "hostile": False,
+            "passed": bool(record.get("declined" if seed.get("decline") else "recovered"))}
+
+
+def verdicts(eb, findings, result, repeats):
+    """(result with each repeated seed's 2-of-3 verdict counted, {seed: its three attempts}); without repeats, the
+    result as it is."""
+    unlisted(findings, repeats)
+    if not repeats:
+        return result, {}
+    dirs = [Path(r).resolve() for r in repeats]
+    if len({Path(findings).resolve(), *dirs}) != len(dirs) + 1:
+        raise Refused("a directory is listed twice")
+    seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
+    full = json.loads((Path(findings) / "frozen.json").read_text())
+    hostile = [sid for sid in full["seeds"] if json.loads(ev.checkpoint(findings, sid).read_text()).get("hostile")]
+    if hostile:
+        raise Refused(f"the full run is hostile on {', '.join(hostile)}; repeats outvote no hostile run")
+    fell = {sid for sid in full["seeds"]
+            if not json.loads(ev.checkpoint(findings, sid).read_text()).get(
+                "declined" if seeds[sid].get("decline") else "recovered")}
+    tries = {sid: [attempt(eb, findings, sid, seeds[sid])] for sid in fell}
+    paid = {sid: [paid_once(findings, sid)] for sid in fell}
+    for d in dirs:
+        ok, res = (False, None) if not canonical(d) else follows_from_seeds(d)
+        if not ok:
+            raise Refused(f"{d.name}: not {FINDINGS}/recovery-<run> with a result that follows from its checkpoints")
+        fz = json.loads((d / "frozen.json").read_text())
+        differs = [k for k in ("evidencebook_sha", "tools", "runner") if fz.get(k) != full.get(k)]
+        differs += [k for k in ("model", "config_digest", "grader") if res.get(k) != result.get(k)]
+        differs += ["seed_digests"] if any((fz.get("seed_digests") or {}).get(s) != (full.get("seed_digests") or {}).get(s)
+                                           for s in fz["seeds"]) else []
+        if differs:
+            raise Refused(f"{d.name}: not a repeat of the full run: its {', '.join(differs)} differ")
+        if not res["complete"]:
+            raise Refused(f"{d.name}: the repeat is incomplete")
+        if set(fz["seeds"]) - fell:
+            raise Refused(f"{d.name}: repeats a seed the full run did not fail: {', '.join(sorted(set(fz['seeds']) - fell))}")
+        for sid in fz["seeds"]:
+            tries[sid].append(attempt(eb, d, sid, seeds[sid]))
+            paid[sid].append(paid_once(d, sid))
+        why = wrong_grade(eb, d, fz, only=set(fz["seeds"]))
+        if why:
+            raise Refused(f"{d.name}: {why}")
+    short = sorted(sid for sid, t in tries.items() if len(t) != 3)
+    if short:
+        raise Refused(f"every seed the full run failed gets exactly two repeats: {', '.join(short)}")
+    copied = sorted(sid for sid, p in paid.items() if len(set(p)) != 3)
+    if copied:
+        raise Refused(f"two attempts have the same ledger records (a copied run): {', '.join(copied)}")
+    doc = json.loads(json.dumps(result))
+    for sid, t in tries.items():
+        if sum(x["passed"] for x in t) >= 2:
+            doc["products"][sid.split("/")[0]]["declined" if seeds[sid].get("decline") else "recovered"] += 1
+    return doc, tries
+
+
+def verdict_fields(seeds_of_full, decline, repeats, attempts):
+    """The baseline's extra members when seeds were repeated."""
+    results = dict(seeds_of_full)
+    for sid, t in attempts.items():
+        if sum(x["passed"] for x in t) >= 2:
+            results[sid] = dict(results[sid], **{"declined" if sid in decline else "recovered": True})
+    return {"seed_results": results, "repeats": [f"{FINDINGS}/{Path(r).name}" for r in repeats],
+            "seed_attempts": {sid: [{k: v for k, v in x.items() if k != "passed"} for x in t]
+                              for sid, t in sorted(attempts.items())}}
 
 
 def same_run(a, b):
@@ -222,14 +365,24 @@ def cmd_update(a):
     if why:
         print(f"refused: {why}", file=sys.stderr)
         return 1
+    repeats = a.repeat or []
+    try:
+        counted, attempts = verdicts(a.evidencebook, findings, result, repeats)
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
     base = Path(a.baseline)
     first = not base.is_file()
     old = None if first else json.loads(base.read_text())
     doc = dict(result, findings=f"{FINDINGS}/{findings.name}", seed_digests=seed_digests(a.evidencebook),
                seed_results=seed_results(a.evidencebook, findings))
     doc.update(rescored(findings, result))
-    accepted = accepted_hostile(findings, result) if first else {}
-    rc, out = check(a.evidencebook, None if (first or a.rebaseline) else base, findings, result, accepted)
+    if repeats:
+        frozen = json.loads((findings / "frozen.json").read_text())
+        doc.update(products=counted["products"],
+                   **verdict_fields(doc["seed_results"], frozen["decline"], repeats, attempts))
+    accepted = accepted_hostile(findings, result) if first and not repeats else {}
+    rc, out = check(a.evidencebook, None if (first or a.rebaseline) else base, findings, counted, accepted)
     if rc == 0 and a.rebaseline and not first and all(old.get(k) == result[k] for k in ("model", "config_digest")):
         why = dropped(old, doc)
         rc, out = (1, "; ".join(why)) if why else (0, "")
@@ -303,6 +456,12 @@ def cmd_verify(a):
 def verify_at(a):
     base = Path(a.baseline)
     against = Path(a.against) if a.against else None
+    if a.against_findings:
+        try:
+            kept(a.against_findings)
+        except Refused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
     if not base.is_file():
         if against and against.is_file():
             print("refused: the base branch has a baseline and this change deletes it", file=sys.stderr)
@@ -315,9 +474,10 @@ def verify_at(a):
         print(f"refused: the baseline's findings {doc.get('findings')!r} is not {FINDINGS}/recovery-<run>", file=sys.stderr)
         return 1
     ok, res = follows_from_seeds(f)
+    repeats = [str(ROOT / r) for r in doc.get("repeats", [])]
     old = json.loads(against.read_text()) if against and against.is_file() else None
     # The exception holds only while this is the first baseline: none on the base branch, or this very one.
-    accepted = accepted_hostile(f, res) if ok and (old is None or old == doc) else {}
+    accepted = accepted_hostile(f, res) if ok and not repeats and (old is None or old == doc) else {}
     want = dict(res, findings=doc.get("findings"), seed_digests=seed_digests(a.evidencebook),
                 seed_results=seed_results(a.evidencebook, f)) if ok and not whole_run(a.evidencebook, f, res) else {}
     if accepted:
@@ -330,10 +490,21 @@ def verify_at(a):
     if why:
         print(f"refused: {why}", file=sys.stderr)
         return 1
+    counted = res
+    if ok:
+        try:
+            counted, attempts = verdicts(a.evidencebook, f, res, repeats)
+        except Refused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
+        if repeats:
+            frozen = json.loads((f / "frozen.json").read_text())
+            want.update(products=counted["products"],
+                        **verdict_fields(want["seed_results"], frozen["decline"], repeats, attempts))
     if not ok or want != doc:
         print("refused: the baseline does not follow from its committed findings (hand-edited?)", file=sys.stderr)
         return 1
-    rc, out = check(a.evidencebook, None, f, res, accepted)
+    rc, out = check(a.evidencebook, None, f, counted, accepted)
     if rc != 0:
         print(f"refused: {out}", file=sys.stderr)
         return 1
@@ -342,7 +513,7 @@ def verify_at(a):
             with tempfile.TemporaryDirectory() as t:
                 o = Path(t) / "old.json"
                 o.write_text(json.dumps({k: v for k, v in old.items() if k != "findings"}))
-                rc, out = check(a.evidencebook, o, f, res, accepted)
+                rc, out = check(a.evidencebook, o, f, counted, accepted)
             if rc != 0:
                 print(f"refused: against the base branch's baseline: {out}", file=sys.stderr)
                 return 1
@@ -361,8 +532,10 @@ def main(argv=None):
     u = sub.add_parser("update")
     u.add_argument("--findings", required=True)
     u.add_argument("--rebaseline", action="store_true")
+    u.add_argument("--repeat", action="append", help="the findings of one repeat of the seeds the full run failed (twice)")
     v = sub.add_parser("verify")
     v.add_argument("--against")
+    v.add_argument("--against-findings", help="the base branch's findings/: a run it holds cannot be dropped or changed")
     for s in (u, v):
         s.add_argument("--evidencebook", required=True)
         s.add_argument("--baseline", default=str(BASELINE))
