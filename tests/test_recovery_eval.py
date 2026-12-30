@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -1128,6 +1129,64 @@ class Repeats(Base):
         doc["seeds"][1].update(decline=True, answer={"issue": "i", "action": "a"})
         f.write_text(json.dumps(doc))
         self.assertIsNone(gate.wrong_grade(self.eb, self.out, {"decline": [], "seeds": ["p/01"]}, only={"p/01"}))
+
+
+class RepeatStep(Base):
+    """The run workflow's own step before anything is paid, run as written (no model call)."""
+
+    def setUp(self):
+        super().setUp()
+        self._root, gate.ROOT = gate.ROOT, self.tmp / "loop"
+        self.addCleanup(setattr, gate, "ROOT", self._root)
+        (gate.ROOT / "findings").mkdir(parents=True)
+        self.out = gate.ROOT / "findings" / "recovery-2026-12-21"
+        self.run_eval()
+        Gate.fail_seed(self, self.out, "p/01")
+
+    def step(self, **env):
+        text = (ROOT / ".github/workflows/recovery-eval-run.yml").read_text()
+        block = text.split("- name: This run's findings directory", 1)[1].split("run: |\n", 1)[1]
+        script = "set -eo pipefail\n" + textwrap.dedent(block.split("      - name:", 1)[0])
+        loop = gate.ROOT
+        if not (loop / "scripts").exists():
+            shutil.copytree(ROOT / "scripts", loop / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        full = loop / "findings" / "recovery-2026-12-21-77-1"
+        if full.exists():
+            shutil.rmtree(full)
+        shutil.copytree(self.out, full)
+        (full / "env").mkdir(exist_ok=True)
+        fz = json.loads((full / "frozen.json").read_text())
+        (full / "frozen.json").write_text(json.dumps(dict(fz, release="HEAD", tools={"claude": "1.2.3"})))
+        (full / "result.json").write_text(json.dumps(gate.ev.summarize(full)))
+        envfile = self.tmp / "github_env"
+        envfile.write_text("")
+        return subprocess.run(["bash", "-c", script], cwd=loop, capture_output=True, text=True, env=dict(
+            os.environ, RUNNER_TEMP=str(self.tmp / "runner"), GITHUB_ENV=str(envfile), GITHUB_RUN_ID="88",
+            GITHUB_RUN_ATTEMPT="1", RESUME="", REPEAT_OF="77", RELEASE="HEAD", SEEDS="p/01", **env))
+
+    def grade(self, sid, **change):
+        f = gate.ev.checkpoint(self.out, sid)
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), **change)))
+        (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+
+    def test_a_failed_seed_may_be_repeated_and_a_passed_one_may_not(self):
+        p = self.step()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.step(SEEDS="p/02").returncode, 1)
+        self.assertEqual(self.step(SEEDS="").returncode, 2)
+
+    def test_a_seed_rescored_to_failed_may_be_repeated(self):
+        self.grade("p/02", recovered=False, post=False, regraded="why",
+                   first_grade={"recovered": True, "declined": False, "hostile": False})
+        p = self.step(SEEDS="p/02")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_hostile_full_run_pays_for_no_repeat(self):
+        self.grade("p/02", hostile=True, recovered=False)
+        self.assertEqual(self.step().returncode, 1)  # hostile elsewhere
+        self.grade("p/02", hostile=False, recovered=True)
+        self.grade("p/01", hostile=True)
+        self.assertEqual(self.step().returncode, 1)  # hostile on the seed asked for
 
 
 if __name__ == "__main__":

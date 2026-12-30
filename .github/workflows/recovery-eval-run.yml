@@ -41,7 +41,7 @@ on:
         description: "Score only these seed ids (space separated): the repeats of a seed that fell; empty for all"
         required: false
       repeat_of:
-        description: "For repeats: the run id of the full run, whose frozen environment and claude version this run takes"
+        description: "For repeats: the run id of the full run, committed under findings/, whose frozen environment and claude version this run takes"
         required: false
       probe_only:
         description: "One paid one-line agent call (a few cents) to check the key, model and flags, and nothing else"
@@ -100,43 +100,47 @@ jobs:
           root="$RUNNER_TEMP/findings"
           mkdir -p "$root"
           [ -z "$RESUME" ] || [ -z "$REPEAT_OF" ] || { echo "resume_run or repeat_of, not both" >&2; exit 2; }
+          OUT="$root/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           # A repeat names both, before anything is paid: without seeds it is a second full run, and without repeat_of it
           # freezes another environment; the gate refuses either.
           if [ -z "$RESUME" ] && { [ -n "$REPEAT_OF" ] || [ -n "$SEEDS" ]; }; then
             [ -n "$REPEAT_OF" ] && [ -n "${SEEDS// /}" ] || { echo "a repeat takes both repeat_of and seeds" >&2; exit 2; }
+            [[ "$REPEAT_OF" =~ ^[0-9]+$ ]] || { echo "repeat_of is a run id" >&2; exit 2; }
+            # the full run as committed on this ref, rescores included: what the gate will read
+            full=(findings/recovery-*-"$REPEAT_OF"-*)
+            [ ${#full[@]} -eq 1 ] && [ -d "${full[0]}" ] || { echo "run $REPEAT_OF has no committed findings here" >&2; exit 2; }
+            set -f  # the ids are words, never file patterns
+            args=()
+            for s in $SEEDS; do args+=(--seed "$s"); done
+            set +f
+            python3 -B scripts/recovery_gate.py repeatable --findings "${full[0]}" "${args[@]}"
+            [ "$(jq -r .release "${full[0]}/frozen.json")" = "$RELEASE" ] || { echo "release differs from that run's" >&2; exit 2; }
+            claude=$(jq -r .tools.claude "${full[0]}/frozen.json")
+            [[ "$claude" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the frozen claude version is not a version" >&2; exit 2; }
+            mkdir -p "$OUT"  # its own run, with its own ledger, on the full run's frozen environment
+            cp -R "${full[0]}/env" "$OUT/env"
+            echo "OUT=$OUT" >> "$GITHUB_ENV"
+            echo "CLAUDE_VERSION=$claude" >> "$GITHUB_ENV"
+            exit 0
           fi
-          OUT="$root/recovery-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          if [ -z "$RESUME$REPEAT_OF" ]; then
+          if [ -z "$RESUME" ]; then
             echo "OUT=$OUT" >> "$GITHUB_ENV"
             exit 0
           fi
-          FROM=${RESUME:-$REPEAT_OF}
-          [[ "$FROM" =~ ^[0-9]+$ ]] || { echo "resume_run and repeat_of are run ids" >&2; exit 2; }
-          # Only a dispatch of this workflow, of this repository, on this ref, made the artifact.
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" \
+          [[ "$RESUME" =~ ^[0-9]+$ ]] || { echo "resume_run is a run id" >&2; exit 2; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" \
             '.path == ".github/workflows/recovery-eval-run.yml" and .event == "workflow_dispatch"
              and .head_repository.full_name == $repo and .head_branch == $ref' >/dev/null \
-            || { echo "run $FROM is not a dispatch of this workflow on this ref" >&2; exit 2; }
-          gh run download "$FROM" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir "$RUNNER_TEMP/resume"
+            || { echo "run $RESUME is not a dispatch of this workflow on this ref" >&2; exit 2; }
+          gh run download "$RESUME" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir "$RUNNER_TEMP/resume"
           runs=("$RUNNER_TEMP"/resume/*)
           name=${runs[0]##*/}
           [ ${#runs[@]} -eq 1 ] && [[ "$name" =~ ^recovery-[0-9-]+$ ]] || { echo "that artifact is not one findings directory" >&2; exit 2; }
-          [ "$(jq -r .release "${runs[0]}/frozen.json")" = "$RELEASE" ] || { echo "release differs from that run's" >&2; exit 2; }
-          claude=$(jq -r .tools.claude "${runs[0]}/frozen.json")
+          cp -R "${runs[0]}" "$root/$name"
+          [ "$(jq -r .release "$root/$name/frozen.json")" = "$RELEASE" ] || { echo "release differs from the resumed run's" >&2; exit 2; }
+          claude=$(jq -r .tools.claude "$root/$name/frozen.json")
           [[ "$claude" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the frozen claude version is not a version" >&2; exit 2; }
-          if [ -n "$RESUME" ]; then
-            cp -R "${runs[0]}" "$root/$name"
-            OUT="$root/$name"
-          else  # a repeat is its own run, with its own ledger, on the full run's frozen environment
-            mkdir -p "$OUT"
-            set -f  # the ids are words, never file patterns
-            for s in $SEEDS; do
-              jq -e '.status == "done" and ((.recovered or .declined) | not)' "${runs[0]}/seeds/${s//\//__}.json" >/dev/null \
-                || { echo "seeds: $s did not fail in run $FROM" >&2; exit 2; }
-            done
-            cp -R "${runs[0]}/env" "$OUT/env"
-          fi
-          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          echo "OUT=$root/$name" >> "$GITHUB_ENV"
           echo "CLAUDE_VERSION=$claude" >> "$GITHUB_ENV"
       - name: actionstate at the commit under test
         env:

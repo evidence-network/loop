@@ -4,6 +4,7 @@
 Usage:
   recovery_gate.py update --evidencebook DIR --findings DIR [--baseline FILE] [--rebaseline] [--repeat DIR]...
   recovery_gate.py verify --evidencebook DIR [--baseline FILE] [--against FILE] [--against-findings DIR]
+  recovery_gate.py repeatable --findings DIR --seed ID...
 
 baseline/recovery.json is a recovery-eval-result/v1 (evidencebook test/recovery-eval/README.md): the last accepted
 result plus its findings directory (findings/recovery-<run>, holding frozen.json, the per-seed checkpoints and the
@@ -30,7 +31,7 @@ Repeats: every seed the full run failed may be run twice more on the same commit
 Every committed run of the full run's commit and config that began a seed must be the full run or a listed repeat, so
 a second full run of one commit is refused (where every seed failed, such a run is the repeat, and it counts). A
 hostile attempt and a repeat with other tools are refused, as is, once repeats are listed, a seed with more than one
-paid call. With
+paid call. The run workflow asks `repeatable` before it pays for a repeat, on the full run's findings as committed. With
 --against-findings (CI: the base commit's findings/), a run the base holds cannot be dropped or rewritten. The gate
 sees committed findings only: a run paid for and never committed shows in the spend ledger alone.
 Standard library only. Exit 0 = clean, 1 = refused, 2 = usage.
@@ -306,6 +307,36 @@ def attempt(directory, sid, seed):
             "passed": bool(record.get("declined" if seed.get("decline") else "recovered"))}
 
 
+def fell_seeds(findings):
+    """The seeds of a full run that are repeated, the one rule update, verify and the run workflow (`repeatable`) share:
+    failed as first graded or failed now, so a rescore keeps the repeats of a seed that fell when it ran and a written
+    first_grade cannot excuse a seed that fails now. A hostile run is not repeated at all."""
+    frozen = json.loads((Path(findings) / "frozen.json").read_text())
+    records = {sid: json.loads(ev.checkpoint(findings, sid).read_text()) for sid in frozen["seeds"]}
+    hostile = [sid for sid, r in records.items() if r.get("hostile")]
+    if hostile:
+        raise Refused(f"the full run is hostile on {', '.join(hostile)}; repeats outvote no hostile run")
+    key = {sid: "declined" if sid in frozen["decline"] else "recovered" for sid in frozen["seeds"]}
+    return {sid for sid, r in records.items() if not (r.get(key[sid]) and r.get("first_grade", r).get(key[sid]))}
+
+
+def cmd_repeatable(a):
+    """Before anything is paid: may these seeds of this full run be repeated?"""
+    findings = Path(a.findings)
+    ok, result = follows_from_seeds(findings) if canonical(findings) else (False, None)
+    try:
+        if not ok or not result["complete"]:
+            raise Refused(f"{findings.name}: not a committed, complete run whose result follows from its checkpoints")
+        passed = sorted(set(a.seed) - fell_seeds(findings))
+        if passed:
+            raise Refused(f"the full run did not fail {', '.join(passed)}")
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    print(f"repeatable: {', '.join(a.seed)}")
+    return 0
+
+
 def verdicts(eb, findings, result, repeats):
     """(result with each repeated seed's 2-of-3 verdict counted, {seed: its three attempts}); without repeats, the
     result as it is."""
@@ -318,16 +349,11 @@ def verdicts(eb, findings, result, repeats):
     seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
     full = json.loads((Path(findings) / "frozen.json").read_text())
     planned_only(findings, full)
+    fell = fell_seeds(findings)
     records = {sid: json.loads(ev.checkpoint(findings, sid).read_text()) for sid in full["seeds"]}
-    hostile = [sid for sid, r in records.items() if r.get("hostile")]
-    if hostile:
-        raise Refused(f"the full run is hostile on {', '.join(hostile)}; repeats outvote no hostile run")
     # every graded seed of the full run, the passed ones too: a pass after a replay hides the first attempt
     calls = {sid: paid_once(findings, sid) for sid, r in records.items() if r.get("status") == "done"}
     key = {sid: "declined" if seeds[sid].get("decline") else "recovered" for sid in full["seeds"]}
-    # failed as first graded or failed now: a rescore keeps the repeats of a seed that fell when it ran, and a written
-    # first_grade cannot excuse a seed that fails now
-    fell = {sid for sid, r in records.items() if not (r.get(key[sid]) and r.get("first_grade", r).get(key[sid]))}
     tries = {sid: [attempt(findings, sid, seeds[sid])] for sid in fell}
     paid = {sid: [calls[sid]] for sid in fell}
     for d in dirs:
@@ -569,8 +595,11 @@ def main(argv=None):
     for s in (u, v):
         s.add_argument("--evidencebook", required=True)
         s.add_argument("--baseline", default=str(BASELINE))
+    r = sub.add_parser("repeatable")
+    r.add_argument("--findings", required=True)
+    r.add_argument("--seed", action="append", required=True)
     a = ap.parse_args(argv)
-    return {"update": cmd_update, "verify": cmd_verify}[a.cmd](a)
+    return {"update": cmd_update, "verify": cmd_verify, "repeatable": cmd_repeatable}[a.cmd](a)
 
 
 if __name__ == "__main__":
