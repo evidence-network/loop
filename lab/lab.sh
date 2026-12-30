@@ -38,7 +38,7 @@
 #   exchange  lab-2 and lab-3 each ask lab-1 for one chat completion, so every node's book has a record
 #   prune-stage STAGED_DIR KIT LIVE_ENV_FILE   stage retention (loop#641), run by `roll` when it is done: remove the staged ml-* dirs and src/<name>-<sha> trees
 #             older than the previous build (the staged dir the roll's KIT recorded in *.old.paths), never STAGED_DIR, the previous build, anything the
-#             env file, a node's launcher or config or a running process names, or a tree a kept build's stamps name; logs each path and its size.
+#             env file, a node's launcher or config or a running process names, or a tree a kept build's stamps name; also the build output (target, .deps) of every tree that stays; logs each path and its size.
 #             --dry-run logs what it would remove. Nothing is removed when an input cannot be read. A failure never fails the roll.
 #   prune-caches    remove the unused deps checkouts under LOOP_TOOLS and, when LAB_STAGE_DIR's filesystem is low, clean LOOP_TOOLS's Go caches; run by the daily run before a stage
 #   join      ./join.sh for each node, with its plugin key and a new controller key (a node whose
@@ -2132,9 +2132,30 @@ cmd_prune_stage() {
     if [ "$rc" = 2 ]; then rm -f "$corpus"; prune_keep_all "the search of the references failed"; return 0; fi
     [ "$rc" = 0 ] || doomed_src+=("$d")
   done
+  # The kept trees' build output: the nodes run the staged copies, so what cargo and the runtime build left in a source tree is only
+  # rebuild time. Only these directory names, never one a process runs from or works in, or the env file or a node's files name.
+  local -a outputs=()
+  local out cwd real
+  for f in /proc/[0-9]*; do
+    cwd=$(readlink "$f/cwd" 2> /dev/null) || continue  # gone, or another user's
+    printf '%s\n' "$cwd" >> "$corpus" || { rm -f "$corpus"; prune_keep_all "cannot write the list of references"; return 0; }
+  done
+  for d in "$src"/*; do
+    name=${d##*/}
+    [ ! -L "$src" ] && [[ $name =~ ^(mesh-llm|capsules|pay-lightning)-[0-9a-f]{40}$ ]] && [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [[ " ${doomed_src[*]-} " == *" $d "* ]] && continue
+    for out in target .deps crates/evidence-plugin/target; do
+      # no part of the path may be a link: what it points to is not this tree's build output
+      real=$(CDPATH= cd -P -- "$d/$out" 2> /dev/null && pwd -P) && [ "$real" = "$(CDPATH= cd -P -- "$d" && pwd -P)/$out" ] || continue
+      out="$d/$out"
+      rc=0; prune_named "$corpus" "$out" || rc=$?
+      if [ "$rc" = 2 ]; then rm -f "$corpus"; prune_keep_all "the search of the references failed"; return 0; fi
+      [ "$rc" = 0 ] || outputs+=("$out")
+    done
+  done
   rm -f "$corpus"
   local freed=0 kb
-  for d in "${doomed[@]+"${doomed[@]}"}" "${doomed_src[@]+"${doomed_src[@]}"}"; do
+  for d in "${doomed[@]+"${doomed[@]}"}" "${doomed_src[@]+"${doomed_src[@]}"}" "${outputs[@]+"${outputs[@]}"}"; do
     kb=$(du -sk "$d" | cut -f1)
     [ "$DRY" = 1 ] || rm -rf "$d" || { echo "prune-stage: cannot remove $d" >&2; continue; }
     echo "prune-stage: $verb $d $((kb / 1024)) MiB"; freed=$((freed + kb))
