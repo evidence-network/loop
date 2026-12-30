@@ -1814,7 +1814,7 @@ sys.exit(0 if d == {"node": sys.argv[2], "cache_type": sys.argv[3] or None} else
 }
 
 # The asking node's pay-lightning reply to `policy` or `balance`, empty when it does not answer (lab/twin_cost.py).
-pay_read() { curl -fsS -m 30 -X POST "$(console "$1")/api/plugins/pay-lightning/tools/control" -H 'content-type: application/json' -d "{\"command\":\"$2\"}" 2>/dev/null || true; }
+pay_read() { curl -fsS -m 5 -X POST "$(console "$1")/api/plugins/pay-lightning/tools/control" -H 'content-type: application/json' -d "{\"command\":\"$2\"}" 2>/dev/null || true; }
 
 cmd_twins() {
   [ "$TWINS" = 1 ] || die "twins needs LAB_TWINS=1"
@@ -1848,9 +1848,10 @@ cmd_twins() {
     cmd_running > /dev/null || die "the running lab is not this $TWIN_DIFF run's: nothing was asked"
   fi
   run mkdir -p "$LAB_DIR/twins"
-  local spent_before=""
+  local spent_before="" spent_day=""
   if [ "$DRY" = 0 ]; then
     rm -f "$LAB_DIR/twin-cost.txt"
+    spent_day=$(date -u +%F)
     spent_before=$(pay_read "$REQUESTER" policy)
   fi
   local rejected_before rej="$led/rejected-record-pushes.jsonl"
@@ -1906,8 +1907,12 @@ fault.update(roles={"requester": requester, "twin_a": twin_a, "twin_b": twin_b, 
 open(record, "w").write(json.dumps(fault, indent=2, sort_keys=True) + "\n")
 PY
   twins_wait 300 "the requester holds the referee's Result for $bracket" grep -q "$bracket" "$led/received-adjudications.jsonl"
-  python3 -B "$ROOT/lab/twin_cost.py" "$REQUESTER" "$spent_before" "$(pay_read "$REQUESTER" policy)" "$(pay_read "$REQUESTER" balance)" \
-    | tee "$LAB_DIR/twin-cost.txt" || true
+  local spent_after balance
+  spent_after=$(pay_read "$REQUESTER" policy) balance=$(pay_read "$REQUESTER" balance)
+  # The plugin's spend starts again at UTC midnight: a pair that ran across it has no cost to tell.
+  if [ "$(date -u +%F)" = "$spent_day" ]; then
+    python3 -B "$ROOT/lab/twin_cost.py" "$REQUESTER" "$spent_before" "$spent_after" "$balance" | tee "$LAB_DIR/twin-cost.txt" || true
+  fi
 }
 
 cmd_dispute() {

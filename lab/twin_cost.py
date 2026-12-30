@@ -3,9 +3,14 @@
 
   twin_cost.py NODE POLICY_BEFORE POLICY_AFTER BALANCE
 
-The last three are the pay-lightning plugin's own `policy` and `balance` replies, read before and after the pair."""
+The last three are the pay-lightning plugin's own `policy` and `balance` replies, read before and after the pair. The
+sentence is published with the findings, so a wallet that lasts longer than FAR days is not counted out: the exact
+number would give its balance away."""
 import json
 import sys
+
+
+FAR = 30
 
 
 def line(node, before, after, balance):
@@ -16,7 +21,9 @@ def line(node, before, after, balance):
             return None
         if not spent:
             return f"the pair cost {node}'s wallet nothing"
-        return f"the pair cost {node}'s wallet {spent} msat; at one pair a day its wallet covers {left // spent} days of them"
+        days = left // spent
+        lasts = f"more than {FAR}" if days > FAR else str(days)
+        return f"the pair cost {node}'s wallet {spent} msat; at one pair a day its wallet covers {lasts} days of them"
     except (ValueError, KeyError, TypeError):
         return None
 

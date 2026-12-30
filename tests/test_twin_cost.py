@@ -14,7 +14,9 @@ class TwinCostTest(unittest.TestCase):
 
     def test_cost_and_days(self):
         self.assertEqual(self.said(1000, '{"spent_today_msat": 2000}'),
-                         "the pair cost lab-3's wallet 1000 msat; at one pair a day its wallet covers 440 days of them")
+                         "the pair cost lab-3's wallet 1000 msat; at one pair a day its wallet covers more than 30 days of them")
+        self.assertEqual(self.said(0, '{"spent_today_msat": 1000}', '{"spendable_msat": 7500}'),
+                         "the pair cost lab-3's wallet 1000 msat; at one pair a day its wallet covers 7 days of them")
         self.assertEqual(self.said(1000, '{"spent_today_msat": 1000}'), "the pair cost lab-3's wallet nothing")
 
     def test_nothing_is_said_when_it_cannot_be_told(self):
