@@ -37,6 +37,9 @@ on:
       only:
         description: "Score one product alone (a changed product's rerun)"
         required: false
+      seeds:
+        description: "Score only these seed ids (space separated): the repeats of a seed that fell; empty for all"
+        required: false
       probe_only:
         description: "One paid one-line agent call (a few cents) to check the key, model and flags, and nothing else"
         type: boolean
@@ -234,6 +237,7 @@ jobs:
           LIMIT: ${{ inputs.limit }}
           REPLAY: ${{ inputs.replay }}
           ONLY: ${{ inputs.only }}
+          SEEDS: ${{ inputs.seeds }}
           SPENT_BEFORE: ${{ inputs.spent_before }}
           # The key is the repository's dedicated, spend-limited secret; only the agent's process gets it (the runner
           # passes it through the sandbox environment, which carries no other credential).
@@ -244,6 +248,10 @@ jobs:
           [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 52" >&2; exit 2; }
           for s in $REPLAY; do args+=(--replay "$s"); done
           [ -z "$ONLY" ] || args+=(--only "$ONLY")
+          set -f  # the ids are words, never file patterns
+          for s in $SEEDS; do args+=(--seed "$s"); done
+          # blank but not empty would read as "all seeds" and pay for the whole plan
+          [ -z "$SEEDS" ] || [[ " ${args[*]} " == *" --seed "* ]] || { echo "seeds: no seed id in it" >&2; exit 2; }
           python3 -B scripts/recovery_eval.py run --evidencebook "$EB" \
             --out "$OUT" \
             --release "$RELEASE" --model "$MODEL" --max-usd "$MAX_USD" --total-usd 52 --spent-before "$SPENT_BEFORE" --stop-at "$STOP_AT" \

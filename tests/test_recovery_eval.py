@@ -482,6 +482,16 @@ class Runner(Base):
         with self.assertRaises(SystemExit):
             self.run_eval("--only", "nope")
 
+    def test_seed_runs_the_named_seeds_alone_and_refuses_an_unknown_one(self):
+        r = self.run_eval("--seed", "p/02", "--seed", "p/05")
+        self.assertEqual(self.n_calls(), 2)
+        self.assertEqual(r["products"]["p"]["seeds"], 2)
+        self.assertEqual(sorted(r["seed_digests"]), ["p/02", "p/05"])
+        with self.assertRaises(SystemExit) as cm:
+            self.run_eval("--seed", "p/99")
+        self.assertIn("nothing was reserved", str(cm.exception))
+        self.assertEqual(self.n_calls(), 2)
+
     def test_an_agent_that_cannot_be_confined_stops_the_batch_before_anything_is_reserved(self):
         # {settings} marks a confined agent (loop#666); this fake one never reports its Bash call, so the preflight fails.
         with self.assertRaises(SystemExit) as cm:
