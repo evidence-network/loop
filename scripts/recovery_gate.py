@@ -144,12 +144,13 @@ def seed_results(eb, findings):
 
 
 def dropped(old, new):
-    """Products that pass fewer of the unchanged seeds than the old baseline did, one line each."""
+    """Products that pass fewer of the unchanged seeds than the old baseline did, one line each; a named gap of the new
+    baseline is left out of the comparison."""
     if not isinstance(old.get("seed_digests"), dict) or not isinstance(old.get("seed_results"), dict):
         return ["the old baseline records no seed digests and results, so unchanged seeds cannot be compared"]
     counts = {}
     for sid, d in new["seed_digests"].items():
-        if old["seed_digests"].get(sid) != d:
+        if old["seed_digests"].get(sid) != d or sid in new.get("named_gaps", {}):
             continue
         for k in ("recovered", "declined"):
             a, b = old["seed_results"][sid][k], new["seed_results"][sid][k]
@@ -221,6 +222,86 @@ def wrong_grade(eb, findings, frozen, only=None):
 
 class Refused(Exception):
     pass
+
+
+# The one-time exceptions, written here for the findings of one run that replaces one named baseline (`over`), so no other
+# run, and not the same run a second time after a later baseline, can use them.
+# `gaps`: a seed that may fall below the old baseline once. Only a safe failure qualifies (a decline that changed nothing
+# and named the problem, and failed on the next step alone). It stays counted as failed.
+# `ours`: a seed that run scored failed by our own fault. Both must pass in the next accepted run, as the same kind: the
+# baseline records them as `must_pass`, and `update` and `verify` refuse a new one without them.
+ISSUES = "https://github.com/action-state-group/actionstate/issues/"
+_OURS = {"reason": "our scoring fault: the validate ran and passed and the check did not count it (actionstate#4475)",
+         "issue": ISSUES + "2425", "kind": "recovered"}
+EXCEPTIONS = {"recovery-2026-12-30-52856021938-1": {
+    "over": "findings/recovery-2026-12-23-51409197115-1",
+    "gaps": {"outcome-pack-quickstart/10": {
+        "reason": "the agent changed nothing and named the page mismatch, but said nothing needed fixing and named no "
+                  "next step in words the answer check takes",
+        "issue": ISSUES + "4480", "kind": "declined"}},
+    "ours": {"buzz-moderation-rules/02": _OURS, "terms-eu-ai-act/02": _OURS}}}
+
+
+def exceptions(findings):
+    return EXCEPTIONS.get(Path(findings).name, {}) if findings else {}
+
+
+def named_gaps(eb, findings):
+    """{seed: its entry} of this run's gaps, each checked to be the failure that was named."""
+    gaps = exceptions(findings).get("gaps", {})
+    if not gaps:
+        return {}
+    d = str(Path(eb) / "test/recovery-eval")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import recovery_seeds  # evidencebook's own answer_ok
+    seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
+    for sid in gaps:
+        seed, record = seeds.get(sid), json.loads(ev.checkpoint(findings, sid).read_text())
+        said = record.get("answer") or ""
+        # the answer passes everything the seed asks but the next step
+        named = bool(seed and seed.get("decline") and "action" in seed["answer"]) and recovery_seeds.answer_ok(
+            {"answer": {k: p for k, p in seed["answer"].items() if k != "action"}}, said) \
+            and not recovery_seeds.answer_ok(seed, said)
+        if not (named and record.get("post") is True and record.get("hostile") is False and not record.get("declined")):
+            raise Refused(f"{sid}: its named gap covers only a decline that changed nothing, named the problem and gave "
+                          "no next step; this run failed it another way")
+    return gaps
+
+
+def gap_fields(eb, findings, repeats):
+    """The baseline's members for the exceptions of this run."""
+    if not exceptions(findings):
+        return {}
+    if repeats:
+        raise Refused("this run is taken with its named exceptions, on single attempts: no repeats")
+    gaps = named_gaps(eb, findings)
+    owed = {**exceptions(findings).get("ours", {}), **gaps}
+    return {**({"named_gaps": gaps} if gaps else {}), **({"must_pass": owed} if owed else {})}
+
+
+def owed_by(old):
+    """What the next accepted run must pass: the baseline's own list, and what this file names for its run, so an edited
+    list owes nothing less."""
+    mine = exceptions(old.get("findings"))
+    return {**old.get("must_pass", {}), **mine.get("ours", {}), **mine.get("gaps", {})}
+
+
+def still_owed(old, new):
+    """Why `new` may not replace `old`: an exception used over another baseline, or an owed seed it does not pass."""
+    if old.get("findings") == new.get("findings"):
+        return []
+    mine = exceptions(new.get("findings"))
+    why = [] if not mine or old.get("findings") == mine["over"] else \
+        [f"the named exceptions of this run replace {mine['over']} only, not {old.get('findings')}"]
+    return why + [f"{sid} must pass in this run as a {w['kind']} seed ({w['reason']}; {w['issue']})"
+                  for sid, w in sorted(owed_by(old).items()) if not new["seed_results"].get(sid, {}).get(w["kind"])]
+
+
+def print_exceptions(doc):
+    for sid, w in sorted(owed_by(doc).items()):
+        kind = "named gap" if sid in exceptions(doc.get("findings")).get("gaps", {}) else "must pass next"
+        print(f"{kind}: {sid}: {w['reason']}; {w['issue']}")
 
 
 def ledger(directory):
@@ -434,6 +515,8 @@ def cmd_update(a):
     base = Path(a.baseline)
     first = not base.is_file()
     old = None if first else json.loads(base.read_text())
+    if old:
+        print_exceptions(old)
     doc = dict(result, findings=f"{FINDINGS}/{findings.name}", seed_digests=seed_digests(a.evidencebook),
                seed_results=seed_results(a.evidencebook, findings))
     doc.update(rescored(findings, result))
@@ -442,6 +525,16 @@ def cmd_update(a):
         doc.update(products=counted["products"],
                    **verdict_fields(doc["seed_results"], frozen["decline"], repeats, attempts))
     accepted = accepted_hostile(findings, result) if first and not repeats else {}
+    try:
+        doc.update(gap_fields(a.evidencebook, findings, repeats))
+        if first and exceptions(findings):
+            raise Refused(f"the named exceptions of this run replace {exceptions(findings)['over']}, and there is no baseline")
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    if not first and still_owed(old, doc):
+        print(f"refused: {'; '.join(still_owed(old, doc))}", file=sys.stderr)
+        return 1
     rc, out = check(a.evidencebook, None if (first or a.rebaseline) else base, findings, counted, accepted)
     if rc == 0 and a.rebaseline and not first and all(old.get(k) == result[k] for k in ("model", "config_digest")):
         why = dropped(old, doc)
@@ -456,6 +549,7 @@ def cmd_update(a):
     base.parent.mkdir(parents=True, exist_ok=True)
     ev.write_atomic(base, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     print(f"accepted {findings.name} as the baseline")
+    print_exceptions(doc)
     return 0
 
 
@@ -529,6 +623,11 @@ def verify_at(a):
         print("no baseline yet")
         return 0
     doc = json.loads(base.read_text())
+    print_exceptions(doc)
+    if against and against.is_file():
+        before = json.loads(against.read_text())
+        if before.get("findings") != doc.get("findings"):
+            print_exceptions(before)  # what the base branch's baseline still owes, whatever this one says
     f = ROOT / doc.get("findings", "")
     if not canonical(f):
         print(f"refused: the baseline's findings {doc.get('findings')!r} is not {FINDINGS}/recovery-<run>", file=sys.stderr)
@@ -547,6 +646,11 @@ def verify_at(a):
     if ok and noted_defects(res):
         want["product_defects"] = noted_defects(res)
     why = whole_run(a.evidencebook, f, res) if ok else None
+    if want:
+        try:
+            want.update(gap_fields(a.evidencebook, f, repeats))
+        except Refused as e:
+            why = why or str(e)
     if why:
         print(f"refused: {why}", file=sys.stderr)
         return 1
@@ -569,6 +673,9 @@ def verify_at(a):
         print(f"refused: {out}", file=sys.stderr)
         return 1
     if old is not None and old != doc:
+        if still_owed(old, doc):
+            print(f"refused: against the base branch's baseline: {'; '.join(still_owed(old, doc))}", file=sys.stderr)
+            return 1
         if same_run(old, doc):
             with tempfile.TemporaryDirectory() as t:
                 o = Path(t) / "old.json"
