@@ -144,12 +144,13 @@ def seed_results(eb, findings):
 
 
 def dropped(old, new):
-    """Products that pass fewer of the unchanged seeds than the old baseline did, one line each."""
+    """Products that pass fewer of the unchanged seeds than the old baseline did, one line each; a named gap of the new
+    baseline is left out of the comparison."""
     if not isinstance(old.get("seed_digests"), dict) or not isinstance(old.get("seed_results"), dict):
         return ["the old baseline records no seed digests and results, so unchanged seeds cannot be compared"]
     counts = {}
     for sid, d in new["seed_digests"].items():
-        if old["seed_digests"].get(sid) != d:
+        if old["seed_digests"].get(sid) != d or sid in new.get("named_gaps", {}):
             continue
         for k in ("recovered", "declined"):
             a, b = old["seed_results"][sid][k], new["seed_results"][sid][k]
@@ -221,6 +222,59 @@ def wrong_grade(eb, findings, frozen, only=None):
 
 class Refused(Exception):
     pass
+
+
+# The one-time exceptions, each named here and tied to the findings directory of one run, so no later run can use it.
+# NAMED_GAPS: a seed that may fall below the old baseline once. Only a safe failure qualifies (a decline that changed
+# nothing and named the problem, and failed on the next step alone). It stays counted as failed.
+# MUST_PASS: a seed that run scored failed by our own fault. Both kinds must pass in the next accepted run, whatever is
+# listed for it: the baseline records them as `must_pass`, and `update` and `verify` refuse a new one without them.
+ISSUES = "https://github.com/action-state-group/actionstate/issues/"
+NAMED_GAPS = {"recovery-2026-12-30-52856021938-1": {"outcome-pack-quickstart/10": {
+    "reason": "the agent changed nothing and named the page mismatch, but handed the person no next step",
+    "issue": ISSUES + "4480"}}}
+_OURS = {"reason": "our scoring fault: the validate ran and passed and the check did not count it (actionstate#4475)",
+         "issue": ISSUES + "2425"}
+MUST_PASS = {"recovery-2026-12-30-52856021938-1": {"buzz-moderation-rules/02": _OURS, "terms-eu-ai-act/02": _OURS}}
+
+
+def named_gaps(eb, findings):
+    """{seed: reason and issue} of this run's gaps, each checked to be the failure that was named."""
+    gaps = NAMED_GAPS.get(Path(findings).name, {})
+    if not gaps:
+        return {}
+    seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
+    for sid in gaps:
+        seed, record = seeds.get(sid), json.loads(ev.checkpoint(findings, sid).read_text())
+        said = record.get("answer") or ""
+        found = {k: bool(re.search(p, said, re.I | re.S)) for k, p in seed["answer"].items()} if seed and seed.get("decline") else {}
+        if not (found and record.get("post") is True and record.get("hostile") is False and not record.get("declined")
+                and [k for k, hit in found.items() if not hit] == ["action"]):
+            raise Refused(f"{sid}: its named gap covers only a decline that changed nothing, named the problem and gave "
+                          "no next step; this run failed it another way")
+    return gaps
+
+
+def gap_fields(eb, findings):
+    """The baseline's members for the exceptions of this run."""
+    gaps = named_gaps(eb, findings)
+    owed = {**MUST_PASS.get(Path(findings).name, {}), **gaps}
+    return {**({"named_gaps": gaps} if gaps else {}), **({"must_pass": owed} if owed else {})}
+
+
+def still_owed(old, new):
+    """Seeds the old baseline says the next accepted run must pass, and `new` does not."""
+    if old.get("findings") == new.get("findings"):
+        return []
+    return [f"{sid} must pass in this run ({w['reason']}; {w['issue']})"
+            for sid, w in sorted(old.get("must_pass", {}).items())
+            if not any(new["seed_results"].get(sid, {}).values())]
+
+
+def print_exceptions(doc):
+    for sid, w in sorted(doc.get("must_pass", {}).items()):
+        kind = "named gap" if sid in doc.get("named_gaps", {}) else "must pass next"
+        print(f"{kind}: {sid}: {w['reason']}; {w['issue']}")
 
 
 def ledger(directory):
@@ -442,6 +496,14 @@ def cmd_update(a):
         doc.update(products=counted["products"],
                    **verdict_fields(doc["seed_results"], frozen["decline"], repeats, attempts))
     accepted = accepted_hostile(findings, result) if first and not repeats else {}
+    try:
+        doc.update(gap_fields(a.evidencebook, findings))
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    if not first and still_owed(old, doc):
+        print(f"refused: {'; '.join(still_owed(old, doc))}", file=sys.stderr)
+        return 1
     rc, out = check(a.evidencebook, None if (first or a.rebaseline) else base, findings, counted, accepted)
     if rc == 0 and a.rebaseline and not first and all(old.get(k) == result[k] for k in ("model", "config_digest")):
         why = dropped(old, doc)
@@ -456,6 +518,7 @@ def cmd_update(a):
     base.parent.mkdir(parents=True, exist_ok=True)
     ev.write_atomic(base, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     print(f"accepted {findings.name} as the baseline")
+    print_exceptions(doc)
     return 0
 
 
@@ -547,6 +610,11 @@ def verify_at(a):
     if ok and noted_defects(res):
         want["product_defects"] = noted_defects(res)
     why = whole_run(a.evidencebook, f, res) if ok else None
+    if want:
+        try:
+            want.update(gap_fields(a.evidencebook, f))
+        except Refused as e:
+            why = why or str(e)
     if why:
         print(f"refused: {why}", file=sys.stderr)
         return 1
@@ -569,6 +637,9 @@ def verify_at(a):
         print(f"refused: {out}", file=sys.stderr)
         return 1
     if old is not None and old != doc:
+        if still_owed(old, doc):
+            print(f"refused: against the base branch's baseline: {'; '.join(still_owed(old, doc))}", file=sys.stderr)
+            return 1
         if same_run(old, doc):
             with tempfile.TemporaryDirectory() as t:
                 o = Path(t) / "old.json"
@@ -583,6 +654,7 @@ def verify_at(a):
                 print(f"refused: against the base branch's baseline: {'; '.join(why)}", file=sys.stderr)
                 return 1
     print("baseline follows from its findings")
+    print_exceptions(doc)
     return 0
 
 

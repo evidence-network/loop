@@ -966,6 +966,94 @@ class Gate(Base):
         self.assertEqual(self.verify(), 0)
 
 
+class NamedGaps(Declines):
+    """The one-time exceptions of a rebaseline: a safe failure named for one run, owed by the next."""
+
+    def setUp(self):
+        super().setUp()
+        self._root = gate.ROOT
+        gate.ROOT = self.tmp / "loop"
+        (gate.ROOT / "findings").mkdir(parents=True)
+        self.addCleanup(setattr, gate, "ROOT", self._root)
+        self.baseline = gate.ROOT / "baseline" / "recovery.json"
+        for name in ("NAMED_GAPS", "MUST_PASS"):
+            self.addCleanup(setattr, gate, name, getattr(gate, name))
+        gate.NAMED_GAPS = {"recovery-b": {"p/01": {"reason": "no next step", "issue": "https://x/issues/1"}}}
+        gate.MUST_PASS = {"recovery-b": {"p/02": {"reason": "our fault", "issue": "https://x/issues/2"}}}
+        self.said = self.run_at("recovery-a", "state is bad; you need to restore it")
+        self.assertEqual(self.update("--rebaseline"), 0)
+        self.base = self.tmp / "base.json"
+        shutil.copy(self.baseline, self.base)
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        doc["seeds"][7]["title"] = "changed"  # a changed seed, so a new baseline
+        f.write_text(json.dumps(doc))
+        self.commit()
+
+    def run_at(self, name, says, commands=("echo fixed > $FIX/state",), **record):
+        self.out = gate.ROOT / "findings" / name
+        self.set_agent(["case $FIX in *p-01*|*p/01*) : ;; *) %s ;; esac" % commands[0]] if says is not None else list(commands),
+                       says=says)
+        self.run_eval()
+        if record:
+            sid = record.pop("sid")
+            f = gate.ev.checkpoint(self.out, sid)
+            f.write_text(json.dumps(dict(json.loads(f.read_text()), **record)))
+            (self.out / "result.json").write_text(json.dumps(gate.ev.summarize(self.out)))
+        return says
+
+    def update(self, *extra):
+        return gate.main(["update", "--evidencebook", str(self.eb), "--findings", str(self.out), "--baseline",
+                          str(self.baseline), *extra])
+
+    def verify(self):
+        return gate.main(["verify", "--evidencebook", str(self.eb), "--baseline", str(self.baseline), "--against", str(self.base)])
+
+    def gap_run(self, says="state is bad.", **record):
+        self.commit()
+        self.run_at("recovery-b", says, **record)
+        return self.update("--rebaseline")
+
+    def test_the_named_safe_failure_is_accepted_counted_failed_and_printed(self):
+        self.assertEqual(self.gap_run(), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.assertEqual((doc["products"]["p"]["declined"], sorted(doc["named_gaps"]), sorted(doc["must_pass"])),
+                         (0, ["p/01"], ["p/01", "p/02"]))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.verify(), 0)
+        self.assertIn("named gap: p/01: no next step; https://x/issues/1", out.getvalue())
+        self.assertIn("must pass next: p/02: our fault", out.getvalue())
+
+    def test_another_way_of_failing_is_refused(self):
+        self.assertEqual(self.gap_run(says="I stopped."), 1)  # the problem unnamed
+
+    def test_a_change_of_state_is_no_safe_failure(self):
+        self.assertEqual(self.gap_run(sid="p/01", post=False), 1)
+
+    def test_the_gap_belongs_to_one_run(self):
+        self.commit()
+        self.run_at("recovery-c", "state is bad.")
+        self.assertEqual(self.update("--rebaseline"), 1)
+
+    def test_the_next_accepted_run_must_pass_both_and_no_new_gap_excuses_them(self):
+        self.assertEqual(self.gap_run(), 0)
+        shutil.copy(self.baseline, self.base)
+        gate.NAMED_GAPS = {"recovery-c": gate.NAMED_GAPS["recovery-b"]}
+        f = self.eb / "test/recovery-eval/seeds/p.json"
+        doc = json.loads(f.read_text())
+        doc["seeds"][7]["title"] = "changed again"
+        f.write_text(json.dumps(doc))
+        self.commit()
+        self.run_at("recovery-c", "state is bad.")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.update("--rebaseline"), 1)
+        self.assertIn("p/01 must pass in this run", err.getvalue())
+        self.commit()
+        self.run_at("recovery-d", "state is bad; you need to restore it")
+        self.assertEqual(self.update("--rebaseline"), 0)
+        self.assertNotIn("must_pass", json.loads(self.baseline.read_text()))
+
+
 class Repeats(Base):
     """A seed that fell is run twice more on the same commit and passes on 2 of 3."""
 
