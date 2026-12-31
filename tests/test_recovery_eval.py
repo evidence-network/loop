@@ -990,10 +990,10 @@ class NamedGaps(Declines):
         f.write_text(json.dumps(doc))
         self.commit()
 
-    def run_at(self, name, says, commands=("echo fixed > $FIX/state",), **record):
+    def run_at(self, name, says, **record):
         self.out = gate.ROOT / "findings" / name
-        self.set_agent(["case $FIX in *p-01*|*p/01*) : ;; *) %s ;; esac" % commands[0]] if says is not None else list(commands),
-                       says=says)
+        # the agent repairs every seed but the decline, whose state says "broken"
+        self.set_agent(["grep -q broken $FIX/state || echo fixed > $FIX/state"], says=says)
         self.run_eval()
         if record:
             sid = record.pop("sid")
