@@ -1,0 +1,71 @@
+{
+  "asserts": "a deterministic pack runs over every record of the run up to the as-of instant that step 08 reproduced; each Result it seals cites every record in the window by digest, none missing and none extra; a roll-up Result cites exactly the finer Results; and each Result's bundle is VALID under the pinned verifier, offline, under the repository's judge key",
+  "detail": "run 2026-12-31-live-1, every record up to the as-of instant 2026-12-31T22:22:30Z, deterministic pack inference-deals@0.1.4 (action-state-group/evidencebook-skills 3859e838c8bdf20262c7889e3e575f9da803b1e8) (no model): 172 records in the window from 4 steps. 05-deal: 2 claim(s), 159 records cited, come_through.served_as_agreed met, come_through.served_named_model met; 06-settle: 1 claim(s), 3 records cited, come_through.paid_as_agreed met; 07-ask: 1 claim(s), 9 records cited, ask-answered met; 09-dispute: 1 claim(s), 1 records cited, referee-result met; roll-up 55e83b77435c over 4 Results. Refused, not read: 01-seal: 14 files, not a record kind of this pack; 02-book: 33 files, not a record kind of this pack; 03-advertise: 12 files, not a record kind of this pack; 04-admit: 12 files, not a record kind of this pack; 05-deal/stevenmih-1/held-1.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-3.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-5.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-7.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-10.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-11.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-13.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-16.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 12-join: 49 files, not a record kind of this pack. Records are the primary record files of each kind that step 08's manifest lists, cited by sha256 through one capsule each. On live, the judge key is held on the lab host by the lab operator account that also runs the nodes: same operator, not an independent judge. Outside this step's assertion: the pinned pack's own evaluator does not run for 06-settle, whose kind binding.json gives no evaluator inputs: this step applies the pack's terms there to the results 08 re-derived: evidence-network/loop#157.",
+  "finished": "2026-12-31T22:23:24Z",
+  "name": "judge",
+  "not_checked": [],
+  "pinned": {
+    "capsulectl": {
+      "ref": "5bb46b0a2fda5871f546b7fa62d256c7ef15f219",
+      "repository": "action-state-group/actionstate"
+    },
+    "capsulectl-book": {
+      "ref": "5bb46b0a2fda5871f546b7fa62d256c7ef15f219",
+      "repository": "action-state-group/actionstate"
+    },
+    "inference-deals": {
+      "ref": "3859e838c8bdf20262c7889e3e575f9da803b1e8",
+      "repository": "action-state-group/evidencebook-skills"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "window.json",
+      "sha256": "b465ebddae9e316d1ed9bce72377ef4795286cbc36bf3ff629f6a2e0aebf55f7"
+    },
+    {
+      "path": "bundles/05-deal.bundle.json",
+      "sha256": "288e59226fc4a05438469bcaefcdfc3e25d6e7fe0e89c66730f8fac0540d2767"
+    },
+    {
+      "path": "bundles/06-settle.bundle.json",
+      "sha256": "2760b03498d11c0ea54abc86c044868f430a20938d5a2ec74a2c0856d9581ac1"
+    },
+    {
+      "path": "bundles/07-ask.bundle.json",
+      "sha256": "2d09926d016f77b7d9e6bc290b5d85def2bc191c01fea8bca0ca844aa195e97e"
+    },
+    {
+      "path": "bundles/09-dispute.bundle.json",
+      "sha256": "d66ec6e9fd62738a8aa457654b3653c154a654adc2d0cd4bc91f2f86978f4755"
+    },
+    {
+      "path": "bundles/rollup.bundle.json",
+      "sha256": "0196cd6a15fdc14ce9af40b70e3f806da8a88dbbd8481544862b389bc7501779"
+    },
+    {
+      "path": "verify/05-deal.verify.json",
+      "sha256": "ccb5720abb0cbb8ea254776def651899f4b1c4b5c89e05d60692c41e26014db0"
+    },
+    {
+      "path": "verify/06-settle.verify.json",
+      "sha256": "409819a96af2123cb002d6346c8efd34993c2bc4fe73d3572d8f8ff4cdeeeef6"
+    },
+    {
+      "path": "verify/07-ask.verify.json",
+      "sha256": "6a3a6ad312a57048ab2aab9229e512c8f95b3587485b2ea8335af8dc0b41e7be"
+    },
+    {
+      "path": "verify/09-dispute.verify.json",
+      "sha256": "2bbc9a4e9104b9631384f6fd2e02fad572991da3c3b5fde5a97017247e5dadb7"
+    },
+    {
+      "path": "verify/rollup.verify.json",
+      "sha256": "614e691589695e4c3d3fca76128e61002d0d7a1040fa774172530c9f61e39092"
+    }
+  ],
+  "result": "PASS",
+  "started": "2026-12-31T22:22:32Z",
+  "step": "10"
+}
