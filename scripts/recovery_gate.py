@@ -624,6 +624,10 @@ def verify_at(a):
         return 0
     doc = json.loads(base.read_text())
     print_exceptions(doc)
+    if against and against.is_file():
+        before = json.loads(against.read_text())
+        if before.get("findings") != doc.get("findings"):
+            print_exceptions(before)  # what the base branch's baseline still owes, whatever this one says
     f = ROOT / doc.get("findings", "")
     if not canonical(f):
         print(f"refused: the baseline's findings {doc.get('findings')!r} is not {FINDINGS}/recovery-<run>", file=sys.stderr)

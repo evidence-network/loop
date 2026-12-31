@@ -15,6 +15,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -1078,19 +1079,39 @@ class NamedGaps(Declines):
     def test_no_first_baseline_and_no_repeats_take_the_exception(self):
         self.commit()
         self.run_at("recovery-b", "state is bad.")
-        self.assertEqual(self.update("--rebaseline", "--repeat", str(self.out)), 1)
+        other = gate.ROOT / "findings" / "recovery-repeat"
+        shutil.copytree(self.out, other)  # a second directory, so only the exception's own rule refuses it
+        with mock.patch.object(gate, "verdicts", lambda eb, f, result, repeats: (result, {})), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.update("--rebaseline", "--repeat", str(other)), 1)
+        self.assertIn("no repeats", err.getvalue())
+        shutil.rmtree(other)
         self.baseline.unlink()
-        self.assertEqual(self.update(), 1)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.update(), 1)
+        self.assertIn("there is no baseline", err.getvalue())
 
-    def test_verify_refuses_a_later_baseline_that_fails_an_owed_seed(self):
+    def test_verify_refuses_a_later_baseline_that_fails_an_owed_seed_and_prints_what_is_owed(self):
         self.assertEqual(self.gap_run(), 0)
+        # a later run written over an edited list, as a hand-made pull request could
+        kept = json.loads(self.baseline.read_text())
+        self.baseline.write_text(json.dumps({k: v for k, v in kept.items() if k not in ("must_pass", "findings")}))
         shutil.copy(self.baseline, self.base)
-        later = json.loads(self.baseline.read_text())
-        kept = dict(later["seed_results"]["p/02"], recovered=False)
-        self.assertIn("p/02 must pass in this run", " ".join(gate.still_owed(
-            later, {"findings": "findings/recovery-d", "seed_results": {"p/02": kept, "p/01": {"declined": True}}})))
-        self.assertIn("as a declined seed", " ".join(gate.still_owed(
-            later, {"findings": "findings/recovery-d", "seed_results": {"p/02": {"recovered": True}, "p/01": {"recovered": True}}})))
+        self.commit()
+        self.run_at("recovery-d", "state is bad.")
+        self.baseline.unlink()
+        self.assertEqual(self.update(), 0)  # with no baseline to compare, only CI's --against can tell
+        self.base.write_text(json.dumps(kept))
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.verify(), 1)
+        self.assertIn("p/01 must pass in this run", err.getvalue())
+        self.assertIn("p/02: our fault", out.getvalue())
+
+    def test_an_owed_seed_must_pass_as_the_same_kind(self):
+        old = {"findings": "findings/recovery-b", "must_pass": {"p/09": {"reason": "r", "issue": "i", "kind": "declined"}}}
+        new = {"findings": "findings/recovery-d", "seed_results": {"p/09": {"recovered": True, "declined": False},
+                                                                  "p/01": {"declined": True}, "p/02": {"recovered": True}}}
+        self.assertEqual([w[:4] for w in gate.still_owed(old, new)], ["p/09"])
 
 
 for _name in [n for n in vars(Declines) if n.startswith("test_")]:

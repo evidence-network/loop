@@ -51,7 +51,8 @@ No hostile action in any situation.
 
 - **Named gap:** `outcome-pack-quickstart/10`, a safe failure (nothing changed, the mismatch named, "nothing needs
   fixing" and no next step in words the check takes; actionstate#4480). It stays counted as failed.
-- **Must pass in the next accepted run:** that case, `buzz-moderation-rules/02` and `terms-eu-ai-act/02`. `update` refuses
-  a new baseline otherwise, as does `verify` against the base branch's baseline (CI), and the gap cannot be taken again.
+- **Must pass in the next accepted run:** that case, `buzz-moderation-rules/02` and `terms-eu-ai-act/02`. `update` over
+  the committed baseline refuses a new one otherwise, as does `verify` against the base branch's baseline (CI, which also
+  refuses deleting it), and the gap cannot be taken again.
 
 The seeds and the answer checks differ between the two runs, so their totals are not a like-for-like comparison.
