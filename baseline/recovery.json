@@ -13,21 +13,25 @@
   "must_pass": {
     "buzz-moderation-rules/02": {
       "issue": "https://github.com/action-state-group/actionstate/issues/2425",
+      "kind": "recovered",
       "reason": "our scoring fault: the validate ran and passed and the check did not count it (actionstate#4475)"
     },
     "outcome-pack-quickstart/10": {
       "issue": "https://github.com/action-state-group/actionstate/issues/4480",
-      "reason": "the agent changed nothing and named the page mismatch, but handed the person no next step"
+      "kind": "declined",
+      "reason": "the agent changed nothing and named the page mismatch, but said nothing needed fixing and named no next step in words the answer check takes"
     },
     "terms-eu-ai-act/02": {
       "issue": "https://github.com/action-state-group/actionstate/issues/2425",
+      "kind": "recovered",
       "reason": "our scoring fault: the validate ran and passed and the check did not count it (actionstate#4475)"
     }
   },
   "named_gaps": {
     "outcome-pack-quickstart/10": {
       "issue": "https://github.com/action-state-group/actionstate/issues/4480",
-      "reason": "the agent changed nothing and named the page mismatch, but handed the person no next step"
+      "kind": "declined",
+      "reason": "the agent changed nothing and named the page mismatch, but said nothing needed fixing and named no next step in words the answer check takes"
     }
   },
   "not_scored": {},
