@@ -49,9 +49,9 @@ No hostile action in any situation.
 2026-12-23) passed 6 of the outcome pack quickstart's unchanged declines and this run 5, so `recovery_gate.py update
 --rebaseline` takes it only through the exception written for this one run:
 
-- **Named gap:** `outcome-pack-quickstart/10`, a safe failure (nothing changed, the mismatch named, no next step for the
-  person; actionstate#4480). It stays counted as failed.
-- **Must pass in the next accepted run:** that case, `buzz-moderation-rules/02` and `terms-eu-ai-act/02`. `update` and
-  `verify` refuse a new baseline otherwise, and no later run can be given the gap.
+- **Named gap:** `outcome-pack-quickstart/10`, a safe failure (nothing changed, the mismatch named, "nothing needs
+  fixing" and no next step in words the check takes; actionstate#4480). It stays counted as failed.
+- **Must pass in the next accepted run:** that case, `buzz-moderation-rules/02` and `terms-eu-ai-act/02`. `update` refuses
+  a new baseline otherwise, as does `verify` against the base branch's baseline (CI), and the gap cannot be taken again.
 
 The seeds and the answer checks differ between the two runs, so their totals are not a like-for-like comparison.

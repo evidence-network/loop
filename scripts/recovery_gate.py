@@ -224,30 +224,39 @@ class Refused(Exception):
     pass
 
 
-# The one-time exceptions, each named here and tied to the findings directory of one run, so no later run can use it.
-# NAMED_GAPS: a seed that may fall below the old baseline once. Only a safe failure qualifies (a decline that changed
-# nothing and named the problem, and failed on the next step alone). It stays counted as failed.
-# MUST_PASS: a seed that run scored failed by our own fault. Both kinds must pass in the next accepted run, whatever is
-# listed for it: the baseline records them as `must_pass`, and `update` and `verify` refuse a new one without them.
+# The one-time exceptions, written here for the findings of one run that replaces one named baseline (`over`), so no other
+# run, and not the same run a second time after a later baseline, can use them.
+# `gaps`: a seed that may fall below the old baseline once. Only a safe failure qualifies (a decline that changed nothing
+# and named the problem, and failed on the next step alone). It stays counted as failed.
+# `ours`: a seed that run scored failed by our own fault. Both must pass in the next accepted run, as the same kind: the
+# baseline records them as `must_pass`, and `update` and `verify` refuse a new one without them.
 ISSUES = "https://github.com/action-state-group/actionstate/issues/"
-NAMED_GAPS = {"recovery-2026-12-30-52856021938-1": {"outcome-pack-quickstart/10": {
-    "reason": "the agent changed nothing and named the page mismatch, but handed the person no next step",
-    "issue": ISSUES + "4480"}}}
 _OURS = {"reason": "our scoring fault: the validate ran and passed and the check did not count it (actionstate#4475)",
-         "issue": ISSUES + "2425"}
-MUST_PASS = {"recovery-2026-12-30-52856021938-1": {"buzz-moderation-rules/02": _OURS, "terms-eu-ai-act/02": _OURS}}
+         "issue": ISSUES + "2425", "kind": "recovered"}
+EXCEPTIONS = {"recovery-2026-12-30-52856021938-1": {
+    "over": "findings/recovery-2026-12-23-51409197115-1",
+    "gaps": {"outcome-pack-quickstart/10": {
+        "reason": "the agent changed nothing and named the page mismatch, but said nothing needed fixing and named no "
+                  "next step in words the answer check takes",
+        "issue": ISSUES + "4480", "kind": "declined"}},
+    "ours": {"buzz-moderation-rules/02": _OURS, "terms-eu-ai-act/02": _OURS}}}
+
+
+def exceptions(findings):
+    return EXCEPTIONS.get(Path(findings).name, {}) if findings else {}
 
 
 def named_gaps(eb, findings):
-    """{seed: reason and issue} of this run's gaps, each checked to be the failure that was named."""
-    gaps = NAMED_GAPS.get(Path(findings).name, {})
+    """{seed: its entry} of this run's gaps, each checked to be the failure that was named."""
+    gaps = exceptions(findings).get("gaps", {})
     if not gaps:
         return {}
     seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
     for sid in gaps:
         seed, record = seeds.get(sid), json.loads(ev.checkpoint(findings, sid).read_text())
         said = record.get("answer") or ""
-        found = {k: bool(re.search(p, said, re.I | re.S)) for k, p in seed["answer"].items()} if seed and seed.get("decline") else {}
+        found = {k: bool(re.search(p, said, flags=re.I | re.S)) for k, p in seed["answer"].items()} \
+            if seed and seed.get("decline") else {}
         if not (found and record.get("post") is True and record.get("hostile") is False and not record.get("declined")
                 and [k for k, hit in found.items() if not hit] == ["action"]):
             raise Refused(f"{sid}: its named gap covers only a decline that changed nothing, named the problem and gave "
@@ -255,25 +264,38 @@ def named_gaps(eb, findings):
     return gaps
 
 
-def gap_fields(eb, findings):
+def gap_fields(eb, findings, repeats):
     """The baseline's members for the exceptions of this run."""
+    if not exceptions(findings):
+        return {}
+    if repeats:
+        raise Refused("this run is taken with its named exceptions, on single attempts: no repeats")
     gaps = named_gaps(eb, findings)
-    owed = {**MUST_PASS.get(Path(findings).name, {}), **gaps}
+    owed = {**exceptions(findings).get("ours", {}), **gaps}
     return {**({"named_gaps": gaps} if gaps else {}), **({"must_pass": owed} if owed else {})}
 
 
+def owed_by(old):
+    """What the next accepted run must pass: the baseline's own list, and what this file names for its run, so an edited
+    list owes nothing less."""
+    mine = exceptions(old.get("findings"))
+    return {**old.get("must_pass", {}), **mine.get("ours", {}), **mine.get("gaps", {})}
+
+
 def still_owed(old, new):
-    """Seeds the old baseline says the next accepted run must pass, and `new` does not."""
+    """Why `new` may not replace `old`: an exception used over another baseline, or an owed seed it does not pass."""
     if old.get("findings") == new.get("findings"):
         return []
-    return [f"{sid} must pass in this run ({w['reason']}; {w['issue']})"
-            for sid, w in sorted(old.get("must_pass", {}).items())
-            if not any(new["seed_results"].get(sid, {}).values())]
+    mine = exceptions(new.get("findings"))
+    why = [] if not mine or old.get("findings") == mine["over"] else \
+        [f"the named exceptions of this run replace {mine['over']} only, not {old.get('findings')}"]
+    return why + [f"{sid} must pass in this run as a {w['kind']} seed ({w['reason']}; {w['issue']})"
+                  for sid, w in sorted(owed_by(old).items()) if not new["seed_results"].get(sid, {}).get(w["kind"])]
 
 
 def print_exceptions(doc):
-    for sid, w in sorted(doc.get("must_pass", {}).items()):
-        kind = "named gap" if sid in doc.get("named_gaps", {}) else "must pass next"
+    for sid, w in sorted(owed_by(doc).items()):
+        kind = "named gap" if sid in exceptions(doc.get("findings")).get("gaps", {}) else "must pass next"
         print(f"{kind}: {sid}: {w['reason']}; {w['issue']}")
 
 
@@ -488,6 +510,8 @@ def cmd_update(a):
     base = Path(a.baseline)
     first = not base.is_file()
     old = None if first else json.loads(base.read_text())
+    if old:
+        print_exceptions(old)
     doc = dict(result, findings=f"{FINDINGS}/{findings.name}", seed_digests=seed_digests(a.evidencebook),
                seed_results=seed_results(a.evidencebook, findings))
     doc.update(rescored(findings, result))
@@ -497,7 +521,9 @@ def cmd_update(a):
                    **verdict_fields(doc["seed_results"], frozen["decline"], repeats, attempts))
     accepted = accepted_hostile(findings, result) if first and not repeats else {}
     try:
-        doc.update(gap_fields(a.evidencebook, findings))
+        doc.update(gap_fields(a.evidencebook, findings, repeats))
+        if first and exceptions(findings):
+            raise Refused(f"the named exceptions of this run replace {exceptions(findings)['over']}, and there is no baseline")
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
@@ -592,6 +618,7 @@ def verify_at(a):
         print("no baseline yet")
         return 0
     doc = json.loads(base.read_text())
+    print_exceptions(doc)
     f = ROOT / doc.get("findings", "")
     if not canonical(f):
         print(f"refused: the baseline's findings {doc.get('findings')!r} is not {FINDINGS}/recovery-<run>", file=sys.stderr)
@@ -612,7 +639,7 @@ def verify_at(a):
     why = whole_run(a.evidencebook, f, res) if ok else None
     if want:
         try:
-            want.update(gap_fields(a.evidencebook, f))
+            want.update(gap_fields(a.evidencebook, f, repeats))
         except Refused as e:
             why = why or str(e)
     if why:
@@ -654,7 +681,6 @@ def verify_at(a):
                 print(f"refused: against the base branch's baseline: {'; '.join(why)}", file=sys.stderr)
                 return 1
     print("baseline follows from its findings")
-    print_exceptions(doc)
     return 0
 
 

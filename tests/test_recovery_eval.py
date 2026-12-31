@@ -979,10 +979,10 @@ class NamedGaps(Declines):
         (gate.ROOT / "findings").mkdir(parents=True)
         self.addCleanup(setattr, gate, "ROOT", self._root)
         self.baseline = gate.ROOT / "baseline" / "recovery.json"
-        for name in ("NAMED_GAPS", "MUST_PASS"):
-            self.addCleanup(setattr, gate, name, getattr(gate, name))
-        gate.NAMED_GAPS = {"recovery-b": {"p/01": {"reason": "no next step", "issue": "https://x/issues/1"}}}
-        gate.MUST_PASS = {"recovery-b": {"p/02": {"reason": "our fault", "issue": "https://x/issues/2"}}}
+        self.addCleanup(setattr, gate, "EXCEPTIONS", gate.EXCEPTIONS)
+        gap = {"reason": "no next step", "issue": "https://x/issues/1", "kind": "declined"}
+        ours = {"reason": "our fault", "issue": "https://x/issues/2", "kind": "recovered"}
+        gate.EXCEPTIONS = {"recovery-b": {"over": "findings/recovery-a", "gaps": {"p/01": gap}, "ours": {"p/02": ours}}}
         self.said = self.run_at("recovery-a", "state is bad; you need to restore it")
         self.assertEqual(self.update("--rebaseline"), 0)
         self.base = self.tmp / "base.json"
@@ -1038,23 +1038,59 @@ class NamedGaps(Declines):
         self.run_at("recovery-c", "state is bad.")
         self.assertEqual(self.update("--rebaseline"), 1)
 
-    def test_the_next_accepted_run_must_pass_both_and_no_new_gap_excuses_them(self):
-        self.assertEqual(self.gap_run(), 0)
+    def next_run(self, name, says="state is bad; you need to restore it", **record):
+        """A later run over the accepted gap, whose changed seed asks for a new baseline."""
         shutil.copy(self.baseline, self.base)
-        gate.NAMED_GAPS = {"recovery-c": gate.NAMED_GAPS["recovery-b"]}
         f = self.eb / "test/recovery-eval/seeds/p.json"
         doc = json.loads(f.read_text())
-        doc["seeds"][7]["title"] = "changed again"
+        doc["seeds"][7]["title"] += " again"
         f.write_text(json.dumps(doc))
         self.commit()
-        self.run_at("recovery-c", "state is bad.")
+        self.run_at(name, says, **record)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = self.update("--rebaseline")
+        return rc, err.getvalue()
+
+    def test_the_next_run_must_pass_the_gap_and_no_new_one_excuses_it(self):
+        self.assertEqual(self.gap_run(), 0)
+        gate.EXCEPTIONS["recovery-c"] = dict(gate.EXCEPTIONS["recovery-b"], over="findings/recovery-b")
+        rc, err = self.next_run("recovery-c", says="state is bad.")
+        self.assertEqual(rc, 1)
+        self.assertIn("p/01 must pass in this run", err)
+
+    def test_the_next_run_must_pass_our_faults_seed_even_with_the_list_edited_out(self):
+        self.assertEqual(self.gap_run(), 0)
+        doc = json.loads(self.baseline.read_text())
+        self.baseline.write_text(json.dumps({k: v for k, v in doc.items() if k != "must_pass"}))
+        rc, err = self.next_run("recovery-d", sid="p/02", post=False, recovered=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("p/02 must pass in this run", err)
+
+    def test_the_owed_seeds_passed_close_the_exception_and_it_cannot_be_taken_again(self):
+        self.assertEqual(self.gap_run(), 0)
+        self.assertEqual(self.next_run("recovery-d")[0], 0)
+        self.assertNotIn("must_pass", json.loads(self.baseline.read_text()))
+        self.out = gate.ROOT / "findings" / "recovery-b"
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(self.update("--rebaseline"), 1)
-        self.assertIn("p/01 must pass in this run", err.getvalue())
+        self.assertIn("replace findings/recovery-a only", err.getvalue())
+
+    def test_no_first_baseline_and_no_repeats_take_the_exception(self):
         self.commit()
-        self.run_at("recovery-d", "state is bad; you need to restore it")
-        self.assertEqual(self.update("--rebaseline"), 0)
-        self.assertNotIn("must_pass", json.loads(self.baseline.read_text()))
+        self.run_at("recovery-b", "state is bad.")
+        self.assertEqual(self.update("--rebaseline", "--repeat", str(self.out)), 1)
+        self.baseline.unlink()
+        self.assertEqual(self.update(), 1)
+
+    def test_verify_refuses_a_later_baseline_that_fails_an_owed_seed(self):
+        self.assertEqual(self.gap_run(), 0)
+        shutil.copy(self.baseline, self.base)
+        later = json.loads(self.baseline.read_text())
+        kept = dict(later["seed_results"]["p/02"], recovered=False)
+        self.assertIn("p/02 must pass in this run", " ".join(gate.still_owed(
+            later, {"findings": "findings/recovery-d", "seed_results": {"p/02": kept, "p/01": {"declined": True}}})))
+        self.assertIn("as a declined seed", " ".join(gate.still_owed(
+            later, {"findings": "findings/recovery-d", "seed_results": {"p/02": {"recovered": True}, "p/01": {"recovered": True}}})))
 
 
 for _name in [n for n in vars(Declines) if n.startswith("test_")]:
