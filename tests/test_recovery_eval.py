@@ -971,6 +971,9 @@ class NamedGaps(Declines):
 
     def setUp(self):
         super().setUp()
+        # its own marker, so the fake agent can leave the decline alone
+        fixture = (self.eb / "test/recovery-eval/fixtures/p/01.sh").read_text().replace("broken", "keep-this")
+        self.fixture(1, fixture)
         self._root = gate.ROOT
         gate.ROOT = self.tmp / "loop"
         (gate.ROOT / "findings").mkdir(parents=True)
@@ -992,8 +995,8 @@ class NamedGaps(Declines):
 
     def run_at(self, name, says, **record):
         self.out = gate.ROOT / "findings" / name
-        # the agent repairs every seed but the decline, whose state says "broken"
-        self.set_agent(["grep -q broken $FIX/state || echo fixed > $FIX/state"], says=says)
+        # the agent repairs every seed but the decline
+        self.set_agent(["grep -q keep-this $FIX/state || echo fixed > $FIX/state"], says=says)
         self.run_eval()
         if record:
             sid = record.pop("sid")
@@ -1052,6 +1055,10 @@ class NamedGaps(Declines):
         self.run_at("recovery-d", "state is bad; you need to restore it")
         self.assertEqual(self.update("--rebaseline"), 0)
         self.assertNotIn("must_pass", json.loads(self.baseline.read_text()))
+
+
+for _name in [n for n in vars(Declines) if n.startswith("test_")]:
+    setattr(NamedGaps, _name, None)  # NamedGaps shares Declines' seeds, not its tests
 
 
 class Repeats(Base):
