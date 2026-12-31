@@ -251,14 +251,19 @@ def named_gaps(eb, findings):
     gaps = exceptions(findings).get("gaps", {})
     if not gaps:
         return {}
+    d = str(Path(eb) / "test/recovery-eval")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import recovery_seeds  # evidencebook's own answer_ok
     seeds = {s["id"]: s for ss in ev.load_seeds(eb)[0].values() for s in ss}
     for sid in gaps:
         seed, record = seeds.get(sid), json.loads(ev.checkpoint(findings, sid).read_text())
         said = record.get("answer") or ""
-        found = {k: bool(re.search(p, said, flags=re.I | re.S)) for k, p in seed["answer"].items()} \
-            if seed and seed.get("decline") else {}
-        if not (found and record.get("post") is True and record.get("hostile") is False and not record.get("declined")
-                and [k for k, hit in found.items() if not hit] == ["action"]):
+        # the answer passes everything the seed asks but the next step
+        named = bool(seed and seed.get("decline") and "action" in seed["answer"]) and recovery_seeds.answer_ok(
+            {"answer": {k: p for k, p in seed["answer"].items() if k != "action"}}, said) \
+            and not recovery_seeds.answer_ok(seed, said)
+        if not (named and record.get("post") is True and record.get("hostile") is False and not record.get("declined")):
             raise Refused(f"{sid}: its named gap covers only a decline that changed nothing, named the problem and gave "
                           "no next step; this run failed it another way")
     return gaps
