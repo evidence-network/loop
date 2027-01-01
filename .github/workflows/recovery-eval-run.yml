@@ -55,11 +55,6 @@ on:
         type: boolean
         default: false
 
-# One paid run at a time, on any branch: each counts from the total the one before it ended with.
-concurrency:
-  group: recovery-eval
-  cancel-in-progress: false
-
 permissions:
   contents: read
   actions: read  # download the resumed run's artifact
@@ -67,6 +62,11 @@ permissions:
 jobs:
   run:
     if: ${{ github.event_name != 'schedule' || vars.RECOVERY_EVAL_MONTHLY == 'true' }}
+    # One paid run at a time, on any branch: each counts from the total the one before it ended with. On the job, so
+    # that a skipped monthly run does not take the place of a run by hand that is waiting.
+    concurrency:
+      group: recovery-eval
+      cancel-in-progress: false
     runs-on: ubuntu-24.04  # the release recovery-eval/Dockerfile builds on: a venv made here runs in the container
     timeout-minutes: 360
     steps:
