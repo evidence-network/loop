@@ -45,6 +45,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -302,7 +303,8 @@ def seal(out, node, key_dir, python, pop_name, sealed=None):
 def seal_failed(out, node, rc):
     """The finding of a seal that did not happen, with the last line the sealer printed (all of it is in seal.stderr.txt)."""
     lines = (out / "seal.stderr.txt").read_text(errors="replace").strip().splitlines()
-    said = f": {lines[-1].strip()[:300]}" if lines else ""
+    # The finding is published: a path of the machine that sealed is not.
+    said = f": {re.sub(r'/[^ :]*(?:/[^ :]*)+', '<path>', lines[-1].strip())[:300]}" if lines else ""
     return "FAIL", ["seal.stderr.txt"], f"node {node}: capsule-emit could not seal (exit {rc}){said}", []
 
 

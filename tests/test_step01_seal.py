@@ -212,6 +212,10 @@ class Step01SealTest(unittest.TestCase):
         (out / "seal.stderr.txt").write_text("Traceback\nInvariantError: effect needs a thing\n")
         self.assertEqual(mod.seal_failed(out, "n", 1)[2],
                          "node n: capsule-emit could not seal (exit 1): InvariantError: effect needs a thing")
+        (out / "seal.stderr.txt").write_text("PermissionError: [Errno 13] Permission denied: '/home/someone/lab/x.json'\n")
+        said = mod.seal_failed(out, "n", 1)[2]
+        self.assertNotIn("someone", said)
+        self.assertIn("Permission denied: '<path>", said)
 
     def test_an_unsigned_record_from_the_nodes_own_seal_fails(self):
         need(VERIFIER)
