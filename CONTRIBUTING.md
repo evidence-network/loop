@@ -30,7 +30,8 @@ and nightly, and a red run on main or a nightly opens a `ci-red` issue. Pull req
 The `reports` workflow installs no step tools, so tests that need one skip there. `scripts/check.sh` runs those
 of the `loop` job's step tests that the change can affect, with the tools it builds for the site
 (evidence-network/loop#760), and skips the rest of the job (stage 1 strict, the cross
-stage, steps 10 and 11 and the unaffected tests). It is a heavy suite, about 17 minutes on an Apple-silicon Mac (timed job by job,
+stage, steps 10 and 11 and the unaffected tests). The `step01-pins` workflow runs step 01's setup and tests on a pull
+request that changes `steps/`, `tests/` or the pins. It is a heavy suite, about 17 minutes on an Apple-silicon Mac (timed job by job,
 evidence-network/loop#489, before evidence-network/loop#495 and evidence-network/loop#498 cut one Goose rehearsal
 from about 7 minutes to about 2), so it is not a pre-push step: CI runs it
 after each merge that changes anything outside the `paths-ignore` list of `.github/workflows/loop.yml` and nightly,

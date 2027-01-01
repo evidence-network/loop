@@ -29,7 +29,7 @@ REPO="${REPO:-evidence-network/loop}"
 ORG="${REPO%%/*}"
 # PLACEHOLDER team, as in .github/CODEOWNERS: it must exist before this runs.
 TEAM="${TEAM:-loop-maintainers}"
-# Job names of the checks a pull request must pass (keep in step with .github/workflows/). `versions`
+# Job names of the checks a pull request must pass (keep in step with .github/workflows/). `versions`, `step01-pins`
 # and `gate` also run on pull requests but are not required: whether they become so is a settings
 # decision for the repository owner, not this script's.
 REQUIRED_CHECKS=(nodes reports personal-data leak-lint dco site)

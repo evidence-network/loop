@@ -1,0 +1,46 @@
+# The cheap part of loop.yml's loop job, on pull requests: step 01 built at the commits the run resolves, and its tool-backed
+# tests (loop#784). A dependency's main can also break these with no pull request here; the nightly and push runs catch that.
+name: step01-pins
+
+on:
+  pull_request:
+    paths:
+      - "steps/**"
+      - "tests/**"
+      - "versions.lock"
+      - "scripts/resolve_deps.py"
+      - ".github/workflows/step01-pins.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  step01-pins:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the oldest admitted Go
+        id: go
+        run: echo "min=$(awk '$1 == "min-go" { print $2 }' steps/toolchain.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.go.outputs.min }}
+          cache: false
+      - name: Resolve the floating dependencies
+        run: |
+          set -e
+          .github/scripts/git-retry.sh python3 -B scripts/resolve_deps.py --out "$RUNNER_TEMP/deps.json"
+          echo "LOOP_DEPS=$RUNNER_TEMP/deps.json" >> "$GITHUB_ENV"
+      - name: Build step 01's tools
+        run: |
+          set -e
+          export PATH="$PWD/.github/scripts/git-shim:$PATH"
+          bash steps/01-seal.setup.sh
+      - name: Step 01 tests with the pinned tools
+        env:
+          LOOP_REQUIRE_TOOLS: "1"
+        run: python3 -B -m unittest tests.test_step01_seal tests.test_live_population.Step01LiveTest -v

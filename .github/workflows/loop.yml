@@ -1,5 +1,6 @@
 # The loop, stage 1, then steps 10 and 11, on the rehearsal population: nightly, on a push to main that changes
-# anything outside the paths-ignore list below, and by hand. Pull requests do not run it: it is a heavy suite, run
+# anything outside the paths-ignore list below, and by hand. Pull requests do not run it (step01-pins.yml runs step
+# 01's part of it): it is a heavy suite, run
 # after a merge and nightly (CONTRIBUTING.md); `scripts/check.sh --full` runs the same job locally.
 # Every floating versions.lock row is resolved once at the start (scripts/resolve_deps.py) and each step's setup.sh builds its tools at those commits (a failing setup fails the job); the
 # tool-backed step tests run; loop.sh --strict runs the steps, checks their findings and fails the
@@ -36,6 +37,7 @@ on:
       - ".github/workflows/recovery-eval.yml"
       - ".github/workflows/reports.yml"
       - ".github/workflows/stats.yml"
+      - ".github/workflows/step01-pins.yml"
       - ".github/workflows/versions.yml"
   workflow_dispatch:
 
