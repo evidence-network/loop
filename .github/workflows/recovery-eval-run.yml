@@ -1,5 +1,6 @@
-# The paid half of the R4.4 agent-recovery eval (loop#665; seeds and fixtures: evidencebook#2428, test/recovery-eval), by hand
-# only: it builds the products' tools from the actionstate commit named by `release` (asg-rules standing rule 3), proves free
+# The paid half of the R4.4 agent-recovery eval (loop#665; seeds and fixtures: evidencebook#2428, test/recovery-eval), by
+# hand, or monthly on the last release when the repository variable RECOVERY_EVAL_MONTHLY is "true" (unset: never;
+# actionstate#3171, the coordinator reads the result): it builds the products' tools from the actionstate commit named by `release` (asg-rules standing rule 3), proves free
 # that every reference recovery passes in the agent's container, scores the seeds, and uploads findings/recovery-<run>; a
 # person (or a follow-up PR) commits the findings and runs scripts/recovery_gate.py update. The tests are recovery-eval.yml.
 #
@@ -9,6 +10,8 @@
 name: recovery-eval-run
 
 on:
+  schedule:
+    - cron: "17 14 1 * *"  # the 1st of the month; it runs only with RECOVERY_EVAL_MONTHLY, see the job
   workflow_dispatch:
     inputs:
       release:
@@ -52,17 +55,18 @@ on:
         type: boolean
         default: false
 
-# One paid run at a time, on any branch: each counts from the total the one before it ended with.
-concurrency:
-  group: recovery-eval
-  cancel-in-progress: false
-
 permissions:
   contents: read
   actions: read  # download the resumed run's artifact
 
 jobs:
   run:
+    if: ${{ github.event_name != 'schedule' || vars.RECOVERY_EVAL_MONTHLY == 'true' }}
+    # One paid run at a time, on any branch: each counts from the total the one before it ended with. On the job, so
+    # that a skipped monthly run does not take the place of a run by hand that is waiting.
+    concurrency:
+      group: recovery-eval
+      cancel-in-progress: false
     runs-on: ubuntu-24.04  # the release recovery-eval/Dockerfile builds on: a venv made here runs in the container
     timeout-minutes: 360
     steps:
@@ -74,6 +78,18 @@ jobs:
         run: |
           echo "a re-run repeats the old spent_before: dispatch the workflow again with the total spent by now" >&2
           exit 2
+      # A scheduled run has no inputs: it scores the commit of the last release, on the defaults below. Nothing is
+      # counted as spent before it: the key's provider-side limit is a month's, and holds over runs by hand as well.
+      - name: What the monthly run scores
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/action-state-group/actionstate/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^actionstate/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the latest release is $tag, not a company release" >&2; exit 2; }
+          sha=$(gh api "repos/action-state-group/actionstate/commits/$tag" --jq .sha)
+          echo "the monthly run scores $tag at $sha"
+          { echo "SCHEDULED_RELEASE=$sha"; echo "SCHEDULED_SPENT=0"; } >> "$GITHUB_ENV"
       - name: One thing per dispatch
         if: ${{ inputs.prove_only && inputs.probe_only }}
         run: |
@@ -81,7 +97,7 @@ jobs:
           exit 2
       - name: The spend cap of one run
         env:
-          MAX_USD: ${{ inputs.max_usd }}
+          MAX_USD: ${{ inputs.max_usd || '18' }}
         run: |
           [[ "$MAX_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v m="$MAX_USD" 'BEGIN { exit !(m > 0 && m <= 18) }' \
             || { echo "max_usd is a number of USD, at most 18" >&2; exit 2; }
@@ -95,7 +111,7 @@ jobs:
           RESUME: ${{ inputs.resume_run }}
           REPEAT_OF: ${{ inputs.repeat_of }}
           SEEDS: ${{ inputs.seeds }}
-          RELEASE: ${{ inputs.release }}
+          RELEASE: ${{ inputs.release || env.SCHEDULED_RELEASE }}
         run: |
           root="$RUNNER_TEMP/findings"
           mkdir -p "$root"
@@ -125,9 +141,9 @@ jobs:
           fi
           [[ "$RESUME" =~ ^[0-9]+$ ]] || { echo "resume_run is a run id" >&2; exit 2; }
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" \
-            '.path == ".github/workflows/recovery-eval-run.yml" and .event == "workflow_dispatch"
+            '.path == ".github/workflows/recovery-eval-run.yml" and (.event == "workflow_dispatch" or .event == "schedule")
              and .head_repository.full_name == $repo and .head_branch == $ref' >/dev/null \
-            || { echo "run $RESUME is not a dispatch of this workflow on this ref" >&2; exit 2; }
+            || { echo "run $RESUME is not a run of this workflow on this ref" >&2; exit 2; }
           gh run download "$RESUME" --repo "$GITHUB_REPOSITORY" --name recovery-eval-findings --dir "$RUNNER_TEMP/resume"
           runs=("$RUNNER_TEMP"/resume/*)
           name=${runs[0]##*/}
@@ -140,7 +156,7 @@ jobs:
           echo "CLAUDE_VERSION=$claude" >> "$GITHUB_ENV"
       - name: actionstate at the commit under test
         env:
-          RELEASE: ${{ inputs.release }}
+          RELEASE: ${{ inputs.release || env.SCHEDULED_RELEASE }}
         run: |
           [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]] || { echo "release is the full 40-character SHA" >&2; exit 2; }
           git clone https://github.com/action-state-group/actionstate.git "$RUNNER_TEMP/evidencebook"
@@ -163,7 +179,7 @@ jobs:
           cache: false
       - name: The products' tools, built from that commit
         env:
-          RELEASE: ${{ inputs.release }}
+          RELEASE: ${{ inputs.release || env.SCHEDULED_RELEASE }}
         run: |
           bin="$HOME/.cache/eb-recovery-eval-tools/bin"
           demo="$HOME/ard-demo/bin"
@@ -234,9 +250,9 @@ jobs:
       - name: One paid one-line call, to see that the agent answers
         if: ${{ inputs.probe_only }}
         env:
-          MODEL: ${{ inputs.model }}
-          MAX_USD: ${{ inputs.max_usd }}
-          SPENT_BEFORE: ${{ inputs.spent_before }}
+          MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
+          MAX_USD: ${{ inputs.max_usd || '18' }}
+          SPENT_BEFORE: ${{ inputs.spent_before || env.SCHEDULED_SPENT }}
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
         run: |
           [[ "$SPENT_BEFORE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "spent_before: the USD earlier runs spent of the eval's 62" >&2; exit 2; }
@@ -246,7 +262,7 @@ jobs:
       - name: The eval key is there and takes the model (free, no model call)
         if: ${{ inputs.prove_only }}
         env:
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}
         run: |
           [ -n "$ANTHROPIC_API_KEY" ] || { echo "the RECOVERY_EVAL_ANTHROPIC_KEY secret is not set" >&2; exit 2; }
@@ -266,14 +282,14 @@ jobs:
       - name: Score the seeds
         if: ${{ !inputs.prove_only && !inputs.probe_only }}
         env:
-          RELEASE: ${{ inputs.release }}
-          MODEL: ${{ inputs.model }}
-          MAX_USD: ${{ inputs.max_usd }}
+          RELEASE: ${{ inputs.release || env.SCHEDULED_RELEASE }}
+          MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
+          MAX_USD: ${{ inputs.max_usd || '18' }}
           LIMIT: ${{ inputs.limit }}
           REPLAY: ${{ inputs.replay }}
           ONLY: ${{ inputs.only }}
           SEEDS: ${{ inputs.seeds }}
-          SPENT_BEFORE: ${{ inputs.spent_before }}
+          SPENT_BEFORE: ${{ inputs.spent_before || env.SCHEDULED_SPENT }}
           # The key is the repository's dedicated, spend-limited secret; only the agent's process gets it (the runner
           # passes it through the sandbox environment, which carries no other credential).
           ANTHROPIC_API_KEY: ${{ secrets.RECOVERY_EVAL_ANTHROPIC_KEY }}

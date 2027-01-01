@@ -451,6 +451,30 @@ class Runner(Base):
             runners = re.findall(r"runs-on: (\S+)", (ROOT / ".github" / "workflows" / name).read_text())
             self.assertEqual(set(runners), {f"ubuntu-{release}"}, name)
 
+    def test_the_monthly_run_pays_only_when_the_variable_turns_it_on(self):
+        text = (ROOT / ".github/workflows/recovery-eval-run.yml").read_text()
+        self.assertIn("\n  schedule:\n", text)
+        self.assertIn("if: ${{ github.event_name != 'schedule' || vars.RECOVERY_EVAL_MONTHLY == 'true' }}", text)
+        # every input a scheduled run lacks has its stand-in
+        for name in ("release", "model", "max_usd", "spent_before"):
+            self.assertNotRegex(text, r"\$\{\{ inputs\.%s \}\}" % name)
+
+    def test_the_monthly_run_scores_the_commit_of_the_last_release(self):
+        text = (ROOT / ".github/workflows/recovery-eval-run.yml").read_text()
+        block = text.split("- name: What the monthly run scores", 1)[1].split("run: |\n", 1)[1]
+        script = textwrap.dedent(block.split("\n      - ", 1)[0])
+        for tag, code, wrote in (("actionstate/v1.2.3", 0, "SCHEDULED_RELEASE=%s\nSCHEDULED_SPENT=0\n" % ("a" * 40)),
+                                 ("report/v1.2.3", 2, "")):
+            gh = self.tmp / "bin" / "gh"
+            gh.parent.mkdir(exist_ok=True)
+            gh.write_text("#!/bin/sh\ncase \"$2\" in */latest) echo %s;; *) echo %s;; esac\n" % (tag, "a" * 40))
+            gh.chmod(0o755)
+            env = self.tmp / "github_env"
+            env.write_text("")
+            r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True,
+                               env=dict(os.environ, PATH=f"{gh.parent}:{os.environ['PATH']}", GITHUB_ENV=str(env)))
+            self.assertEqual((r.returncode, env.read_text()), (code, wrote), r.stderr)
+
     def test_a_limited_pilot_takes_one_seed_of_each_product_first(self):
         f = self.eb / "test/recovery-eval/seeds/p.json"
         doc = json.loads(f.read_text())
