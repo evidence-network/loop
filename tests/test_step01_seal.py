@@ -209,6 +209,9 @@ class Step01SealTest(unittest.TestCase):
                                                              "live", None, None, live_node=True)
         self.assertEqual((result, gaps), ("FAIL", []))
         self.assertIn("could not seal", detail)
+        (out / "seal.stderr.txt").write_text("Traceback\nInvariantError: effect needs a thing\n")
+        self.assertEqual(mod.seal_failed(out, "n", 1)[2],
+                         "node n: capsule-emit could not seal (exit 1): InvariantError: effect needs a thing")
 
     def test_an_unsigned_record_from_the_nodes_own_seal_fails(self):
         need(VERIFIER)

@@ -87,7 +87,7 @@ model = json.loads(sys.argv[4])
 result = seal({"prompt": "rehearsal inference"}, action="inference_completion",
               operator=sys.argv[5], developer="loop-step-01", model=model,
               agent_output={"completion": "rehearsal completion"},
-              effect={"type": "inference_completion", "status": "confirmed"},
+              effect={"type": "inference_completion", "status": "confirmed", "irreversibility_class": "two_way"},
               ledger=sys.argv[1], signing_key_path=sys.argv[2], witness=False)
 with open(sys.argv[3], "w", encoding="utf-8") as f:
     json.dump(result.capsule, f, indent=2, sort_keys=True)
@@ -274,7 +274,7 @@ def seal_and_check(out, node, key_dir, python, verifier, seen, pop_name, sealed=
     (result, proof, detail, not_checked). A live node must have a nodes/ listing, so one without a node_id is unlisted."""
     rc = seal(out, node, key_dir, python, pop_name, sealed)
     if rc is not None:
-        return seal_failed(node, rc)
+        return seal_failed(out, node, rc)
     return judge_capsule(out, node, verifier, seen, key_dir / "node-key.pub.pem", node_id, live_node, not sealed,
                          sealed_by)
 
@@ -299,8 +299,11 @@ def seal(out, node, key_dir, python, pop_name, sealed=None):
     return None
 
 
-def seal_failed(node, rc):
-    return "FAIL", ["seal.stderr.txt"], f"node {node}: capsule-emit could not seal (exit {rc})", []
+def seal_failed(out, node, rc):
+    """The finding of a seal that did not happen, with the last line the sealer printed (all of it is in seal.stderr.txt)."""
+    lines = (out / "seal.stderr.txt").read_text(errors="replace").strip().splitlines()
+    said = f": {lines[-1].strip()[:300]}" if lines else ""
+    return "FAIL", ["seal.stderr.txt"], f"node {node}: capsule-emit could not seal (exit {rc}){said}", []
 
 
 def judge_capsule(out, node, verifier, seen, pub_pem, node_id=None, live_node=False, own_seal=True, sealed_by=None):
@@ -398,7 +401,7 @@ def judge_live(population, out, started):
             results.append("NOT_CHECKED")
             details.append(f"node {name}: not checked, a pinned tool is missing or not the pin")
         elif state == "seal_failed" and isinstance(node.get("exit"), int) and (node_out / "seal.stderr.txt").is_file():
-            result, files, detail, gaps = seal_failed(name, node["exit"])
+            result, files, detail, gaps = seal_failed(node_out, name, node["exit"])
             results.append(result)
             proof += [f"{name}/{f}" for f in files]
             details.append(detail)
