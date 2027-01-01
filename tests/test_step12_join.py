@@ -24,7 +24,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -286,7 +286,22 @@ class JoinedNodeAnswersItsPackTest(Tmp):
             self.assertEqual(closed.returncode, 0, closed.stderr)
             records[date] = json.loads(closed.stdout)["record_id"]
         self.assertEqual(cap("cll", "checkpoint", "create", "--profile", "node").returncode, 0)
-        for date, record in records.items():
+        self.assert_counterparty_answers(ask, records.values())
+
+    @needs_capsulectl
+    def test_a_counterparty_is_answered_by_the_month_split_store_join_makes(self):
+        # The store join.sh makes takes a Close only of a day in its own month, and on the 1st none has ended.
+        yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
+        if yesterday.month != datetime.now(timezone.utc).month:
+            self.skipTest("the 1st: the month holds no ended day; the test across a month end covers the answers")
+        cap, ask, _ = self.node()
+        closed = self.close(cap, yesterday.isoformat())
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertEqual(cap("cll", "checkpoint", "create", "--profile", "node").returncode, 0)
+        self.assert_counterparty_answers(ask, [json.loads(closed.stdout)["record_id"]])
+
+    def assert_counterparty_answers(self, ask, records):
+        for record in records:
             reply, said = ask("peer", subject={"record": record})
             self.assertIn("artifact", reply, said)
             for form in ("exchange", "correlation"):
