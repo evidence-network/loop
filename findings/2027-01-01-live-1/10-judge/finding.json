@@ -1,0 +1,71 @@
+{
+  "asserts": "a deterministic pack runs over every record of the run up to the as-of instant that step 08 reproduced; each Result it seals cites every record in the window by digest, none missing and none extra; a roll-up Result cites exactly the finer Results; and each Result's bundle is VALID under the pinned verifier, offline, under the repository's judge key",
+  "detail": "run 2027-01-01-live-1, every record up to the as-of instant 2027-01-01T22:06:12Z, deterministic pack inference-deals@0.1.4 (action-state-group/evidencebook-skills 3859e838c8bdf20262c7889e3e575f9da803b1e8) (no model): 182 records in the window from 4 steps. 05-deal: 2 claim(s), 169 records cited, come_through.served_as_agreed met, come_through.served_named_model met; 06-settle: 1 claim(s), 3 records cited, come_through.paid_as_agreed met; 07-ask: 1 claim(s), 9 records cited, ask-answered met; 09-dispute: 1 claim(s), 1 records cited, referee-result met; roll-up 50d1c1171f4f over 4 Results. Refused, not read: 01-seal: 5 files, not a record kind of this pack; 02-book: 33 files, not a record kind of this pack; 03-advertise: 12 files, not a record kind of this pack; 04-admit: 12 files, not a record kind of this pack; 05-deal/stevenmih-1/held-1.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-3.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-5.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-7.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-10.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-11.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-13.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-16.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-17.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-19.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 05-deal/stevenmih-1/held-22.json: not a deal record (binding.json `only`: a held half is a deal record only when it is a host-served capsule; a node also holds settlement legs (mesh/settlement/terms), which are not deals); 12-join: 49 files, not a record kind of this pack. Records are the primary record files of each kind that step 08's manifest lists, cited by sha256 through one capsule each. On live, the judge key is held on the lab host by the lab operator account that also runs the nodes: same operator, not an independent judge. Outside this step's assertion: the pinned pack's own evaluator does not run for 06-settle, whose kind binding.json gives no evaluator inputs: this step applies the pack's terms there to the results 08 re-derived: evidence-network/loop#157.",
+  "finished": "2027-01-01T22:07:07Z",
+  "name": "judge",
+  "not_checked": [],
+  "pinned": {
+    "capsulectl": {
+      "ref": "97e0797c57a8b9c28a71b8e3028f6b89159b9ac0",
+      "repository": "action-state-group/actionstate"
+    },
+    "capsulectl-book": {
+      "ref": "97e0797c57a8b9c28a71b8e3028f6b89159b9ac0",
+      "repository": "action-state-group/actionstate"
+    },
+    "inference-deals": {
+      "ref": "3859e838c8bdf20262c7889e3e575f9da803b1e8",
+      "repository": "action-state-group/evidencebook-skills"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "window.json",
+      "sha256": "89f79bea68c3952df3dcff78cefa99361748c11389c2f78ac3e1452118333fe5"
+    },
+    {
+      "path": "bundles/05-deal.bundle.json",
+      "sha256": "7f7463888d25f84cac0c5c0ac3fd7322d5a6250f9b29ff6aef8b4e66c5bcc7a5"
+    },
+    {
+      "path": "bundles/06-settle.bundle.json",
+      "sha256": "5c240020a1c98e1390584cda75e0b9f22b7ab81d02343619fd545f86c358e731"
+    },
+    {
+      "path": "bundles/07-ask.bundle.json",
+      "sha256": "aed6ae385d19b34871474041a898dd66dbcf00fdc6471d9aac2a97b67a1c1241"
+    },
+    {
+      "path": "bundles/09-dispute.bundle.json",
+      "sha256": "ffec588b73d75386499e9149ee2b9509c43c2418cd38d4f990c97d0444ad5cc4"
+    },
+    {
+      "path": "bundles/rollup.bundle.json",
+      "sha256": "786a988d7b489a12e986b4f0ecc09d312f50ab10e7895f024adc263ec3387bdd"
+    },
+    {
+      "path": "verify/05-deal.verify.json",
+      "sha256": "a4d8080be7fc0aa47e1144c3e4d0b1828f91b2af6fb75c6d0bf33f60281bebe0"
+    },
+    {
+      "path": "verify/06-settle.verify.json",
+      "sha256": "43163c36411e3415d664da917e783cdd0aef9a4f7a23b0a44938ecf04a4b4302"
+    },
+    {
+      "path": "verify/07-ask.verify.json",
+      "sha256": "97d89a2bff9819d1bb2d51ff56218cc3510317cdd7ef7dbae77567105f0550f0"
+    },
+    {
+      "path": "verify/09-dispute.verify.json",
+      "sha256": "d4bf7fc3e040db42e310e6a21cf85cb90194f22874a19920cdd4803db65e9358"
+    },
+    {
+      "path": "verify/rollup.verify.json",
+      "sha256": "88e4fa9e60d6e8db532e111c65b7993a5fd07b713d0b848ec98ae48d92f380ce"
+    }
+  ],
+  "result": "PASS",
+  "started": "2027-01-01T22:06:14Z",
+  "step": "10"
+}
