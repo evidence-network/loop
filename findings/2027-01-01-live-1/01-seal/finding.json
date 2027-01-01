@@ -1,0 +1,39 @@
+{
+  "asserts": "a capsule sealed by capsule-emit (Python) with the node's key verifies Class 1 in the AAC Go verifier, its capsule_id recomputes, its key_id is the node's key, its producer signature verifies in the AAC Go verifier under that key (on a live node, the key its nodes/<node_id>.json publishes), its effect reads effect_attestation runtime_claimed (sealed in the producer's own process) and it carries model_attestation",
+  "detail": "node stevenmih-1: capsule-emit could not seal (exit 1); node stevenmih-2: capsule-emit could not seal (exit 1); node stevenmih-3: capsule-emit could not seal (exit 1)",
+  "finished": "2027-01-01T22:03:21Z",
+  "name": "seal",
+  "not_checked": [],
+  "pinned": {
+    "aac-go": {
+      "ref": "7710d9600385d64f2fda52ccaf827d1dd3100eca",
+      "repository": "action-state-group/agent-action-capsule"
+    },
+    "capsule-emit": {
+      "ref": "2702723d74f356add45a6cf86e431311fe6451b7",
+      "repository": "action-state-group/capsule-emit"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "nodes.json",
+      "sha256": "a36f0843a27d71b51f0a3e805420d63568a4518ce78632fdf3bc20eb03fdedef"
+    },
+    {
+      "path": "stevenmih-1/seal.stderr.txt",
+      "sha256": "e094b4bd091a791a90c4011724188154e69c8a13aa7fa33e1ebabbfe72cd9948"
+    },
+    {
+      "path": "stevenmih-2/seal.stderr.txt",
+      "sha256": "e094b4bd091a791a90c4011724188154e69c8a13aa7fa33e1ebabbfe72cd9948"
+    },
+    {
+      "path": "stevenmih-3/seal.stderr.txt",
+      "sha256": "e094b4bd091a791a90c4011724188154e69c8a13aa7fa33e1ebabbfe72cd9948"
+    }
+  ],
+  "result": "FAIL",
+  "started": "2027-01-01T22:03:19Z",
+  "step": "01"
+}
