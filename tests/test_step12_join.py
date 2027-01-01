@@ -202,13 +202,21 @@ class StapleSignatureTest(Tmp):
 class JoinedNodeAnswersItsPackTest(Tmp):
     """The other side of the default pack: a node join.sh made is asked everything the member lists."""
 
-    @needs_capsulectl
-    def test_a_joined_node_answers_every_entry_its_member_lists(self):
+    def node(self, windowless=False):
+        """(capsulectl on the node join.sh made, ask it one request, its root). `windowless`: its store is not split by month."""
         root = Path(self.tmp.name)
+        capsulectl = CAPSULECTL
+        if windowless:
+            # join.sh's own `store init`, given a store with no month windows first.
+            capsulectl = root / "capsulectl"
+            capsulectl.write_text('#!/bin/sh\n'
+                                  f'if [ "$1 $2" = "store init" ]; then "{CAPSULECTL}" book window init --profile "$4" --period none >/dev/null || exit 1; fi\n'
+                                  f'exec "{CAPSULECTL}" "$@"\n')
+            capsulectl.chmod(0o755)
         for key in ("node", "controller"):
             subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(root / f"{key}.pem")],
                            check=True, capture_output=True)
-        env = dict(os.environ, CAPSULECTL=str(CAPSULECTL), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent),
+        env = dict(os.environ, CAPSULECTL=str(capsulectl), CAPSULECTL_PLUGIN_ROOTS=str(CAPSULECTL.parent),
                    XDG_CONFIG_HOME=str(root / "home" / "config"))
         joined = subprocess.run(["bash", str(ROOT / "join.sh"), "--name", "node", "--node-key", str(root / "node.pem"),
                                  "--controller-key", str(root / "controller.pem"), "--out", str(root / "out"),
@@ -234,10 +242,15 @@ class JoinedNodeAnswersItsPackTest(Tmp):
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads((root / "answer.json").read_text()), r.stderr
 
-        # A record naming "peer" makes peer a counterparty: the node's Close of yesterday with it.
-        closed = cap("book", "close", "--profile", "node", "--counterparty", "peer", "--period", "day")
-        self.assertEqual(closed.returncode, 0, closed.stderr)
-        record = json.loads(closed.stdout)["record_id"]
+        return cap, ask, root
+
+    def close(self, cap, date):
+        """The node's Close with "peer" of the UTC day `date`: the record that names peer a counterparty."""
+        return cap("book", "close", "--profile", "node", "--counterparty", "peer", "--period", "day", "--date", date)
+
+    @needs_capsulectl
+    def test_a_joined_node_answers_a_stranger_every_entry_its_member_lists(self):
+        cap, ask, _ = self.node()
         self.assertEqual(cap("cll", "checkpoint", "create", "--profile", "node").returncode, 0)
 
         stranger = {"checkpoints": {"subject": {"checkpoints": None}},
@@ -252,23 +265,45 @@ class JoinedNodeAnswersItsPackTest(Tmp):
         for name, request in stranger.items():
             reply, said = ask(None, **request)
             self.assertIn("artifact", reply, f"{name}: {said}")
-        reply, said = ask("peer", subject={"record": record})
-        self.assertIn("artifact", reply, said)
-        for form in ("exchange", "correlation"):
-            # This book holds no record that cites a half or carries an exchange id, so the check goes as far as
-            # who may ask: peer gets past that and finds nothing, anyone else who signs is turned away.
-            _, said = ask("peer", subject={form: record})
-            self.assertIn("the gate decided no_such_subject", said, form)
-            _, said = ask("someone", subject={form: record})
-            self.assertIn("the gate decided not_authorized", said, form)
-        for sent in ("deal_half", "adjudication"):
-            # What the node sends a counterparty, not a question: no request can name it, so none is refused.
-            reply, said = ask("peer", subject={"exchange": record}, derivation=sent)
-            self.assertIsNone(reply, sent)
-            self.assertIn("neither a registered token form nor a definition digest", said)
-        reply, _ = ask("someone", subject={"full_history": None}, derivation="standard_history/5")
-        self.assertEqual(reply["reason"], "derivation_unsupported",
-                         "the node answers standard_history/5 now (evidencebook#1558): list it in join-default-pack.json")
+
+    @needs_capsulectl
+    def test_a_store_made_after_a_month_refuses_its_close(self):
+        # join.sh's store is split by month: one made now has no window for an earlier month or year (loop#784).
+        cap, _, _ = self.node()
+        for date in ("2026-11-30", "2026-12-31"):
+            closed = self.close(cap, date)
+            self.assertNotEqual(closed.returncode, 0, closed.stdout)
+            self.assertIn("this store is split by window", closed.stderr, date)
+
+    @needs_capsulectl
+    def test_a_counterparty_is_answered_across_a_month_end_and_a_year_end(self):
+        # Fixed days, never "yesterday": on the 1st the store's month holds no ended day. A store with no
+        # windows takes a Close of any ended day.
+        cap, ask, _ = self.node(windowless=True)
+        records = {}
+        for date in ("2026-11-30", "2026-12-31"):
+            closed = self.close(cap, date)
+            self.assertEqual(closed.returncode, 0, closed.stderr)
+            records[date] = json.loads(closed.stdout)["record_id"]
+        self.assertEqual(cap("cll", "checkpoint", "create", "--profile", "node").returncode, 0)
+        for date, record in records.items():
+            reply, said = ask("peer", subject={"record": record})
+            self.assertIn("artifact", reply, said)
+            for form in ("exchange", "correlation"):
+                # This book holds no record that cites a half or carries an exchange id, so the check goes as far as
+                # who may ask: peer gets past that and finds nothing, anyone else who signs is turned away.
+                _, said = ask("peer", subject={form: record})
+                self.assertIn("the gate decided no_such_subject", said, form)
+                _, said = ask("someone", subject={form: record})
+                self.assertIn("the gate decided not_authorized", said, form)
+            for sent in ("deal_half", "adjudication"):
+                # What the node sends a counterparty, not a question: no request can name it, so none is refused.
+                reply, said = ask("peer", subject={"exchange": record}, derivation=sent)
+                self.assertIsNone(reply, sent)
+                self.assertIn("neither a registered token form nor a definition digest", said)
+            reply, _ = ask("someone", subject={"full_history": None}, derivation="standard_history/5")
+            self.assertEqual(reply["reason"], "derivation_unsupported",
+                             "the node answers standard_history/5 now (evidencebook#1558): list it in join-default-pack.json")
 
 
 class JoinPublishesItsPairTest(Tmp):
