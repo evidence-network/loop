@@ -1,6 +1,6 @@
 # The R4.4 agent-recovery eval (loop#665; seeds and the release check: evidencebook#2428, test/recovery-eval): the runner's
 # and the gate's tests (a fake agent, no paid call) and the check that the committed baseline matches its findings.
-# The paid run is recovery-eval-run.yml, by hand only.
+# The paid run is recovery-eval-run.yml, by hand or monthly.
 
 name: recovery-eval
 
