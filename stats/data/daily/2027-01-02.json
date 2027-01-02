@@ -1,0 +1,106 @@
+{
+  "date": "2027-01-02",
+  "listed": 3,
+  "missed_reason": null,
+  "nodes": [
+    {
+      "absent_days_running": 0,
+      "left_on": null,
+      "node_id": "16a607c33006dd4243cb2347c4bdbaa5129a590b5257eea62ac5047abcf87864",
+      "node_line": "discloses: checkpoints, history_card/2",
+      "questions": {
+        "checkpoints": {
+          "answer_sha256": "69b8a78570889b3564f1fd515237bc93f88d26a3eff310ae3aa4f9c50b83bf2f",
+          "attempts": [
+            {
+              "at": "2027-01-02T00:39:34Z",
+              "state": "verified"
+            }
+          ],
+          "log_size_at_checkpoint": null,
+          "records_at_checkpoint": null,
+          "state": "verified"
+        },
+        "history_card": {
+          "answer_sha256": "67847d88e971d93c143d27c58fe6d700cc7e8080c65ce5dbf9fa012e238d9527",
+          "attempts": [
+            {
+              "at": "2027-01-02T00:39:34Z",
+              "state": "verified"
+            }
+          ],
+          "log_size_at_checkpoint": null,
+          "records_at_checkpoint": null,
+          "state": "verified"
+        }
+      }
+    },
+    {
+      "absent_days_running": 0,
+      "left_on": null,
+      "node_id": "2b800a2158c380666493fe83faddccfd882fae61af37639a168c6361704f03ac",
+      "node_line": "discloses: checkpoint_range, history_card/2",
+      "questions": {
+        "checkpoints": {
+          "answer_sha256": "8786a05940943ec4118e350832a74be2c4efb922b97bfc9959fbe4d9392df21a",
+          "attempts": [
+            {
+              "at": "2027-01-02T00:39:39Z",
+              "state": "verified"
+            }
+          ],
+          "log_size_at_checkpoint": null,
+          "records_at_checkpoint": null,
+          "state": "verified"
+        },
+        "history_card": {
+          "answer_sha256": "fc8a73e1b988c9a77aff839acf64d8ea657e52b5d91f75e1867ed6ea291caf69",
+          "attempts": [
+            {
+              "at": "2027-01-02T00:39:39Z",
+              "state": "verified"
+            }
+          ],
+          "log_size_at_checkpoint": null,
+          "records_at_checkpoint": null,
+          "state": "verified"
+        }
+      }
+    },
+    {
+      "absent_days_running": 0,
+      "left_on": null,
+      "node_id": "91abddbcdf24bfa5920edb467fa125a4506f8a7bad204880b68f92675f62e2d9",
+      "node_line": "discloses: checkpoints, history_card/2",
+      "questions": {
+        "checkpoints": {
+          "answer_sha256": "942919593b13d39d2d8d2374fb2293082442f44475070eaca65552d20bba1e9c",
+          "attempts": [
+            {
+              "at": "2027-01-02T00:39:44Z",
+              "state": "verified"
+            }
+          ],
+          "log_size_at_checkpoint": null,
+          "records_at_checkpoint": null,
+          "state": "verified"
+        },
+        "history_card": {
+          "answer_sha256": "febc89ae21e4428f1f393e489ec058bbb249b7824221285c01d338dd75afbe54",
+          "attempts": [
+            {
+              "at": "2027-01-02T00:39:44Z",
+              "state": "verified"
+            }
+          ],
+          "log_size_at_checkpoint": null,
+          "records_at_checkpoint": null,
+          "state": "verified"
+        }
+      }
+    }
+  ],
+  "reporter_key_id": "99d5ce4f8e9f9c2442189096a248482dea1145a600e06e18c941729c83843aff",
+  "run": "settled",
+  "versions_lock_sha256": null
+}
