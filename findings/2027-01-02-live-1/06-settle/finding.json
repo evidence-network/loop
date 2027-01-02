@@ -1,0 +1,55 @@
+{
+  "asserts": "each paid exchange's settlement is referenced by the payment_hash its payer sealed with the exchange id, no hash under two exchanges, and is final by preimage (sha256 of the payer's preimage equals the payment_hash); one value band per side per exchange, from the capsules adapter's band(); each payment carries a fee paid to a third party (fee_msat > 0); the payer's amount equals the payee's credit plus fee; and each node's settlements with a counterparty equal that counterparty's checkpoint-signed settlement bundle (counterparty_count)",
+  "detail": "node stevenmih-1: window from 2027-01-02T00:03:00Z: 22 settlement records before it and 0 without a timestamp left out; node stevenmih-1: 3 settlement legs and 3 wallet-reported settlement observations recorded, 3 with a preimage that hashes to its payment_hash; node stevenmih-2: window from 2027-01-02T00:03:00Z: 12 settlement records before it and 0 without a timestamp left out; node stevenmih-2: 3 settlement legs and 1 wallet-reported settlement observations recorded, 1 with a preimage that hashes to its payment_hash; node stevenmih-3: window from 2027-01-02T00:03:00Z: 308 settlement records before it and 0 without a timestamp left out; node stevenmih-3: 6 settlement legs and 2 wallet-reported settlement observations recorded, 2 with a preimage that hashes to its payment_hash; band: stevenmih-1 provider BTC decade -8, stevenmih-1 provider BTC decade -8, stevenmih-1 provider BTC decade -8, stevenmih-2 payer BTC decade -8, stevenmih-3 payer BTC decade -8, stevenmih-3 payer BTC decade -8; counterparty_count:stevenmih-1:stevenmih-2: stevenmih-1's 14 settlements against stevenmih-2's signed bundle (sha256 c6305b593bb2): PASS over the whole books, 4 paired, 0 unpaired; the 1 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-1:stevenmih-3: stevenmih-1's 14 settlements against stevenmih-3's signed bundle (sha256 6f3034a536cc): INCONCLUSIVE over the whole books only for 0 settlements and 70 unpaired payments before the window from 2027-01-02T00:03:00Z that no peer owns (out of the window, set aside; 70 of the unpaired payments are recorded only in stevenmih-3's book, which dates them before the window), 10 paired, 0 unpaired in the window; the 2 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-2:stevenmih-1: stevenmih-2's 4 settlements against stevenmih-1's signed bundle (sha256 517d66bd1e7b): PASS over the whole books, 4 paired, 0 unpaired; the 1 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-2:stevenmih-3: stevenmih-2's 4 settlements against stevenmih-3's signed bundle (sha256 86940ab5316f): INCONCLUSIVE over the whole books only for 0 settlements and 2 unpaired payments before the window from 2027-01-02T00:03:00Z that no peer owns (out of the window, set aside; 2 of the unpaired payments are recorded only in stevenmih-3's book, which dates them before the window), 0 paired, 0 unpaired in the window; the 0 payments the books pair between them in the window are exactly the bundle's; counterparty_count:stevenmih-3:stevenmih-1: stevenmih-3's 82 settlements against stevenmih-1's signed bundle (sha256 057ce76f91d4): INCONCLUSIVE over the whole books only for 0 settlements and 70 unpaired payments before the window from 2027-01-02T00:03:00Z that no peer owns (out of the window, set aside), 10 paired, 0 unpaired in the window; the 2 payments the books pair between them in the window are exactly the bundle's; exchange_match: 3 payments paired: the payer's amount equals the payee's credit plus fee; finality: 3 of 3 payment hashes final by the payer's preimage; rail_fee: each of 3 payments carries a wallet provider's fee (fee_msat > 0); reference: 3 payments, each referenced by one payment_hash under one exchange in each book; the peer's price, read from the payer's terms_accepted records for 3 exchanges (price.json): 500 msat per million input tokens and 1500 msat per million output tokens. Spend: none; this step reads settlements and never pays, with or without LOOP_LIVE_SPEND (the live run's spend is recorded by the run that pays). Outside this step's assertion: a public ledger's count of each node's settlements (Lightning has none; the counterparty's signed book stands in): evidence-network/loop#247.",
+  "finished": "2027-01-02T00:14:23Z",
+  "name": "settle",
+  "not_checked": [],
+  "pinned": {
+    "capsules": {
+      "ref": "be264c6fe2475678b2c28d3e85d44f02c5a051e5",
+      "repository": "Mesh-LLM/capsules-plugin"
+    },
+    "lexe-wallet": {
+      "ref": "9f830c181b4042a81069df50752cf19d035a5047",
+      "repository": "Mesh-LLM/lexe-wallet-plugin"
+    },
+    "mesh-llm": {
+      "ref": "bd622983054fcd26e49c3476447c82133eb1e35d",
+      "repository": "ethanyzhang/mesh-llm"
+    },
+    "pay-lightning": {
+      "ref": "30d4ed1ca9bab98c38cb697fc1ee5c3bfe383bdb",
+      "repository": "Mesh-LLM/ln-payments-plugin"
+    }
+  },
+  "population": "live",
+  "proof": [
+    {
+      "path": "stevenmih-1/recorded.json",
+      "sha256": "620ae30c42aab43623798f43be15c487caac7a91e62290d109c7502399b8b624"
+    },
+    {
+      "path": "stevenmih-2/recorded.json",
+      "sha256": "bd578e9bfbef4cd7490737ae8b24d04007747acd2dcff692fbfb04f9b6a745a5"
+    },
+    {
+      "path": "stevenmih-3/recorded.json",
+      "sha256": "b62728608cc500130027b7f424b626c9bde0bf29fb86317dea01cf002be88649"
+    },
+    {
+      "path": "checks.json",
+      "sha256": "a287abb1d4230130cc15a3088873f5e0305f8ab7b8bc1dedb21e758d162e247f"
+    },
+    {
+      "path": "counterparty.json",
+      "sha256": "c82af13fdec4ee7c66afe7363e063617d95b1bce8d003f526d53451384af3370"
+    },
+    {
+      "path": "price.json",
+      "sha256": "a537dc621937203afcf041d8a1325839b747144fc9bab9e604b6e8853d0420ed"
+    }
+  ],
+  "result": "PASS",
+  "started": "2027-01-02T00:14:21Z",
+  "step": "06"
+}
